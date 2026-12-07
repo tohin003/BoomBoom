@@ -86,7 +86,7 @@ struct ArtistScreen: View {
                 .disabled(page.radio == nil)
                 Spacer(minLength: 0)
                 CircleIconButton("shuffle", label: "Shuffle") {
-                    if let shuffle = page.shuffle { services.player.play(shuffle, source: source) }
+                    if let shuffle = page.shuffle { services.player.play(shuffle, source: source, shuffled: true) }
                 }
                 .disabled(page.shuffle == nil)
                 AccentPlayButton(size: 56) { playTopSongs(page) }

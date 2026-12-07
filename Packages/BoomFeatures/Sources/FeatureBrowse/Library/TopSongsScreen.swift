@@ -76,14 +76,16 @@ struct TopSongsScreen: View {
                 .foregroundStyle(BoomColor.textSecondary)
             HStack(spacing: 10) {
                 Button {
-                    services.player.play(songs: songs, startAt: 0, source: ListeningShelves.topSource)
+                    services.player.play(songs: songs, startAt: 0, source: ListeningShelves.topSource, shuffled: false)
                 } label: {
                     Label("Play", systemImage: "play.fill")
                 }
                 .buttonStyle(FilledPillButtonStyle())
                 .accessibilityIdentifier("top100.play")
                 Button {
-                    services.player.play(songs: songs.shuffled(), startAt: 0, source: ListeningShelves.topSource)
+                    services.player.play(
+                        songs: songs, startAt: songs.indices.randomElement() ?? 0, source: ListeningShelves.topSource,
+                        shuffled: true)
                 } label: {
                     Label("Shuffle", systemImage: "shuffle")
                 }

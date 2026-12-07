@@ -98,13 +98,14 @@ struct DownloadedCollectionScreen: View {
                 .foregroundStyle(BoomColor.textTertiary)
             HStack(spacing: 10) {
                 Button {
-                    services.player.play(songs: playable, startAt: 0, source: source)
+                    services.player.play(songs: playable, startAt: 0, source: source, shuffled: false)
                 } label: {
                     Label("Play", systemImage: "play.fill")
                 }
                 .buttonStyle(FilledPillButtonStyle())
                 Button {
-                    services.player.play(songs: playable.shuffled(), startAt: 0, source: source)
+                    services.player.play(
+                        songs: playable, startAt: playable.indices.randomElement() ?? 0, source: source, shuffled: true)
                 } label: {
                     Label("Shuffle", systemImage: "shuffle")
                 }

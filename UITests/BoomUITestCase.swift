@@ -25,7 +25,7 @@ class BoomUITestCase: XCTestCase {
     /// `-BoomTrace 1` (or `-BoomPlay`), so both are always passed.
     func launch(_ extra: [String] = []) {
         app = XCUIApplication()
-        app.launchArguments = ["-BoomSilent", "1", "-BoomTrace", "1"] + extra
+        app.launchArguments = ["-BoomSilent", "1", "-BoomTrace", "1", "-player.shuffle", "NO", "-player.repeatMode", "off"] + extra
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "the app did not come up")
     }

@@ -47,7 +47,10 @@ public final class PlayerStore: PlaybackEngineDelegate {
 
     public private(set) var queue: [QueueEntry] = []
     public private(set) var currentEntryID: UUID?
-    private var shuffle = Shuffle.off
+    /// The listener's setting, like repeat: it stays on for every list started after it, and across launches.
+    private var shuffle = Shuffle.off {
+        didSet { defaults.set(isShuffled, forKey: Keys.shuffle) }
+    }
     @ObservationIgnored private var arrival = Arrival.chosen
     @ObservationIgnored private var skipTask: Task<Void, Never>?
     /// After this many unplayable songs in a row the player stops passing over them.
@@ -134,6 +137,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
 
     private enum Keys {
         static let repeatMode = "player.repeatMode"
+        static let shuffle = "player.shuffle"
         static let autoplay = "player.autoplay"
     }
 
@@ -142,6 +146,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
         self.engine = engine
         self.defaults = defaults
         repeatMode = defaults.string(forKey: Keys.repeatMode).flatMap(RepeatMode.init(rawValue:)) ?? .off
+        if defaults.bool(forKey: Keys.shuffle) { shuffle = .on(orderBefore: []) }
         isAutoplayEnabled = defaults.object(forKey: Keys.autoplay) as? Bool ?? true
         engine.delegate = self
     }
@@ -163,24 +168,24 @@ public final class PlayerStore: PlaybackEngineDelegate {
             rememberExtras(for: song.videoId, from: radio)
             // The radio starts with the song itself; everything after it goes up next.
             let start = radio.songs.firstIndex { $0.videoId == song.videoId }.map { $0 + 1 } ?? 0
-            let rest = radio.songs[min(start, radio.songs.count)...].filter(\.isAvailable)
-            queue.append(contentsOf: rest.map { QueueEntry(song: $0) })
+            appendArrivals(radio.songs[min(start, radio.songs.count)...].filter(\.isAvailable))
             continuation = radio.continuation
             prepareNext()
         }
     }
 
-    /// Plays a list (an album, a playlist, "Top songs") from the song at `index`.
-    public func play(songs: [Song], startAt index: Int = 0, source: QueueSource? = nil) {
+    /// Plays a list (an album, a playlist, "Top songs") from the song at `index`. `shuffled` sets shuffle for it (the
+    /// list's own Play or Shuffle button); nil keeps the listener's setting (a tap on one of its songs).
+    public func play(songs: [Song], startAt index: Int = 0, source: QueueSource? = nil, shuffled: Bool? = nil) {
         let playable = songs.enumerated().filter { $0.element.isAvailable || $0.offset == index }
         guard !playable.isEmpty else { return }
         let entries = playable.map { QueueEntry(song: $0.element) }
         let position = playable.firstIndex { $0.offset == index } ?? 0
-        replaceQueue(entries, current: entries[position].id, source: source)
+        replaceQueue(entries, current: entries[position].id, source: source, shuffled: shuffled)
     }
 
     /// Plays what a button's endpoint describes: "Shuffle", "Radio", "Play" on a playlist card.
-    public func play(_ endpoint: WatchEndpoint, source: QueueSource? = nil) {
+    public func play(_ endpoint: WatchEndpoint, source: QueueSource? = nil, shuffled: Bool? = nil) {
         generation += 1
         let request = generation
         isLoadingQueue = true
@@ -201,7 +206,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
                 let start = entries.first { $0.song.videoId == wanted } ?? entries[0]
                 if let videoId = endpoint.videoId { rememberExtras(for: videoId, from: result) }
                 generation -= 1
-                replaceQueue(entries, current: start.id, source: source)
+                replaceQueue(entries, current: start.id, source: source, shuffled: shuffled)
                 continuation = result.continuation
             } catch {
                 guard request == generation else { return }
@@ -313,6 +318,8 @@ public final class PlayerStore: PlaybackEngineDelegate {
             return
         }
         queue.insert(contentsOf: entries, at: index + 1)
+        // Kept first in the order that shuffle off puts back.
+        if case .on(let order) = shuffle { shuffle = .on(orderBefore: entries.map(\.id) + order) }
         prepareNext()
     }
 
@@ -325,6 +332,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
             return
         }
         queue.append(contentsOf: entries)
+        if case .on(let order) = shuffle { shuffle = .on(orderBefore: order + entries.map(\.id)) }
         prepareNext()
     }
 
@@ -337,7 +345,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
         queue.removeAll { ids.contains($0.id) }
         queue.insert(contentsOf: moving, at: min(before, queue.count))
         // The listener has put the queue in an order of their own: that is now the order to keep.
-        if isShuffled { shuffle = .on(orderBefore: []) }
+        if isShuffled { shuffle = .on(orderBefore: queue.map(\.id)) }
         prepareNext()
     }
 
@@ -503,13 +511,33 @@ public final class PlayerStore: PlaybackEngineDelegate {
 
     // MARK: Inside: moving through the queue
 
-    private func replaceQueue(_ entries: [QueueEntry], current: UUID, source: QueueSource?) {
+    /// `shuffled` sets shuffle for the new queue; nil keeps it as it is. Shuffled, the chosen song comes first and
+    /// every other one follows in random order.
+    private func replaceQueue(_ entries: [QueueEntry], current: UUID, source: QueueSource?, shuffled: Bool? = nil) {
         generation += 1
-        queue = entries
+        if shuffled ?? isShuffled, let chosen = entries.first(where: { $0.id == current }) {
+            let others = entries.filter { $0.id != current }
+            queue = [chosen] + others.shuffled()
+            shuffle = .on(orderBefore: others.map(\.id))
+        } else {
+            queue = entries
+            shuffle = .off
+        }
         continuation = nil
-        shuffle = .off
         self.source = source
         move(to: current, arrival: .chosen)
+    }
+
+    /// Songs that join the end of the queue by themselves (a radio, more of a radio or a list). While shuffled they
+    /// come in random order, and their own order is kept for when shuffle goes off.
+    private func appendArrivals(_ songs: [Song]) {
+        let entries = songs.map { QueueEntry(song: $0) }
+        guard case .on(let orderBefore) = shuffle else {
+            queue.append(contentsOf: entries)
+            return
+        }
+        shuffle = .on(orderBefore: orderBefore + entries.map(\.id))
+        queue.append(contentsOf: entries.shuffled())
     }
 
     /// Makes an entry the current song and starts it. `arrival` says whether the listener picked it or the queue
@@ -608,8 +636,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
             }
             guard request == generation else { return }
             continuation = nextToken
-            let fresh = songs.filter { $0.isAvailable && !known.contains($0.videoId) }
-            queue.append(contentsOf: fresh.map { QueueEntry(song: $0) })
+            appendArrivals(songs.filter { $0.isAvailable && !known.contains($0.videoId) })
             prepareNext()
             if thenAdvance {
                 if let index = currentIndex, index + 1 < queue.count {

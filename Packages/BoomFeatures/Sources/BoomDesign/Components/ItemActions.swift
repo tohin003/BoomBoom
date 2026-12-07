@@ -69,7 +69,7 @@ public struct ItemActions {
                     kind: .artist, label: "Artist", title: artist.name,
                     endpoint: BrowseEndpoint(browseId: artist.id, pageType: .artist))
                 if let endpoint = shuffled ? (page.shuffle ?? page.radio) : (page.radio ?? page.shuffle) {
-                    player.play(endpoint, source: source)
+                    player.play(endpoint, source: source, shuffled: shuffled ? true : nil)
                 } else if let top = page.shelves.first(where: { $0.layout == .list }) {
                     playList(top.items.compactMap(\.song), shuffled: shuffled, source: source)
                 }
@@ -81,7 +81,9 @@ public struct ItemActions {
     public func playList(_ songs: [Song], shuffled: Bool, source: QueueSource?) {
         let playable = songs.filter(\.isAvailable)
         guard !playable.isEmpty else { return }
-        player.play(songs: shuffled ? playable.shuffled() : playable, startAt: 0, source: source)
+        player.play(
+            songs: playable, startAt: shuffled ? playable.indices.randomElement() ?? 0 : 0, source: source,
+            shuffled: shuffled)
     }
 
     /// "Start radio": songs like this one, or like this album, playlist or artist.

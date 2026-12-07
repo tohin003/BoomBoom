@@ -260,6 +260,51 @@ extension PlaybackPipelineTests {
         let expected = Int(1.5 * 48_000) + 601 * 960 - 312
         #expect(abs(listener.heardFrames - expected) <= 2_400)
     }
+
+    /// Shuffle turned on or off after the next song was already decoded in behind the current one: the song now
+    /// named next is the one that joins on, never the one prepared before.
+    @Test func aNextSongChangedAfterItWasPreparedIsTheOneThatJoins() async throws {
+        let (first, _) = try fixtureBuffer("sine-opus.webm", demuxer: WebMDemuxer())
+        let (second, _) = try fixtureBuffer("sine-opus.webm", demuxer: WebMDemuxer())
+        let (third, _) = try fixtureBuffer("sine-opus.webm", demuxer: WebMDemuxer())
+        let pipeline = PlaybackPipeline()
+        let listener = Listener(pipeline)
+        defer { listener.stop(); pipeline.stop() }
+        let a = PipelineItem(buffer: first)
+        let b = PipelineItem(buffer: second)
+        let c = PipelineItem(buffer: third)
+        // Held, so that the prepared song is surely decoded into the ring before the change.
+        pipeline.load(a, at: 9.0, autoplay: false)
+        pipeline.setNext(b)
+        try await Task.sleep(for: .milliseconds(200))
+        pipeline.setNext(c)
+        pipeline.play()
+        #expect(await listener.wait(8) { $0.events.contains(.ended(c.id)) })
+        #expect(!listener.events.contains(.advanced(b.id)))
+        #expect(listener.events.filter { if case .advanced = $0 { true } else { false } } == [.advanced(c.id)])
+        let expected = Int(3.0 * 48_000) + 601 * 960 - 312
+        #expect(abs(listener.heardFrames - expected) <= 2_400)
+    }
+
+    /// Repeat one turned on after the next song was already decoded in: nothing joins on, the song ends.
+    @Test func aPreparedNextSongTakenBackDoesNotPlay() async throws {
+        let (first, _) = try fixtureBuffer("sine-opus.webm", demuxer: WebMDemuxer())
+        let (second, _) = try fixtureBuffer("sine-opus.webm", demuxer: WebMDemuxer())
+        let pipeline = PlaybackPipeline()
+        let listener = Listener(pipeline)
+        defer { listener.stop(); pipeline.stop() }
+        let a = PipelineItem(buffer: first)
+        let b = PipelineItem(buffer: second)
+        pipeline.load(a, at: 9.0, autoplay: false)
+        pipeline.setNext(b)
+        try await Task.sleep(for: .milliseconds(200))
+        pipeline.setNext(nil)
+        pipeline.play()
+        #expect(await listener.wait(8) { $0.events.contains(.ended(a.id)) })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!listener.events.contains(.advanced(b.id)))
+        #expect(abs(listener.heardFrames - Int(3.0 * 48_000)) <= 2_400)
+    }
 }
 
 @Suite struct TrackBufferTests {

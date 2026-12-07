@@ -235,7 +235,9 @@ struct DownloadsScreen: View {
     private func playAll(shuffled: Bool) {
         let playable = shownSongs.filter(\.isDownloaded).map(\.song)
         guard !playable.isEmpty else { return }
-        services.player.play(songs: shuffled ? playable.shuffled() : playable, startAt: 0, source: Self.source)
+        services.player.play(
+            songs: playable, startAt: shuffled ? playable.indices.randomElement() ?? 0 : 0, source: Self.source,
+            shuffled: shuffled)
     }
 
     static let source = QueueSource(kind: .library, label: "Downloads", title: "Downloads")

@@ -1,3 +1,4 @@
+import BoomAudio
 import BoomModels
 import Foundation
 import Synchronization
@@ -6,10 +7,14 @@ import Testing
 
 /// A data source with just enough behaviour for the queue: every song's radio is five numbered followers.
 private final class StubAPI: MusicAPI, @unchecked Sendable {
+    /// How many songs follow in a radio, and come with each request for more.
+    var radioLength = 5
+    var moreLength = 3
+
     func watchQueue(_ endpoint: WatchEndpoint) async throws -> WatchQueue {
         let seed = endpoint.videoId ?? endpoint.playlistId ?? "x"
         let first = Song(videoId: seed, title: "Song \(seed)", duration: 200)
-        let rest = (1...5).map { Song(videoId: "\(seed)-r\($0)", title: "Radio \($0)", duration: 180) }
+        let rest = (1...radioLength).map { Song(videoId: "\(seed)-r\($0)", title: "Radio \($0)", duration: 180) }
         return WatchQueue(songs: [first] + rest, currentIndex: 0, continuation: "more-\(seed)",
                           lyricsBrowseId: "lyrics-\(seed)", relatedBrowseId: "related-\(seed)")
     }
@@ -21,7 +26,7 @@ private final class StubAPI: MusicAPI, @unchecked Sendable {
             continuationFailures -= 1
             throw MusicAPIError.network("no connection")
         }
-        return SongsContinuation(songs: (1...3).map { Song(videoId: "\(token)-\($0)", title: "More \($0)", duration: 150) }, continuation: nil)
+        return SongsContinuation(songs: (1...moreLength).map { Song(videoId: "\(token)-\($0)", title: "More \($0)", duration: 150) }, continuation: nil)
     }
     func lyrics(browseId: String) async throws -> Lyrics { Lyrics(lines: [.init(text: browseId)]) }
     func related(browseId: String) async throws -> [Shelf] { [] }
@@ -206,6 +211,130 @@ private func songs(_ count: Int) -> [Song] {
         store.toggleShuffle()
         #expect(!store.isShuffled)
         #expect(store.queue.map(\.song.videoId) == chosen)
+    }
+
+    /// Shuffle is the listener's setting: starting another list (a tap on one of its songs) keeps it on. The chosen
+    /// song plays first, every other song of the list follows in random order, and shuffle off puts the list's order
+    /// back.
+    @Test func shuffleStaysOnWhenAnotherListStarts() async throws {
+        let (store, _) = makeStore()
+        store.play(songs: songs(5), startAt: 0)
+        store.toggleShuffle()
+        let list = (0..<30).map { Song(videoId: "w\($0)", title: "W\($0)", duration: 100) }
+        store.play(songs: list, startAt: 4, source: QueueSource(kind: .playlist, label: "Playlist", title: "W"))
+        let inOrder = list.map(\.videoId).filter { $0 != "w4" }
+        #expect(store.isShuffled)
+        #expect(store.current?.videoId == "w4")
+        #expect(Set(store.upNext.map(\.song.videoId)) == Set(inOrder))
+        #expect(store.upNext.map(\.song.videoId) != inOrder)
+        store.toggleShuffle()
+        #expect(!store.isShuffled)
+        #expect(store.current?.videoId == "w4")
+        #expect(store.upNext.map(\.song.videoId) == inOrder)
+    }
+
+    /// Shuffle switched on just after tapping a song, before its radio has arrived: the radio comes in shuffled.
+    @Test func aRadioArrivingAfterShuffleIsOnComesInShuffled() async throws {
+        let api = StubAPI()
+        api.radioLength = 30
+        let engine = SimulatedEngine()
+        let store = PlayerStore(api: api, engine: engine, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        store.play(Song(videoId: "abc", title: "Abc", duration: 200))
+        store.toggleShuffle()
+        #expect(await eventually { store.queue.count == 31 })
+        let radio = (1...30).map { "abc-r\($0)" }
+        #expect(store.isShuffled)
+        #expect(store.current?.videoId == "abc")
+        #expect(Set(store.upNext.map(\.song.videoId)) == Set(radio))
+        #expect(store.upNext.map(\.song.videoId) != radio)
+        store.toggleShuffle()
+        #expect(store.upNext.map(\.song.videoId) == radio)
+    }
+
+    /// More of a radio, fetched while shuffled, joins in random order; shuffle off puts it in its own order.
+    @Test func moreOfARadioWhileShuffledComesInShuffled() async throws {
+        let api = StubAPI()
+        api.moreLength = 30
+        let engine = SimulatedEngine()
+        let store = PlayerStore(api: api, engine: engine, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        store.play(Song(videoId: "abc", title: "Abc", duration: 200))
+        #expect(await eventually { store.queue.count == 6 })
+        store.toggleShuffle()
+        // Near the end of the queue, more of the radio is asked for.
+        store.jump(to: store.queue[4].id)
+        #expect(await eventually { store.queue.count == 36 })
+        let more = (1...30).map { "more-abc-\($0)" }
+        let arrived = store.queue.suffix(30).map(\.song.videoId)
+        #expect(Set(arrived) == Set(more))
+        #expect(arrived != more)
+        store.toggleShuffle()
+        #expect(Array(store.queue.suffix(30).map(\.song.videoId)) == more)
+    }
+
+    /// A song added by hand keeps its place when shuffle goes off, ahead of songs that arrived later.
+    @Test func songsAddedByHandKeepTheirPlaceWhenShuffleGoesOff() async throws {
+        let (store, _) = makeStore()
+        store.play(Song(videoId: "abc", title: "Abc", duration: 200))
+        #expect(await eventually { store.queue.count == 6 })
+        store.toggleShuffle()
+        store.playNext([Song(videoId: "X", title: "X", duration: 100)])
+        store.toggleShuffle()
+        #expect(store.upNext.first?.song.videoId == "X")
+    }
+
+    @Test func aSongAddedToTheQueueStaysBeforeLaterArrivals() async throws {
+        let api = StubAPI()
+        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        store.play(Song(videoId: "abc", title: "Abc", duration: 200))
+        #expect(await eventually { store.queue.count == 6 })
+        store.toggleShuffle()
+        store.addToQueue([Song(videoId: "Y", title: "Y", duration: 100)])
+        store.jump(to: store.queue[4].id)
+        #expect(await eventually { store.queue.count == 10 })
+        store.toggleShuffle()
+        let ids = store.queue.map(\.song.videoId)
+        #expect(Array(ids.suffix(4)) == ["Y", "more-abc-1", "more-abc-2", "more-abc-3"])
+    }
+
+    /// The artist's Shuffle button plays an endpoint with shuffle on.
+    @Test func playingAnEndpointShuffledTurnsShuffleOn() async throws {
+        let (store, _) = makeStore()
+        store.play(WatchEndpoint(videoId: "abc"), shuffled: true)
+        #expect(await eventually { store.queue.count == 6 })
+        #expect(store.isShuffled)
+    }
+
+    /// A list's own Shuffle button: the player shows shuffle on, and shuffle off puts the list's order back. Its
+    /// Play button plays the list in order, with shuffle off.
+    @Test func aListsShuffleButtonTurnsShuffleOn() async throws {
+        let (store, _) = makeStore()
+        let list = (0..<30).map { Song(videoId: "w\($0)", title: "W\($0)", duration: 100) }
+        let source = QueueSource(kind: .album, label: "Album", title: "W")
+        // What the album, playlist, "My Top 100" and downloads screens do for their Shuffle button.
+        store.play(songs: list, startAt: list.indices.randomElement() ?? 0, source: source, shuffled: true)
+        #expect(store.isShuffled)
+        let first = try #require(store.current?.videoId)
+        #expect(Set(store.upNext.map(\.song.videoId)) == Set(list.map(\.videoId).filter { $0 != first }))
+        store.toggleShuffle()
+        #expect(store.current?.videoId == first)
+        #expect(store.upNext.map(\.song.videoId) == list.map(\.videoId).filter { $0 != first })
+
+        store.toggleShuffle()
+        store.play(songs: list, startAt: 0, source: source, shuffled: false)
+        #expect(!store.isShuffled)
+        #expect(store.upNext.map(\.song.videoId) == list.dropFirst().map(\.videoId))
+    }
+
+    /// Like repeat, shuffle is still on after the app is opened again.
+    @Test func shuffleIsRememberedLikeRepeat() async throws {
+        let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+        let store = PlayerStore(api: StubAPI(), engine: SimulatedEngine(), defaults: defaults)
+        store.play(songs: songs(5), startAt: 0)
+        store.toggleShuffle()
+        store.setRepeatMode(.all)
+        let reopened = PlayerStore(api: StubAPI(), engine: SimulatedEngine(), defaults: defaults)
+        #expect(reopened.repeatMode == .all)
+        #expect(reopened.isShuffled)
     }
 
     @Test func anUnplayableSongInTheQueueIsPassedOver() async throws {
@@ -706,3 +835,97 @@ private final class ManualEngine: PlaybackEngine {
         #expect(await eventually { services.listening.listens.map(\.id) == ["a"] })
     }
 }
+
+#if canImport(AppKit)
+/// The real engine, with nothing sent to the speakers and no network: each song is one of the audio tests' 12-second
+/// tones (an Opus one or an AAC one), put in the cache beforehand so the broker has it in hand at once. The format
+/// line the player shows ("Opus · …" or "AAC · …") tells which song is really being heard.
+@MainActor
+@Suite(.serialized) struct LiveEngineQueueTests {
+    private func makeLivePlayer(opus: [String], aac: [String]) throws -> (PlayerStore, () -> Void) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "boom.queue.\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func keep(_ fixture: String, _ demuxer: any AudioDemuxer, as ids: [String]) throws {
+            let url = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "BoomAudioTests/Fixtures/\(fixture)")
+            let buffer = TrackBuffer()
+            for event in try demuxer.feed(try Data(contentsOf: url)) {
+                switch event {
+                case .track(let info): buffer.setTrack(info)
+                case .packets(let packets): buffer.append(packets)
+                }
+            }
+            buffer.seal()
+            let file = try #require(buffer.serialized())
+            for id in ids { try file.write(to: folder.appending(path: "\(id).boomtrk")) }
+        }
+        try keep("sine-opus.webm", WebMDemuxer(), as: opus)
+        try keep("sine-aac.frag.mp4", FragmentedMP4Demuxer(), as: aac)
+        let defaults = try #require(UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)"))
+        let browser = HiddenBrowser(defaults: defaults, sweepsForgottenStores: false)
+        let broker = StreamBroker(browser: browser, cache: AudioCache(folder: folder), defaults: defaults)
+        let engine = LiveEngine(broker: broker, system: SystemAudio(), rendersOffline: true)
+        let player = PlayerStore(api: StubAPI(), engine: engine, defaults: defaults)
+        player.isAutoplayEnabled = false
+        return (player, {
+            player.stop()
+            try? FileManager.default.removeItem(at: folder)
+        })
+    }
+
+    private func tone(_ id: String) -> Song { Song(videoId: id, title: id, duration: 12) }
+
+    /// Near the end of a song, with the next one already joined on behind it, the listener turns repeat one on:
+    /// the same song starts again, each time round, and the next song is never heard.
+    @Test func repeatOneTurnedOnAfterTheNextSongWasPrepared() async throws {
+        let (player, done) = try makeLivePlayer(opus: ["aaa"], aac: ["bbb"])
+        defer { done() }
+        player.play(songs: [tone("aaa"), tone("bbb")])
+        #expect(await eventually(5) { player.status == .playing && player.audioFormat?.hasPrefix("Opus") == true })
+        for _ in 0..<2 {
+            player.seek(to: 9.5)
+            try await Task.sleep(for: .milliseconds(500))
+            player.setRepeatMode(.one)
+            // Past the end of the song: it has started again from the top.
+            try await Task.sleep(for: .milliseconds(3000))
+            #expect(player.current?.videoId == "aaa")
+            #expect(await eventually(3) { player.status == .playing && player.clock.position < 3 })
+            #expect(player.audioFormat?.hasPrefix("Opus") == true)
+        }
+    }
+
+    /// Shuffle switched on, and later off, after the next song was already joined on: the song "Up next" shows is
+    /// the one that is heard.
+    @Test func shuffleSwitchedAfterTheNextSongWasPreparedPlaysWhatUpNextShows() async throws {
+        let others = (2..<8).map { "t\($0)" }
+        let (player, done) = try makeLivePlayer(opus: ["t0"] + others, aac: ["t1"])
+        defer { done() }
+        player.play(songs: (["t0", "t1"] + others).map(tone))
+        #expect(await eventually(5) { player.status == .playing })
+
+        // t1, the AAC song, is prepared next; shuffle on must put another (an Opus one) in its place.
+        player.seek(to: 9.5)
+        try await Task.sleep(for: .milliseconds(500))
+        repeat {
+            if player.isShuffled { player.toggleShuffle() }
+            player.toggleShuffle()
+        } while player.upNext.first?.song.videoId == "t1"
+        let shown = try #require(player.upNext.first?.song.videoId)
+        #expect(await eventually(6) { player.current?.videoId == shown })
+        #expect(await eventually(3) { player.status == .playing && player.clock.position < 3 })
+        #expect(player.audioFormat?.hasPrefix("Opus") == true)
+
+        // Shuffled, an Opus song is prepared next; shuffle off brings t1 back to the front, and t1 is what is heard.
+        while player.upNext.first?.song.videoId == "t1" {
+            player.toggleShuffle()
+            player.toggleShuffle()
+        }
+        player.seek(to: 9.5)
+        try await Task.sleep(for: .milliseconds(500))
+        player.toggleShuffle()
+        #expect(player.upNext.first?.song.videoId == "t1")
+        #expect(await eventually(6) { player.current?.videoId == "t1" })
+        #expect(await eventually(3) { player.status == .playing && player.audioFormat?.hasPrefix("AAC") == true })
+    }
+}
+#endif
