@@ -189,6 +189,24 @@ private func songs(_ count: Int) -> [Song] {
         #expect(await eventually { store.queue.contains { $0.song.videoId == "more-x-1" } })
     }
 
+    /// One tap on repeat from off loops the current song: it starts again when it ends and the next song never comes.
+    @Test func oneTapOnRepeatLoopsTheSong() async throws {
+        let (store, _) = makeStore()
+        var heard: [String] = []
+        store.onListen = { heard.append($0.videoId) }
+        store.play(songs: [Song(videoId: "loop", title: "Loop", duration: 0.8), Song(videoId: "after", title: "After", duration: 0.8)])
+        #expect(store.repeatMode == .off)
+        store.cycleRepeatMode()
+        #expect(store.repeatMode == .one)
+        #expect(await eventually(6) { heard.count >= 2 })
+        #expect(Set(heard) == ["loop"])
+        #expect(store.current?.videoId == "loop")
+        store.cycleRepeatMode()
+        #expect(store.repeatMode == .all)
+        store.cycleRepeatMode()
+        #expect(store.repeatMode == .off)
+    }
+
     @Test func likingTheCurrentSongStaysWithThatSong() async throws {
         let (store, _) = makeStore()
         store.play(songs: songs(3), startAt: 0)
@@ -233,8 +251,9 @@ private func songs(_ count: Int) -> [Song] {
         #expect(store.upNext.map(\.song.videoId) == inOrder)
     }
 
-    /// Shuffle switched on just after tapping a song, before its radio has arrived: the radio comes in shuffled.
-    @Test func aRadioArrivingAfterShuffleIsOnComesInShuffled() async throws {
+    /// Shuffle switched on just after tapping a song, before its radio has arrived: the radio still comes in the order
+    /// the service gave, and stays so when shuffle goes off.
+    @Test func aRadioArrivingAfterShuffleIsOnKeepsTheServicesOrder() async throws {
         let api = StubAPI()
         api.radioLength = 30
         let engine = SimulatedEngine()
@@ -245,14 +264,13 @@ private func songs(_ count: Int) -> [Song] {
         let radio = (1...30).map { "abc-r\($0)" }
         #expect(store.isShuffled)
         #expect(store.current?.videoId == "abc")
-        #expect(Set(store.upNext.map(\.song.videoId)) == Set(radio))
-        #expect(store.upNext.map(\.song.videoId) != radio)
+        #expect(store.upNext.map(\.song.videoId) == radio)
         store.toggleShuffle()
         #expect(store.upNext.map(\.song.videoId) == radio)
     }
 
-    /// More of a radio, fetched while shuffled, joins in random order; shuffle off puts it in its own order.
-    @Test func moreOfARadioWhileShuffledComesInShuffled() async throws {
+    /// More of a radio, fetched while shuffled, joins in the order the service gave, and stays so when shuffle goes off.
+    @Test func moreOfARadioWhileShuffledKeepsTheServicesOrder() async throws {
         let api = StubAPI()
         api.moreLength = 30
         let engine = SimulatedEngine()
@@ -264,11 +282,21 @@ private func songs(_ count: Int) -> [Song] {
         store.jump(to: store.queue[4].id)
         #expect(await eventually { store.queue.count == 36 })
         let more = (1...30).map { "more-abc-\($0)" }
-        let arrived = store.queue.suffix(30).map(\.song.videoId)
-        #expect(Set(arrived) == Set(more))
-        #expect(arrived != more)
+        #expect(Array(store.queue.suffix(30).map(\.song.videoId)) == more)
         store.toggleShuffle()
         #expect(Array(store.queue.suffix(30).map(\.song.videoId)) == more)
+    }
+
+    /// The autoplay radio after a list ends, with shuffle on, joins in the order the service gave.
+    @Test func theAutoplayRadioAfterAListKeepsTheServicesOrderWhileShuffled() async throws {
+        let api = StubAPI()
+        api.radioLength = 30
+        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let list = [Song(videoId: "only", title: "Only", duration: 0.2)]
+        store.play(songs: list, startAt: 0, source: QueueSource(kind: .album, label: "Album", title: "A"), shuffled: true)
+        #expect(store.isShuffled)
+        #expect(await eventually { store.queue.count == 31 })
+        #expect(store.queue.map(\.song.videoId) == ["only"] + (1...30).map { "only-r\($0)" })
     }
 
     /// A song added by hand keeps its place when shuffle goes off, ahead of songs that arrived later.
@@ -302,6 +330,38 @@ private func songs(_ count: Int) -> [Song] {
         store.play(WatchEndpoint(videoId: "abc"), shuffled: true)
         #expect(await eventually { store.queue.count == 6 })
         #expect(store.isShuffled)
+    }
+
+    /// A queue the service returns for an endpoint (Start radio, an artist's Radio) plays in the service's order with
+    /// shuffle on, shuffle stays on, and shuffle off afterwards changes nothing.
+    @Test func anEndpointQueueKeepsTheServicesOrderWhileShuffleIsOn() async throws {
+        let api = StubAPI()
+        api.radioLength = 30
+        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        store.toggleShuffle()
+        #expect(store.isShuffled)
+        store.play(WatchEndpoint(videoId: "abc"))
+        #expect(await eventually { store.queue.count == 31 })
+        let order = ["abc"] + (1...30).map { "abc-r\($0)" }
+        #expect(store.isShuffled)
+        #expect(store.queue.map(\.song.videoId) == order)
+        store.toggleShuffle()
+        #expect(!store.isShuffled)
+        #expect(store.queue.map(\.song.videoId) == order)
+    }
+
+    /// The artist's Shuffle button asks the service for its own shuffled mix: shuffle lights, the order is kept.
+    @Test func anEndpointPlayedShuffledKeepsTheServicesOrder() async throws {
+        let api = StubAPI()
+        api.radioLength = 30
+        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        store.play(WatchEndpoint(videoId: "abc"), shuffled: true)
+        #expect(await eventually { store.queue.count == 31 })
+        let order = ["abc"] + (1...30).map { "abc-r\($0)" }
+        #expect(store.isShuffled)
+        #expect(store.queue.map(\.song.videoId) == order)
+        store.toggleShuffle()
+        #expect(store.queue.map(\.song.videoId) == order)
     }
 
     /// A list's own Shuffle button: the player shows shuffle on, and shuffle off puts the list's order back. Its

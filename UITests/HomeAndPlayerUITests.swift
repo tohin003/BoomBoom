@@ -114,11 +114,11 @@ final class HomeAndPlayerUITests: BoomUITestCase {
         fullPlayer.buttons["Shuffle on"].tap()
         expect(fullPlayer.buttons["Shuffle off"], "Shuffle off", timeout: 5)
         fullPlayer.buttons["Repeat off"].tap()
-        expect(fullPlayer.buttons["Repeat all"], "Repeat all", timeout: 5)
-        fullPlayer.buttons["Repeat all"].tap()
         expect(fullPlayer.buttons["Repeat one"], "Repeat one", timeout: 5)
         checkpoint("repeat one")
         fullPlayer.buttons["Repeat one"].tap()
+        expect(fullPlayer.buttons["Repeat all"], "Repeat all", timeout: 5)
+        fullPlayer.buttons["Repeat all"].tap()
         expect(fullPlayer.buttons["Repeat off"], "Repeat off", timeout: 5)
 
         // Up next: tap another row.

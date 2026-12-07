@@ -48,6 +48,10 @@ Quality and accuracy come first. No YouTube or YouTube Music logos, names or art
    one): repeat a tap that changed nothing, as `BrowseUITests.flip` does, before calling it a fault.
 6. **Never write secrets, cookies, tokens or the person's e-mail address** into files, logs or reports.
 7. Comments say what the code is for, in plain words. No comment noise.
+8. **"Up next" recommendations stay as given.** Apart from leaving out unavailable songs and songs already queued,
+   the songs the service returns for "Up next" (a radio, more of it, autoplay after a list, a queue started from the
+   service's own endpoint) keep the service's order, shuffle on or off. Only the listener's own actions change Up next
+   after that. The owner asked for this on 7 December 2026.
 
 ## Signing
 

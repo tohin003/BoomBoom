@@ -206,7 +206,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
                 let start = entries.first { $0.song.videoId == wanted } ?? entries[0]
                 if let videoId = endpoint.videoId { rememberExtras(for: videoId, from: result) }
                 generation -= 1
-                replaceQueue(entries, current: start.id, source: source, shuffled: shuffled)
+                replaceQueue(entries, current: start.id, source: source, shuffled: shuffled, keepsOrder: true)
                 continuation = result.continuation
             } catch {
                 guard request == generation else { return }
@@ -397,9 +397,9 @@ public final class PlayerStore: PlaybackEngineDelegate {
 
     public func cycleRepeatMode() {
         switch repeatMode {
-        case .off: setRepeatMode(.all)
-        case .all: setRepeatMode(.one)
-        case .one: setRepeatMode(.off)
+        case .off: setRepeatMode(.one)
+        case .one: setRepeatMode(.all)
+        case .all: setRepeatMode(.off)
         }
     }
 
@@ -512,12 +512,15 @@ public final class PlayerStore: PlaybackEngineDelegate {
     // MARK: Inside: moving through the queue
 
     /// `shuffled` sets shuffle for the new queue; nil keeps it as it is. Shuffled, the chosen song comes first and
-    /// every other one follows in random order.
-    private func replaceQueue(_ entries: [QueueEntry], current: UUID, source: QueueSource?, shuffled: Bool? = nil) {
+    /// every other one follows in random order, unless `keepsOrder`: a queue the service returned keeps its order, and
+    /// shuffle on then records that same order for when it goes off.
+    private func replaceQueue(
+        _ entries: [QueueEntry], current: UUID, source: QueueSource?, shuffled: Bool? = nil, keepsOrder: Bool = false
+    ) {
         generation += 1
         if shuffled ?? isShuffled, let chosen = entries.first(where: { $0.id == current }) {
             let others = entries.filter { $0.id != current }
-            queue = [chosen] + others.shuffled()
+            queue = keepsOrder ? entries : [chosen] + others.shuffled()
             shuffle = .on(orderBefore: others.map(\.id))
         } else {
             queue = entries
@@ -528,8 +531,8 @@ public final class PlayerStore: PlaybackEngineDelegate {
         move(to: current, arrival: .chosen)
     }
 
-    /// Songs that join the end of the queue by themselves (a radio, more of a radio or a list). While shuffled they
-    /// come in random order, and their own order is kept for when shuffle goes off.
+    /// Songs that join the end of the queue by themselves (a radio, more of it, autoplay after a list). They keep the
+    /// order the service gave, shuffle or not, and that order is recorded for when shuffle goes off.
     private func appendArrivals(_ songs: [Song]) {
         let entries = songs.map { QueueEntry(song: $0) }
         guard case .on(let orderBefore) = shuffle else {
@@ -537,7 +540,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
             return
         }
         shuffle = .on(orderBefore: orderBefore + entries.map(\.id))
-        queue.append(contentsOf: entries.shuffled())
+        queue.append(contentsOf: entries)
     }
 
     /// Makes an entry the current song and starts it. `arrival` says whether the listener picked it or the queue
