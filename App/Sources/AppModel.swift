@@ -15,6 +15,7 @@ final class AppModel {
 
     @ObservationIgnored private var didStart = false
     @ObservationIgnored private var diagnostics: Diagnostics?
+    @ObservationIgnored private let island: IslandController
 
     init() {
         let browser = HiddenBrowser()
@@ -25,6 +26,8 @@ final class AppModel {
         runtime = BoomRuntime(
             api: api, browser: browser, listeningURL: support.appending(path: "Listening.json"),
             playlistsURL: support.appending(path: "Playlists.json"))
+        // At launch, so the island's buttons find the player even when one of them is what started the app.
+        island = IslandController(player: runtime.services.player, equalizer: runtime.services.equalizer)
     }
 
     /// Called once the app's window exists: the hidden tab only runs properly inside a window.

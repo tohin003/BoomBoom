@@ -8,23 +8,31 @@
 
 /* Begin PBXBuildFile section */
 		00266AA0C6881E0B34C37BDD /* ScratchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21C44DCBA1E0D8F805495CA /* ScratchUITests.swift */; };
+		00E6C0A7ECE85058EEBD36A6 /* IslandController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E116D3F482174F57703200A /* IslandController.swift */; };
 		05F35D8B7D5975761E1939BE /* CollectionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C5781A95F9DEEB2199DB347 /* CollectionUITests.swift */; };
 		0DC9E3FDAE1FD0ED81A68468 /* InnerTube in Frameworks */ = {isa = PBXBuildFile; productRef = 070EAB9544A6AF13FD2E696A /* InnerTube */; };
 		154E03AB40D4961BAAB1A410 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28E6D89C3D72419F0C5455EA /* AppModel.swift */; };
+		1C23DDA0BA139A3559EE3AE8 /* FeaturePlayer in Frameworks */ = {isa = PBXBuildFile; productRef = 346402F028C46A4B904B0D1C /* FeaturePlayer */; };
 		1CE6422BC6B3EF85DEADD351 /* HomeAndPlayerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22016937ACE858C0263E4B18 /* HomeAndPlayerUITests.swift */; };
-		37C6366E22F97F1C24BCD63E /* FeaturePlayer in Frameworks */ = {isa = PBXBuildFile; productRef = 346402F028C46A4B904B0D1C /* FeaturePlayer */; };
+		2C424BD288B291D06AE975E8 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F0FEF7F54BF3FD500DC6F085 /* SwiftUI.framework */; };
+		308BF11773DD7BB416D2CCDB /* IslandUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B49851DA2BDB8B6FF5A452E0 /* IslandUITests.swift */; };
+		37C6366E22F97F1C24BCD63E /* FeatureBrowse in Frameworks */ = {isa = PBXBuildFile; productRef = 7F4184D7F1B21353DDC3EE9E /* FeatureBrowse */; };
 		3DF6EE9EC10E489AC4921DAE /* BoomModels in Frameworks */ = {isa = PBXBuildFile; productRef = 4F4D066E8CA829581F59EFF1 /* BoomModels */; };
+		3F8B1FC0F6B024C66074FF98 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5153E93073D0A45CC0921DF7 /* WidgetKit.framework */; };
 		553826061F86F29D0413B579 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F6B84E10031C220608EF8B5E /* Assets.xcassets */; };
 		5C558749D2AD310620A51558 /* SignInSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD3B897B61C8EFB53B5A7984 /* SignInSheet.swift */; };
 		5E6C12B55216230908A65A08 /* BrowseUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEDA016F8FAD7BAA679143E2 /* BrowseUITests.swift */; };
 		7C2FF030079CD71DF951CCD3 /* BoomBoomApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD628B61A10298B4B39453C3 /* BoomBoomApp.swift */; };
 		8E6911CC18252382F89809EA /* AccountsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 754FF46361E74609C7DDF903 /* AccountsUITests.swift */; };
-		90849BC3C5DF249386929479 /* BoomDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 72372BF53195530541C1ABDB /* BoomDesign */; };
+		90849BC3C5DF249386929479 /* BoomIsland in Frameworks */ = {isa = PBXBuildFile; productRef = 3EF8D95415DEB6C9204052AC /* BoomIsland */; };
 		9779308628C3305515C455C1 /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6317DCD45127FED92F87500C /* Diagnostics.swift */; };
 		9B7FE0150E153DDD4C844176 /* SearchUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C9BCC12570ABDA2635185A /* SearchUITests.swift */; };
+		9DD247263E4749FDAF7B4DBD /* BoomIsland in Frameworks */ = {isa = PBXBuildFile; productRef = 0A512E4D733844480218E53E /* BoomIsland */; };
+		A20D92849A90DDC392C01782 /* PlayerActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D68057218456753E60CD80A /* PlayerActivity.swift */; };
 		B0610A96A0CDD6D2CCEA67FD /* BoomUITestCase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77A436E9975D10B7A77B7D59 /* BoomUITestCase.swift */; };
 		B84C7E4C9635B5485A050FE6 /* DownloadsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909E41DB95EE6AAD3F3AA9D7 /* DownloadsUITests.swift */; };
-		DB51CCF228F6D03230DCE0C2 /* FeatureBrowse in Frameworks */ = {isa = PBXBuildFile; productRef = 7F4184D7F1B21353DDC3EE9E /* FeatureBrowse */; };
+		D65EFCC7EEBD2B16477A1A40 /* IslandExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 181392DF20E26A4C4B3E70DA /* IslandExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		DB51CCF228F6D03230DCE0C2 /* BoomDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 72372BF53195530541C1ABDB /* BoomDesign */; };
 		DDD120BB638D6027E9CDF06F /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 794222DA8656B892464695A2 /* RootView.swift */; };
 		E23C179986F3CB9AD0B2CF92 /* EqualizerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFA10DBFA783629FE8EB6438 /* EqualizerUITests.swift */; };
 		FA8E0F28CEF438E4230F7C50 /* BoomPlayer in Frameworks */ = {isa = PBXBuildFile; productRef = 6B2D507F09973300485CC6FB /* BoomPlayer */; };
@@ -38,20 +46,45 @@
 			remoteGlobalIDString = 8D316F430BE042C3ED936627;
 			remoteInfo = BoomBoom;
 		};
+		F42799953505EEA17F9EDD03 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 352FDECBE1A9555948A628E8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 62E53674901785211E88EF39;
+			remoteInfo = IslandExtension;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		EF64B5D6D5A868BF8B9BA5AA /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D65EFCC7EEBD2B16477A1A40 /* IslandExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0F2D4922964BC424200647AD /* BoomCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BoomCore; path = Packages/BoomCore; sourceTree = SOURCE_ROOT; };
+		181392DF20E26A4C4B3E70DA /* IslandExtension.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = IslandExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		20C9BCC12570ABDA2635185A /* SearchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchUITests.swift; sourceTree = "<group>"; };
 		22016937ACE858C0263E4B18 /* HomeAndPlayerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeAndPlayerUITests.swift; sourceTree = "<group>"; };
 		28E6D89C3D72419F0C5455EA /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		2BAC86BDD925FA6B367457E0 /* BoomFeatures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BoomFeatures; path = Packages/BoomFeatures; sourceTree = SOURCE_ROOT; };
 		3E6B455F3198CBB1B3A4DE65 /* BoomBoom.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BoomBoom.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5153E93073D0A45CC0921DF7 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		62244980CF429E12FA9E0B59 /* BoomEngine */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BoomEngine; path = Packages/BoomEngine; sourceTree = SOURCE_ROOT; };
 		6317DCD45127FED92F87500C /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		754FF46361E74609C7DDF903 /* AccountsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountsUITests.swift; sourceTree = "<group>"; };
 		77A436E9975D10B7A77B7D59 /* BoomUITestCase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoomUITestCase.swift; sourceTree = "<group>"; };
 		794222DA8656B892464695A2 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		7D68057218456753E60CD80A /* PlayerActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerActivity.swift; sourceTree = "<group>"; };
+		8E116D3F482174F57703200A /* IslandController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandController.swift; sourceTree = "<group>"; };
 		909E41DB95EE6AAD3F3AA9D7 /* DownloadsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsUITests.swift; sourceTree = "<group>"; };
 		9C5781A95F9DEEB2199DB347 /* CollectionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionUITests.swift; sourceTree = "<group>"; };
 		A028757C529ED15E2B3A96D1 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
@@ -59,12 +92,24 @@
 		AD3B897B61C8EFB53B5A7984 /* SignInSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInSheet.swift; sourceTree = "<group>"; };
 		AD628B61A10298B4B39453C3 /* BoomBoomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoomBoomApp.swift; sourceTree = "<group>"; };
 		AEDA016F8FAD7BAA679143E2 /* BrowseUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseUITests.swift; sourceTree = "<group>"; };
+		B49851DA2BDB8B6FF5A452E0 /* IslandUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandUITests.swift; sourceTree = "<group>"; };
 		E21C44DCBA1E0D8F805495CA /* ScratchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScratchUITests.swift; sourceTree = "<group>"; };
+		F0FEF7F54BF3FD500DC6F085 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		F6B84E10031C220608EF8B5E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		FFA10DBFA783629FE8EB6438 /* EqualizerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EqualizerUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		6656660FDFE1F9738981F7BD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9DD247263E4749FDAF7B4DBD /* BoomIsland in Frameworks */,
+				3F8B1FC0F6B024C66074FF98 /* WidgetKit.framework in Frameworks */,
+				2C424BD288B291D06AE975E8 /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		77716F748492215483006421 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -72,9 +117,10 @@
 				3DF6EE9EC10E489AC4921DAE /* BoomModels in Frameworks */,
 				0DC9E3FDAE1FD0ED81A68468 /* InnerTube in Frameworks */,
 				FA8E0F28CEF438E4230F7C50 /* BoomPlayer in Frameworks */,
-				90849BC3C5DF249386929479 /* BoomDesign in Frameworks */,
-				DB51CCF228F6D03230DCE0C2 /* FeatureBrowse in Frameworks */,
-				37C6366E22F97F1C24BCD63E /* FeaturePlayer in Frameworks */,
+				90849BC3C5DF249386929479 /* BoomIsland in Frameworks */,
+				DB51CCF228F6D03230DCE0C2 /* BoomDesign in Frameworks */,
+				37C6366E22F97F1C24BCD63E /* FeatureBrowse in Frameworks */,
+				1C23DDA0BA139A3559EE3AE8 /* FeaturePlayer in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -89,15 +135,34 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		5C8B6191DA8CFA35D261AB07 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				F0FEF7F54BF3FD500DC6F085 /* SwiftUI.framework */,
+				5153E93073D0A45CC0921DF7 /* WidgetKit.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		6B8F18D213FDB124847E837E = {
 			isa = PBXGroup;
 			children = (
 				ADE79CD7877D961E5CD699AA /* App */,
 				A7CFE318F120219602DEE4C8 /* Config */,
+				A16BECC13F1DEEB81AF8C4B0 /* Island */,
 				DBDD57C981050458E7745EA7 /* Packages */,
 				B10FCE0521A0F6B610E82CCA /* UITests */,
+				5C8B6191DA8CFA35D261AB07 /* Frameworks */,
 				F5FBD51F7F95BDAB33024A53 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		A16BECC13F1DEEB81AF8C4B0 /* Island */ = {
+			isa = PBXGroup;
+			children = (
+				7D68057218456753E60CD80A /* PlayerActivity.swift */,
+			);
+			path = Island;
 			sourceTree = "<group>";
 		};
 		A7CFE318F120219602DEE4C8 /* Config */ = {
@@ -127,6 +192,7 @@
 				909E41DB95EE6AAD3F3AA9D7 /* DownloadsUITests.swift */,
 				FFA10DBFA783629FE8EB6438 /* EqualizerUITests.swift */,
 				22016937ACE858C0263E4B18 /* HomeAndPlayerUITests.swift */,
+				B49851DA2BDB8B6FF5A452E0 /* IslandUITests.swift */,
 				E21C44DCBA1E0D8F805495CA /* ScratchUITests.swift */,
 				20C9BCC12570ABDA2635185A /* SearchUITests.swift */,
 			);
@@ -148,6 +214,7 @@
 			children = (
 				3E6B455F3198CBB1B3A4DE65 /* BoomBoom.app */,
 				A80AE87738229B96E459D508 /* BoomBoomUITests.xctest */,
+				181392DF20E26A4C4B3E70DA /* IslandExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -158,6 +225,7 @@
 				28E6D89C3D72419F0C5455EA /* AppModel.swift */,
 				AD628B61A10298B4B39453C3 /* BoomBoomApp.swift */,
 				6317DCD45127FED92F87500C /* Diagnostics.swift */,
+				8E116D3F482174F57703200A /* IslandController.swift */,
 				794222DA8656B892464695A2 /* RootView.swift */,
 				AD3B897B61C8EFB53B5A7984 /* SignInSheet.swift */,
 			);
@@ -185,6 +253,25 @@
 			productReference = A80AE87738229B96E459D508 /* BoomBoomUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		62E53674901785211E88EF39 /* IslandExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CB6B6EF3823840E545307E9A /* Build configuration list for PBXNativeTarget "IslandExtension" */;
+			buildPhases = (
+				50AC5FF92F7475C244799B54 /* Sources */,
+				6656660FDFE1F9738981F7BD /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = IslandExtension;
+			packageProductDependencies = (
+				0A512E4D733844480218E53E /* BoomIsland */,
+			);
+			productName = IslandExtension;
+			productReference = 181392DF20E26A4C4B3E70DA /* IslandExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		8D316F430BE042C3ED936627 /* BoomBoom */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 6280EC83FAB37E9D4878D8AB /* Build configuration list for PBXNativeTarget "BoomBoom" */;
@@ -192,16 +279,19 @@
 				32944A12D40B0C438EF4A72A /* Sources */,
 				0E1438CAFD6D60BB30766DA8 /* Resources */,
 				77716F748492215483006421 /* Frameworks */,
+				EF64B5D6D5A868BF8B9BA5AA /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				B5233FA672CECFB070974421 /* PBXTargetDependency */,
 			);
 			name = BoomBoom;
 			packageProductDependencies = (
 				4F4D066E8CA829581F59EFF1 /* BoomModels */,
 				070EAB9544A6AF13FD2E696A /* InnerTube */,
 				6B2D507F09973300485CC6FB /* BoomPlayer */,
+				3EF8D95415DEB6C9204052AC /* BoomIsland */,
 				72372BF53195530541C1ABDB /* BoomDesign */,
 				7F4184D7F1B21353DDC3EE9E /* FeatureBrowse */,
 				346402F028C46A4B904B0D1C /* FeaturePlayer */,
@@ -223,6 +313,10 @@
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 						TestTargetID = 8D316F430BE042C3ED936627;
+					};
+					62E53674901785211E88EF39 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
 					};
 					8D316F430BE042C3ED936627 = {
 						DevelopmentTeam = "";
@@ -250,6 +344,7 @@
 			projectRoot = "";
 			targets = (
 				8D316F430BE042C3ED936627 /* BoomBoom */,
+				62E53674901785211E88EF39 /* IslandExtension */,
 				3B00EA7B0876E98907FBB144 /* BoomBoomUITests */,
 			);
 		};
@@ -274,8 +369,17 @@
 				154E03AB40D4961BAAB1A410 /* AppModel.swift in Sources */,
 				7C2FF030079CD71DF951CCD3 /* BoomBoomApp.swift in Sources */,
 				9779308628C3305515C455C1 /* Diagnostics.swift in Sources */,
+				00E6C0A7ECE85058EEBD36A6 /* IslandController.swift in Sources */,
 				DDD120BB638D6027E9CDF06F /* RootView.swift in Sources */,
 				5C558749D2AD310620A51558 /* SignInSheet.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		50AC5FF92F7475C244799B54 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A20D92849A90DDC392C01782 /* PlayerActivity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -290,6 +394,7 @@
 				B84C7E4C9635B5485A050FE6 /* DownloadsUITests.swift in Sources */,
 				E23C179986F3CB9AD0B2CF92 /* EqualizerUITests.swift in Sources */,
 				1CE6422BC6B3EF85DEADD351 /* HomeAndPlayerUITests.swift in Sources */,
+				308BF11773DD7BB416D2CCDB /* IslandUITests.swift in Sources */,
 				00266AA0C6881E0B34C37BDD /* ScratchUITests.swift in Sources */,
 				9B7FE0150E153DDD4C844176 /* SearchUITests.swift in Sources */,
 			);
@@ -298,6 +403,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		B5233FA672CECFB070974421 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 62E53674901785211E88EF39 /* IslandExtension */;
+			targetProxy = F42799953505EEA17F9EDD03 /* PBXContainerItemProxy */;
+		};
 		E20F9CC1615C66007A9EEB4E /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 8D316F430BE042C3ED936627 /* BoomBoom */;
@@ -397,6 +507,46 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		58B31C9D5FC8E400D0C3EE8D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Island/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOOM_BUNDLE_ID).island";
+				SDKROOT = iphoneos;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		628A23AFE6A34B11ECEB230D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Island/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BOOM_BUNDLE_ID).island";
+				SDKROOT = iphoneos;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -555,6 +705,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		CB6B6EF3823840E545307E9A /* Build configuration list for PBXNativeTarget "IslandExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				628A23AFE6A34B11ECEB230D /* Debug */,
+				58B31C9D5FC8E400D0C3EE8D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -577,9 +736,17 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = InnerTube;
 		};
+		0A512E4D733844480218E53E /* BoomIsland */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BoomIsland;
+		};
 		346402F028C46A4B904B0D1C /* FeaturePlayer */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FeaturePlayer;
+		};
+		3EF8D95415DEB6C9204052AC /* BoomIsland */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BoomIsland;
 		};
 		4F4D066E8CA829581F59EFF1 /* BoomModels */ = {
 			isa = XCSwiftPackageProductDependency;

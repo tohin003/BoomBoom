@@ -19,6 +19,23 @@ final class NowPlayingCenter {
         player.onChange = { [weak self] _ in self?.publish() }
         installCommands()
         UIApplication.shared.beginReceivingRemoteControlEvents()
+        reflectCommandState(of: player)
+    }
+
+    /// Keeps shuffle and repeat showing the player's own state, whichever screen changed it.
+    private func reflectCommandState(of player: PlayerStore) {
+        // The player lives as long as the app, so watching it for good is fine.
+        Task {
+            for await (shuffled, repeatMode) in Observations({ (player.isShuffled, player.repeatMode) }) {
+                let commands = MPRemoteCommandCenter.shared()
+                commands.changeShuffleModeCommand.currentShuffleType = shuffled ? .items : .off
+                commands.changeRepeatModeCommand.currentRepeatType = switch repeatMode {
+                case .off: .off
+                case .all: .all
+                case .one: .one
+                }
+            }
+        }
     }
 
     private func installCommands() {
@@ -42,6 +59,21 @@ final class NowPlayingCenter {
         on(commands.togglePlayPauseCommand) { player, _ in player.togglePlayPause(); return true }
         on(commands.nextTrackCommand) { player, _ in player.next(); return true }
         on(commands.previousTrackCommand) { player, _ in player.previous(); return true }
+        on(commands.changeShuffleModeCommand) { player, event in
+            guard let event = event as? MPChangeShuffleModeCommandEvent else { return false }
+            if (event.shuffleType != .off) != player.isShuffled { player.toggleShuffle() }
+            return true
+        }
+        on(commands.changeRepeatModeCommand) { player, event in
+            guard let event = event as? MPChangeRepeatModeCommandEvent else { return false }
+            let mode: RepeatMode = switch event.repeatType {
+            case .off: .off
+            case .one: .one
+            default: .all
+            }
+            player.setRepeatMode(mode)
+            return true
+        }
         on(commands.changePlaybackPositionCommand) { player, event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return false }
             player.seek(to: event.positionTime)
