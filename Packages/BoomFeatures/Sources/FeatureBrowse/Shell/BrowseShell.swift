@@ -37,6 +37,8 @@ public enum BrowseStart: Hashable, Sendable {
     case settings
     /// The Downloads screen, pushed onto Library.
     case downloads
+    /// The "My Top 100" screen, pushed onto Library.
+    case topSongs
 }
 
 /// The app's frame: Home, Explore and Library, each with its own navigation stack, a flat tab bar, and the
@@ -164,6 +166,7 @@ final class ShellRouter {
         case .moods: tab = .explore; startPath = [.moods]
         case .settings: startPath = [.settings]
         case .downloads: tab = .library; startPath = [.downloads]
+        case .topSongs: tab = .library; startPath = [.topSongs]
         }
         selected = tab
         visited = [tab]
@@ -256,6 +259,8 @@ struct RouteScreen: View {
                 DownloadsScreen()
             case .downloadedCollection(let id):
                 DownloadedCollectionScreen(id: id)
+            case .topSongs:
+                TopSongsScreen()
             }
         }
         .background(BoomColor.background.ignoresSafeArea())

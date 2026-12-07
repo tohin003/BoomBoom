@@ -30,6 +30,8 @@ public struct PlaylistEditorSheet: View {
     @State private var status = Status.idle
     @State private var removalNotice: String?
     @State private var isConfirmingDelete = false
+    /// A song was taken out: the marks on songs must be worked out again once the sheet closes.
+    @State private var removedASong = false
 
     /// - Parameters:
     ///   - onChanged: Called after anything was saved or a song was removed, so the page behind can reload.
@@ -101,6 +103,11 @@ public struct PlaylistEditorSheet: View {
             Text(message)
         }
         .task { await loadRemainingSongs() }
+        .onDisappear {
+            guard removedASong else { return }
+            let playlists = services.playlists
+            Task { await playlists.refresh() }
+        }
     }
 
     // MARK: Sections
@@ -226,12 +233,14 @@ public struct PlaylistEditorSheet: View {
         status = .deleting
         let id = page.playlist.id
         let api = services.api
+        let playlists = services.playlists
         Task {
             do {
                 try await api.deletePlaylist(id: id)
                 onChanged()
                 dismiss()
                 onDeleted()
+                await playlists.refresh()
             } catch {
                 status = .failed("Couldn't delete the playlist. " + userMessage(for: error))
             }
@@ -246,6 +255,7 @@ public struct PlaylistEditorSheet: View {
         Task {
             do {
                 try await api.removeFromPlaylist(id: id, songs: [song])
+                removedASong = true
                 onChanged()
             } catch {
                 if !songs.contains(where: { $0.entryKey == song.entryKey }) {

@@ -149,10 +149,13 @@ private struct RelatedCard: View {
                 .foregroundStyle(BoomColor.textPrimary)
                 .lineLimit(2)
                 .multilineTextAlignment(isArtist ? .center : .leading)
-            Text(item.subtitle)
-                .font(BoomFont.itemSubtitle)
-                .foregroundStyle(BoomColor.textSecondary)
-                .lineLimit(1)
+            HStack(spacing: 5) {
+                if let song = item.song { SongMarks(song.videoId, size: 12) }
+                Text(item.subtitle)
+                    .font(BoomFont.itemSubtitle)
+                    .foregroundStyle(BoomColor.textSecondary)
+                    .lineLimit(1)
+            }
         }
         .frame(width: width, alignment: isArtist ? .center : .leading)
         .accessibilityElement(children: .combine)
@@ -177,10 +180,13 @@ private struct RelatedRow: View {
                     .font(BoomFont.itemTitle)
                     .foregroundStyle(BoomColor.textPrimary)
                     .lineLimit(1)
-                Text(item.subtitle)
-                    .font(BoomFont.itemSubtitle)
-                    .foregroundStyle(BoomColor.textSecondary)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if let song = item.song { SongMarks(song.videoId, size: 12) }
+                    Text(item.subtitle)
+                        .font(BoomFont.itemSubtitle)
+                        .foregroundStyle(BoomColor.textSecondary)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

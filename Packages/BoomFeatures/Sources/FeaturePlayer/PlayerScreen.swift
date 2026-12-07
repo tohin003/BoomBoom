@@ -226,7 +226,10 @@ private struct TitleBlock: View {
             VStack(spacing: 4) {
                 MarqueeText(
                     text: song?.title ?? "", font: .system(.title2, weight: .bold), alignment: .center)
-                artistLine(song)
+                HStack(spacing: 6) {
+                    if let song { SongMarks(song.videoId, size: 14) }
+                    artistLine(song)
+                }
             }
             .frame(maxWidth: .infinity)
             rateButton(player, .like)

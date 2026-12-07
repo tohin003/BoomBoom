@@ -14,6 +14,8 @@ enum BrowseRoute: Hashable {
     case downloads
     /// One downloaded album or playlist, by its browse id.
     case downloadedCollection(String)
+    /// "My Top 100": the listener's most played songs, kept on the phone.
+    case topSongs
 }
 
 /// Shows skeletons, an error with Retry, or the content, from a `LoadState`.

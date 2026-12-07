@@ -115,6 +115,11 @@ struct GalleryRoot: View {
             source: QueueSource(
                 kind: .playlist, label: "Playlist", title: "Late Night Harbour Mix",
                 endpoint: BrowseEndpoint(browseId: "VLPLharbour", pageType: .playlist)))
+        // `-marks 1` stages the song marks: some songs downloaded, some in one of the listener's own playlists.
+        if arguments.bool(forKey: "marks") {
+            for song in songs.enumerated().filter({ $0.offset % 3 == 0 }).map(\.element) { services.downloads.download(song) }
+            services.playlists.noteAdded(songs.enumerated().filter { $0.offset % 2 == 0 }.map(\.element.videoId), to: "PLmine")
+        }
         if let preset = arguments.string(forKey: "eqpreset"),
            let match = services.equalizer.presets.first(where: { $0.id == preset }) {
             services.equalizer.select(match)

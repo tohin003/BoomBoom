@@ -56,11 +56,14 @@ public struct ItemCard: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text(item.isArtist ? (artistDetail ?? "") : item.subtitle)
-                        .font(BoomFont.itemSubtitle)
-                        .foregroundStyle(BoomColor.textSecondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if let song = item.song { SongMarks(song.videoId, size: 12) }
+                        Text(item.isArtist ? (artistDetail ?? "") : item.subtitle)
+                            .font(BoomFont.itemSubtitle)
+                            .foregroundStyle(BoomColor.textSecondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .multilineTextAlignment(item.isArtist ? .center : .leading)
                 .frame(width: coverWidth, alignment: item.isArtist ? .center : .leading)

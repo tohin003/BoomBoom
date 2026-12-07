@@ -37,6 +37,7 @@ struct DownloadSongRow: View {
                             .lineLimit(1)
                         HStack(spacing: 5) {
                             DownloadBadge(item.state, size: 12)
+                            PlaylistBadge(services.playlists.isSaved(item.id), size: 12)
                             Text(DownloadsMath.detail(of: item, waitingForWiFi: services.downloads.isWaitingForWiFi))
                                 .font(BoomFont.caption.monospacedDigit())
                                 .foregroundStyle(isFailed ? BoomColor.destructive : BoomColor.textTertiary)
@@ -108,7 +109,7 @@ struct DownloadCollectionRow: View {
                 if case .selecting(let isSelected, _) = mode {
                     SelectionMark(isSelected: isSelected)
                 }
-                ArtworkView(collection.artwork, width: BoomMetrics.rowCover)
+                DownloadedCollectionCover(collection: collection, width: BoomMetrics.rowCover)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(collection.title)
                         .font(BoomFont.itemTitle)
@@ -265,5 +266,43 @@ struct PageErrorView: View {
                 .padding(.top, -16)
             }
         }
+    }
+}
+
+/// The notice for downloads held back because the phone is on mobile data and that is not allowed, with the button
+/// that allows it (a page that has the switch itself leaves the button out).
+struct WiFiWaitingBanner: View {
+    var offersMobileData = true
+
+    @Environment(AppServices.self) private var services
+    @State private var isAsking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Waiting for Wi-Fi", systemImage: "wifi")
+                .font(BoomFont.itemTitle)
+                .foregroundStyle(BoomColor.textPrimary)
+            Text("The phone is on mobile data, and downloads use Wi-Fi only. They start again as soon as you are on "
+                + "Wi-Fi.")
+                .font(BoomFont.itemSubtitle)
+                .foregroundStyle(BoomColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if offersMobileData {
+                Button("Use mobile data") { isAsking = true }
+                    .buttonStyle(OutlinePillButtonStyle(isCompact: true))
+                    .accessibilityIdentifier("downloads.mobileData")
+                    .confirmationDialog("Download over mobile data?", isPresented: $isAsking, titleVisibility: .visible) {
+                        Button("Use mobile data") { services.downloads.isMobileDataAllowed = true }
+                    } message: {
+                        Text("A song is about 4 to 10 MB. This stays on until you turn it off in Settings.")
+                    }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(BoomColor.surfaceRaised, in: RoundedRectangle(cornerRadius: BoomMetrics.cardRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: BoomMetrics.cardRadius).strokeBorder(BoomColor.accent.opacity(0.5)))
+        .accessibilityIdentifier("downloads.wifi")
     }
 }

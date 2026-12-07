@@ -46,6 +46,8 @@ struct LibraryScreen: View {
                     // First, and signed out too: downloads are on the phone and play without a connection.
                     DownloadsEntryRow()
                         .padding(.top, 4)
+                    // Also from the phone alone: the listener's own top songs.
+                    TopSongsSection()
                     if services.session.isSignedIn {
                         signedInContent
                     } else {
@@ -98,7 +100,12 @@ struct LibraryScreen: View {
             titleVisibility: .visible, presenting: playlistToDelete
         ) { playlist in
             Button("Delete", role: .destructive) {
-                Task { await model.deletePlaylist(playlist, api: api) }
+                let playlists = services.playlists
+                Task {
+                    await model.deletePlaylist(playlist, api: api)
+                    // Its songs may no longer be in any playlist (a refused delete is read again harmlessly).
+                    await playlists.refresh()
+                }
             }
         } message: { _ in
             Text("The playlist and the order of its songs will be gone. The songs themselves stay on BoomBoom.")

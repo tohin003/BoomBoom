@@ -116,6 +116,9 @@ public enum LibrarySelfCheck {
             check("expiry: nil without a property list", BuildInfo.expirationDate(inProfile: Data([1, 2, 3])) == nil)
         }
 
+        // 9. What the listening puts on screen.
+        report += await ListeningSelfCheck.run(api: api)
+
         return report
     }
 }

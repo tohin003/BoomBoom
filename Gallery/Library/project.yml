@@ -1,7 +1,7 @@
 # XcodeGen spec for the library UI demo app. Generate with:  /opt/homebrew/bin/xcodegen generate
 # Shows the Library tab, Settings, History and the playlist sheets on canned data (PreviewMusicAPI).
 # Launch arguments (read through UserDefaults):
-#   -screen library|settings|history|newplaylist|editor|selfcheck
+#   -screen library|settings|history|newplaylist|editor|selfcheck|top100  (-listen none: nothing counted; -keeptop 0)
 #   -signedin 0|1   -mode normal|empty|failreads|failwrites   -slow 1   -playing 1   -nodelay 1
 name: BoomGalleryLibrary
 

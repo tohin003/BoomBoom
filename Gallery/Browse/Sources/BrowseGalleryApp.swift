@@ -55,6 +55,9 @@ struct BrowseGalleryApp: App {
                 }
             }
             .task {
+                await PreviewListening.seed(services)
+            }
+            .task {
                 guard startsPlaying, services.player.current == nil else { return }
                 if let page = try? await services.api.album(id: "MPREb_afterhoursatlas") {
                     services.player.play(songs: page.tracks, startAt: 1, source: nil)
@@ -81,6 +84,7 @@ struct BrowseGalleryApp: App {
         case "charts": return .charts
         case "moods": return .moods
         case "settings": return .settings
+        case "top100": return .topSongs
         default: return .tab(.home)
         }
     }

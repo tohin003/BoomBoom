@@ -76,7 +76,7 @@ struct DownloadsScreen: View {
             if isEmpty { mode = .browsing }
         }
         .alert("Remove every download?", isPresented: isAsking(.removeAllAgain)) {
-            Button("Remove all", role: .destructive) { store.removeAll() }
+            Button("Remove all", role: .destructive) { services.removeAllDownloads() }
             Button("Keep them", role: .cancel) {}
         } message: {
             Text("All \(DownloadsMath.songs(store.items.count)) leave this phone, freeing "
@@ -136,7 +136,7 @@ struct DownloadsScreen: View {
                 }
             }
             if store.isWaitingForWiFi {
-                wifiBanner
+                WiFiWaitingBanner()
             } else if store.pendingCount > 0 {
                 Text("Downloads carry on while BoomBoom is open or playing music, and pick up where they left off "
                     + "next time otherwise.")
@@ -176,35 +176,6 @@ struct DownloadsScreen: View {
         case 1: return songs + " · 1 album or playlist"
         case let count: return songs + " · \(count) albums & playlists"
         }
-    }
-
-    private var wifiBanner: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Waiting for Wi-Fi", systemImage: "wifi")
-                .font(BoomFont.itemTitle)
-                .foregroundStyle(BoomColor.textPrimary)
-            Text("The phone is on mobile data, and downloads use Wi-Fi only. They start again as soon as you are on "
-                + "Wi-Fi.")
-                .font(BoomFont.itemSubtitle)
-                .foregroundStyle(BoomColor.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Use mobile data") { question = .mobileData }
-                .buttonStyle(OutlinePillButtonStyle(isCompact: true))
-                .accessibilityIdentifier("downloads.mobileData")
-                .confirmationDialog(
-                    "Download over mobile data?", isPresented: isAsking(.mobileData), titleVisibility: .visible
-                ) {
-                    Button("Use mobile data") { store.isMobileDataAllowed = true }
-                } message: {
-                    Text("A song is about 4 to 10 MB. This stays on until you turn it off in Settings.")
-                }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(BoomColor.surfaceRaised, in: RoundedRectangle(cornerRadius: BoomMetrics.cardRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: BoomMetrics.cardRadius).strokeBorder(BoomColor.accent.opacity(0.5)))
-        .accessibilityIdentifier("downloads.wifi")
     }
 
     // MARK: Songs
@@ -291,7 +262,7 @@ struct DownloadsScreen: View {
             // Not on a full swipe: a whole album or playlist goes only on a deliberate tap.
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(role: .destructive) {
-                    store.removeCollection(collection.id)
+                    services.removeDownloadedCollection(collection.id)
                 } label: {
                     Label("Remove", systemImage: "trash")
                 }
@@ -398,7 +369,7 @@ struct DownloadsScreen: View {
         case .songs:
             store.remove(ids)
         case .collections:
-            for id in ids { store.removeCollection(id) }
+            for id in ids { services.removeDownloadedCollection(id) }
         }
         mode = .browsing
     }

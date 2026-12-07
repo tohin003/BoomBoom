@@ -16,7 +16,7 @@ struct UpNextView: View {
                 PanelMessage(systemImage: "music.note.list", text: "Nothing queued")
             } else {
                 QueueList(
-                    player: player, entries: player.queue, currentID: player.currentEntryID)
+                    services: services, entries: player.queue, currentID: player.currentEntryID)
                     .ignoresSafeArea(edges: .bottom)
             }
         }
@@ -89,10 +89,13 @@ private struct QueueRow: View {
                     .font(BoomFont.itemTitle)
                     .foregroundStyle(isCurrent ? BoomColor.accent : BoomColor.textPrimary)
                     .lineLimit(1)
-                Text(song.artistLine)
-                    .font(BoomFont.itemSubtitle)
-                    .foregroundStyle(BoomColor.textSecondary)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    SongMarks(song.videoId, size: 12)
+                    Text(song.artistLine)
+                        .font(BoomFont.itemSubtitle)
+                        .foregroundStyle(BoomColor.textSecondary)
+                        .lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let duration = song.duration {
@@ -119,24 +122,25 @@ private struct CurrentBars: View {
 
 /// The queue as a UIKit list: real drag handles, swipe actions, and smooth with hundreds of entries.
 private struct QueueList: UIViewRepresentable {
-    let player: PlayerStore
+    let services: AppServices
     let entries: [QueueEntry]
     let currentID: UUID?
 
-    func makeCoordinator() -> Coordinator { Coordinator(player: player) }
+    func makeCoordinator() -> Coordinator { Coordinator(services: services) }
 
     func makeUIView(context: Context) -> UICollectionView {
         context.coordinator.makeView()
     }
 
     func updateUIView(_ view: UICollectionView, context: Context) {
-        context.coordinator.player = player
+        context.coordinator.services = services
         context.coordinator.apply(entries: entries, currentID: currentID)
     }
 
     @MainActor
     final class Coordinator: NSObject, UICollectionViewDelegate {
-        var player: PlayerStore
+        var services: AppServices
+        private var player: PlayerStore { services.player }
         private var dataSource: UICollectionViewDiffableDataSource<Int, UUID>?
         private weak var collectionView: UICollectionView?
         private var rows: [UUID: Row] = [:]
@@ -156,8 +160,8 @@ private struct QueueList: UIViewRepresentable {
             var isPast: Bool
         }
 
-        init(player: PlayerStore) {
-            self.player = player
+        init(services: AppServices) {
+            self.services = services
         }
 
         func makeView() -> UICollectionView {
@@ -177,9 +181,11 @@ private struct QueueList: UIViewRepresentable {
             let registration = UICollectionView.CellRegistration<UICollectionViewListCell, UUID> {
                 [weak self] cell, _, id in
                 guard let self, let row = self.rows[id] else { return }
-                let player = self.player
+                let services = self.services
                 cell.contentConfiguration = UIHostingConfiguration {
-                    QueueRow(song: row.song, isCurrent: row.isCurrent, isPast: row.isPast, player: player)
+                    // A cell does not inherit the environment: the marks read the stores from it.
+                    QueueRow(song: row.song, isCurrent: row.isCurrent, isPast: row.isPast, player: services.player)
+                        .environment(services)
                 }
                 .margins(.horizontal, BoomMetrics.margin)
                 .margins(.vertical, 6)

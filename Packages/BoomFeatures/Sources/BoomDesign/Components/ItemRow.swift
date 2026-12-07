@@ -78,9 +78,11 @@ public struct ItemRow: View {
                             if item.isExplicit { ExplicitBadge() }
                         }
                         let download = downloadState
-                        if !secondLine.isEmpty || download != nil {
+                        let isSaved = song.map { services.playlists.isSaved($0.videoId) } ?? false
+                        if !secondLine.isEmpty || download != nil || isSaved {
                             HStack(spacing: 5) {
                                 DownloadBadge(download)
+                                PlaylistBadge(isSaved)
                                 Text(secondLine)
                                     .font(BoomFont.itemSubtitle)
                                     .foregroundStyle(BoomColor.textSecondary)

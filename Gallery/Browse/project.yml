@@ -1,6 +1,7 @@
 # XcodeGen spec for the browse UI demo app. Generate with:  /opt/homebrew/bin/xcodegen generate
 # Shows FeatureBrowse's frame and screens on canned data (PreviewMusicAPI). Launch arguments jump to a screen:
-#   -screen home|explore|library|search|suggest|album|artist|playlist|charts|moods|newreleases|settings
+#   -screen home|explore|library|search|suggest|album|artist|playlist|charts|moods|newreleases|settings|top100
+#   -listen none: nothing counted yet; -keeptop 0: the top songs are not kept on the phone
 #   -query "lo"  -id <browse id>  -playing 1  -signedin 0  -fail 1  -selfcheck 1  -slow 1  -scroll <points>
 name: BoomGalleryBrowse
 

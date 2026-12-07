@@ -16,6 +16,15 @@ struct DownloadedCollectionScreen: View {
     private var collection: DownloadCollection? { store.collections.first { $0.id == id } }
 
     var body: some View {
+        // The top list is not a real playlist: it has its own screen, and nothing here may ask a server for it.
+        if id == ListeningStore.topCollectionID {
+            TopSongsScreen()
+        } else {
+            page
+        }
+    }
+
+    private var page: some View {
         Group {
             if let collection {
                 list(collection)
@@ -129,7 +138,7 @@ struct DownloadedCollectionScreen: View {
             "Remove “\(collection.title)” from downloads?", isPresented: $isAskingRemove, titleVisibility: .visible
         ) {
             Button("Remove download", role: .destructive) {
-                store.removeCollection(collection.id)
+                services.removeDownloadedCollection(collection.id)
                 dismiss()
             }
         } message: {

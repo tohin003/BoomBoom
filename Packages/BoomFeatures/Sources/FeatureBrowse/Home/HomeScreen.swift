@@ -23,6 +23,11 @@ struct HomeScreen: View {
                         }
                         .padding(.vertical, 4)
                     }
+                    // From the phone's own counts: there while the feed loads or fails, and above its shelves.
+                    if let recent = recentlyPlayed {
+                        ShelfView(recent, songMode: .tracklist(ListeningShelves.recentSource))
+                            .padding(.top, 16)
+                    }
                     content
                 }
                 .padding(.bottom, 24)
@@ -42,18 +47,23 @@ struct HomeScreen: View {
         }
     }
 
+    private var recentlyPlayed: Shelf? {
+        ListeningShelves.recentlyPlayed(services.listening.listens)
+    }
+
     @ViewBuilder
     private var content: some View {
+        let hasRecent = recentlyPlayed != nil
         switch model.state {
         case .loading:
-            LoadingView(.shelves).padding(.top, 16)
+            LoadingView(.shelves).padding(.top, hasRecent ? BoomMetrics.shelfSpacing : 16)
         case .failed(let message):
             PageErrorView(message) { model.retry(api: services.api) }
         case .loaded(let feed):
             let shelves = feed.content
             ForEach(shelves) { shelf in
                 ShelfView(shelf)
-                    .padding(.top, BoomMetrics.shelfSpacing - (shelf.id == shelves.first?.id ? 12 : 0))
+                    .padding(.top, BoomMetrics.shelfSpacing - (shelf.id == shelves.first?.id && !hasRecent ? 12 : 0))
             }
             if feed.more != .end {
                 LoadMoreRow(more: feed.more) {

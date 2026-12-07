@@ -28,9 +28,16 @@ struct LibraryGalleryApp: App {
         GalleryDownloadBackend.current = backend
         let downloadDefaults = UserDefaults(suiteName: "gallery.downloads") ?? .standard
         downloadDefaults.removePersistentDomain(forName: "gallery.downloads")
+        let downloads = DownloadStore(backend: backend, defaults: downloadDefaults)
+        // Listening settings of their own, wiped each launch, so the top list starts the same every time.
+        let listeningDefaults = UserDefaults(suiteName: "gallery.listening") ?? .standard
+        listeningDefaults.removePersistentDomain(forName: "gallery.listening")
+        let listening = ListeningStore(downloads: downloads, defaults: listeningDefaults)
+        // The listening store allows mobile data for the top list's sake; the Wi-Fi state needs it off.
+        if script == .wifi { downloads.isMobileDataAllowed = false }
         _services = State(initialValue: AppServices(
             api: api, player: base.player, equalizer: base.equalizer, session: base.session, cache: base.cache,
-            downloads: DownloadStore(backend: backend, defaults: downloadDefaults)))
+            downloads: downloads, listening: listening))
         screen = defaults.string(forKey: "screen") ?? "library"
         startsPlaying = defaults.string(forKey: "playing") == "1"
     }
@@ -45,6 +52,7 @@ struct LibraryGalleryApp: App {
                 case "newplaylist": SheetHost { NewPlaylistSheet { print("[gallery] created \($0)") } }
                 case "editor": EditorHost()
                 case "downloads": BrowseShell(start: .downloads) { StandInPlayerBar() }
+                case "top100": BrowseShell(start: .topSongs) { StandInPlayerBar() }
                 // -view songs|collections  -select <n>  -collection <id>
                 case "downloadsstaged":
                     DownloadsStagedPreview(
@@ -70,6 +78,7 @@ struct LibraryGalleryApp: App {
                 signIn: { print("[gallery] sign in") }))
             .task {
                 await GalleryDownloadBackend.current?.seed(services)
+                await PreviewListening.seed(services)
                 guard startsPlaying, services.player.current == nil else { return }
                 if let page = try? await services.api.album(id: "MPREb_afterhoursatlas") {
                     services.player.play(songs: page.tracks, startAt: 1, source: nil)
@@ -177,6 +186,12 @@ private struct SelfCheckView: View {
             lines = report
             isRunning = false
             print("[selfcheck] " + report.joined(separator: "\n[selfcheck] "))
+            let failed = report.filter { !$0.hasPrefix("PASS") }.count
+            // Also kept as a file, for reading from the Mac: Documents/selfcheck.txt in the app's container.
+            if let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? (report + ["DONE \(report.count - failed) passed, \(failed) failed"]).joined(separator: "\n")
+                    .write(to: folder.appending(path: "selfcheck.txt"), atomically: true, encoding: .utf8)
+            }
         }
     }
 }

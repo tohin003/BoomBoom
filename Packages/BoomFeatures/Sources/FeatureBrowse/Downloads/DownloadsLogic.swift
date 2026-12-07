@@ -75,7 +75,6 @@ enum DownloadsQuestion: Hashable {
     case removeAll
     /// "Remove all" asked a second time: it is the destructive one.
     case removeAllAgain
-    case mobileData
 }
 
 /// Sums for the screen.
