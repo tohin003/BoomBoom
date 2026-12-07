@@ -36,6 +36,7 @@ final class AppModel {
         diagnostics = Diagnostics(runtime: runtime)
         seedListening()
         indexPlaylists()
+        Task { await BuildExpiryReminder.sync() }
     }
 
     /// On the first day the top list starts from the account's history: each time the listener is signed in and

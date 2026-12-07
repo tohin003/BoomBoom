@@ -17,6 +17,7 @@ struct SettingsScreen: View {
     @Environment(\.boomNavigator) private var navigator
     @State private var confirmation: SettingsConfirmation?
     @State private var expiry: Date?
+    @State private var remindersRefused = false
     @State private var hasLog = false
 
     var body: some View {
@@ -34,7 +35,8 @@ struct SettingsScreen: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbarBackground(BoomColor.background, for: .navigationBar)
         .task {
-            expiry = BuildInfo.expirationDate()
+            expiry = BuildExpiry.expirationDate()
+            remindersRefused = await BuildExpiryReminder.isRefused()
             hasLog = FileManager.default.fileExists(atPath: BoomTrace.fileURL.path)
             await services.cache.refresh()
         }
@@ -248,6 +250,15 @@ struct SettingsScreen: View {
                         .foregroundStyle(BoomColor.textSecondary)
                 }
                 .padding(.vertical, 2)
+                if expiry > .now {
+                    if remindersRefused {
+                        Text("Notifications are off for BoomBoom, so it cannot remind you before the build expires.")
+                            .font(BoomFont.itemSubtitle)
+                            .foregroundStyle(BoomColor.textSecondary)
+                    } else if BuildExpiry.reminderMoment(for: expiry) > .now {
+                        valueRow("Reminder", BuildExpiryReminder.format(BuildExpiry.reminderMoment(for: expiry)))
+                    }
+                }
             }
             if hasLog {
                 ShareLink(item: BoomTrace.fileURL) {

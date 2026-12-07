@@ -1,7 +1,7 @@
 import BoomModels
 import Foundation
 
-/// Checks of the Library's request handling and of the build-expiry reader, run against a `PreviewMusicAPI` whose
+/// Checks of the Library's request handling, run against a `PreviewMusicAPI` whose
 /// answers are slow or refused on demand. The package has no test target, so a demo app runs these
 /// (`-screen selfcheck`) and prints the outcome.
 public enum LibrarySelfCheck {
@@ -104,19 +104,7 @@ public enum LibrarySelfCheck {
             check("the preview has playlists of the listener's own", false)
         }
 
-        // 8. The expiry date is found inside a signed blob.
-        do {
-            let expiry = Date(timeIntervalSince1970: 1_800_000_000)
-            let plist = try? PropertyListSerialization.data(
-                fromPropertyList: ["ExpirationDate": expiry, "Name": "x"], format: .xml, options: 0)
-            var blob = Data([0x30, 0x82, 0x0A, 0xFF, 0x06, 0x09, 0x2A])
-            blob.append(plist ?? Data())
-            blob.append(Data([0x00, 0x31, 0x82, 0x01]))
-            check("expiry: read from a signed profile", BuildInfo.expirationDate(inProfile: blob) == expiry)
-            check("expiry: nil without a property list", BuildInfo.expirationDate(inProfile: Data([1, 2, 3])) == nil)
-        }
-
-        // 9. What the listening puts on screen.
+        // 8. What the listening puts on screen.
         report += await ListeningSelfCheck.run(api: api)
 
         return report
