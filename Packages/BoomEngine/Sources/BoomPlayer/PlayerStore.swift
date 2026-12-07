@@ -106,7 +106,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
 
     public var hasNext: Bool {
         guard let index = currentIndex else { return false }
-        return index + 1 < queue.count || repeatMode == .all || continuation != nil
+        return index + 1 < queue.count || continuation != nil
     }
 
     public var hasPrevious: Bool { (currentIndex ?? 0) > 0 }
@@ -261,13 +261,11 @@ public final class PlayerStore: PlaybackEngineDelegate {
         onChange?(self)
     }
 
-    /// The next song. At the end of the queue: wraps when repeating all, or loads more of a radio.
+    /// The next song. At the end of the queue: loads more of a radio.
     public func next() {
         guard let index = currentIndex else { return }
         if index + 1 < queue.count {
             move(to: queue[index + 1].id)
-        } else if repeatMode == .all, let first = queue.first {
-            move(to: first.id)
         } else {
             fetchMore(thenAdvance: true)
         }
@@ -397,9 +395,9 @@ public final class PlayerStore: PlaybackEngineDelegate {
 
     public func cycleRepeatMode() {
         switch repeatMode {
-        case .off: setRepeatMode(.one)
-        case .one: setRepeatMode(.all)
-        case .all: setRepeatMode(.off)
+        case .off: setRepeatMode(.forever)
+        case .forever: setRepeatMode(.once)
+        case .once: setRepeatMode(.off)
         }
     }
 
@@ -495,9 +493,11 @@ public final class PlayerStore: PlaybackEngineDelegate {
             onChange?(self)
             return
         }
-        if repeatMode == .one, let song = current {
+        if repeatMode != .off, let song = current {
             startListening()
             start(song, at: 0)
+            // After the load, so the song that now follows is prepared behind this last play.
+            if repeatMode == .once { setRepeatMode(.off) }
         } else if let successor = successorForAutoAdvance() {
             move(to: successor.id)
         } else if isAutoplayEnabled, continuation != nil || source?.kind != .radio {
@@ -594,12 +594,8 @@ public final class PlayerStore: PlaybackEngineDelegate {
 
     /// The entry that follows by itself when the current song ends.
     private func successorForAutoAdvance() -> QueueEntry? {
-        guard let index = currentIndex else { return nil }
-        switch repeatMode {
-        case .one: return nil
-        case .all: return index + 1 < queue.count ? queue[index + 1] : queue.first
-        case .off: return index + 1 < queue.count ? queue[index + 1] : nil
-        }
+        guard repeatMode == .off, let index = currentIndex, index + 1 < queue.count else { return nil }
+        return queue[index + 1]
     }
 
     private func prepareNext() {

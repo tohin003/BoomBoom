@@ -29,11 +29,7 @@ final class NowPlayingCenter {
             for await (shuffled, repeatMode) in Observations({ (player.isShuffled, player.repeatMode) }) {
                 let commands = MPRemoteCommandCenter.shared()
                 commands.changeShuffleModeCommand.currentShuffleType = shuffled ? .items : .off
-                commands.changeRepeatModeCommand.currentRepeatType = switch repeatMode {
-                case .off: .off
-                case .all: .all
-                case .one: .one
-                }
+                commands.changeRepeatModeCommand.currentRepeatType = repeatMode == .off ? .off : .one
             }
         }
     }
@@ -66,12 +62,8 @@ final class NowPlayingCenter {
         }
         on(commands.changeRepeatModeCommand) { player, event in
             guard let event = event as? MPChangeRepeatModeCommandEvent else { return false }
-            let mode: RepeatMode = switch event.repeatType {
-            case .off: .off
-            case .one: .one
-            default: .all
-            }
-            player.setRepeatMode(mode)
+            // There is no repeat of the whole queue: the system's "one" and "all" both mean this song forever.
+            player.setRepeatMode(event.repeatType == .off ? .off : .forever)
             return true
         }
         on(commands.changePlaybackPositionCommand) { player, event in

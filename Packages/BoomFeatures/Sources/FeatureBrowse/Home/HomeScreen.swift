@@ -23,9 +23,10 @@ struct HomeScreen: View {
                         }
                         .padding(.vertical, 4)
                     }
-                    // From the phone's own counts: there while the feed loads or fails, and above its shelves.
+                    // From the phone's own counts: there while the feed loads or fails, and above its shelves. A tap
+                    // plays that song with the service's recommendations, as a song tapped anywhere else does.
                     if let recent = recentlyPlayed {
-                        ShelfView(recent, songMode: .tracklist(ListeningShelves.recentSource))
+                        ShelfView(recent)
                             .padding(.top, 16)
                     }
                     content

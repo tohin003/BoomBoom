@@ -13,7 +13,6 @@ enum ListeningShelves {
     static let topTitle = "My Top 100"
 
     /// Where a tap on these songs says they came from. No endpoint: nothing on a server stands behind them.
-    static let recentSource = QueueSource(kind: .library, label: "Library", title: "Recently played")
     static let mostListenedSource = QueueSource(kind: .library, label: "Library", title: "Most listened")
     static let topSource = QueueSource(kind: .library, label: "Playlist", title: topTitle)
 

@@ -67,6 +67,19 @@ private func makeStore() -> (PlayerStore, SimulatedEngine) {
     return (PlayerStore(api: StubAPI(), engine: engine, defaults: defaults), engine)
 }
 
+@MainActor
+private func fastEngine() -> SimulatedEngine {
+    let engine = SimulatedEngine()
+    engine.loadDelay = .milliseconds(5)
+    return engine
+}
+
+@MainActor
+private func makeStoreKeepingDefaults() -> (PlayerStore, UserDefaults) {
+    let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+    return (PlayerStore(api: StubAPI(), engine: fastEngine(), defaults: defaults), defaults)
+}
+
 /// Waits until `condition` holds, for at most `seconds`: the tests must not depend on how busy the machine is.
 @MainActor
 private func eventually(_ seconds: Double = 3, _ condition: () -> Bool) async -> Bool {
@@ -150,14 +163,11 @@ private func songs(_ count: Int) -> [Song] {
         #expect(store.queue.map(\.song.videoId) == before)
     }
 
-    @Test func songsFollowOnAndRepeatAllWraps() async throws {
-        let (store, engine) = makeStore()
+    @Test func songsFollowOnByThemselves() async throws {
+        let (store, _) = makeStore()
         let short = (0..<2).map { Song(videoId: "s\($0)", title: "S\($0)", duration: 0.25) }
-        store.setRepeatMode(.all)
         store.play(songs: short, startAt: 0)
         #expect(await eventually { store.current?.videoId == "s1" })
-        #expect(await eventually { store.current?.videoId == "s0" })
-        _ = engine
     }
 
     @Test func aRadioCarriesOnPastTheEndOfAList() async throws {
@@ -189,22 +199,89 @@ private func songs(_ count: Int) -> [Song] {
         #expect(await eventually { store.queue.contains { $0.song.videoId == "more-x-1" } })
     }
 
-    /// One tap on repeat from off loops the current song: it starts again when it ends and the next song never comes.
-    @Test func oneTapOnRepeatLoopsTheSong() async throws {
-        let (store, _) = makeStore()
+    /// One tap on repeat from off: the plain loop icon, this song again and again. It starts over every time it
+    /// ends and the next song never comes.
+    @Test func oneTapOnRepeatPlaysTheSongForever() async throws {
+        let (store, defaults) = makeStoreKeepingDefaults()
         var heard: [String] = []
         store.onListen = { heard.append($0.videoId) }
-        store.play(songs: [Song(videoId: "loop", title: "Loop", duration: 0.8), Song(videoId: "after", title: "After", duration: 0.8)])
+        store.play(songs: [Song(videoId: "loop", title: "Loop", duration: 0.6), Song(videoId: "after", title: "After", duration: 0.6)])
         #expect(store.repeatMode == .off)
         store.cycleRepeatMode()
-        #expect(store.repeatMode == .one)
-        #expect(await eventually(6) { heard.count >= 2 })
+        // Saved as the plain loop icon always was.
+        #expect(defaults.string(forKey: "player.repeatMode") == "all")
+        #expect(await eventually(8) { heard.count >= 4 })
         #expect(Set(heard) == ["loop"])
         #expect(store.current?.videoId == "loop")
+        #expect(store.repeatMode == .forever)
+    }
+
+    /// Two taps: the loop with a 1, this song one more time. When it ends it starts again once, repeat turns itself
+    /// off for that extra play, and then the next song follows. Nothing wraps round after the last song.
+    @Test func twoTapsOnRepeatPlayTheSongOnceMore() async throws {
+        let (store, defaults) = makeStoreKeepingDefaults()
+        store.isAutoplayEnabled = false
+        var heard: [String] = []
+        store.onListen = { heard.append("\($0.videoId) repeat=\(store.repeatMode)") }
+        store.play(songs: [Song(videoId: "once", title: "Once", duration: 0.6), Song(videoId: "after", title: "After", duration: 0.6)])
         store.cycleRepeatMode()
-        #expect(store.repeatMode == .all)
         store.cycleRepeatMode()
+        #expect(defaults.string(forKey: "player.repeatMode") == "one")
+        #expect(await eventually(8) { heard.count >= 3 })
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(heard == ["once repeat=once", "once repeat=off", "after repeat=off"])
+        #expect(store.current?.videoId == "after")
         #expect(store.repeatMode == .off)
+        #expect(defaults.string(forKey: "player.repeatMode") == "off")
+    }
+
+    /// Three taps: off again, and songs follow on as usual.
+    @Test func threeTapsTurnRepeatOff() async throws {
+        let (store, defaults) = makeStoreKeepingDefaults()
+        store.isAutoplayEnabled = false
+        var heard: [String] = []
+        store.onListen = { heard.append($0.videoId) }
+        for _ in 0..<3 { store.cycleRepeatMode() }
+        #expect(store.repeatMode == .off)
+        #expect(defaults.string(forKey: "player.repeatMode") == "off")
+        store.play(songs: [Song(videoId: "a", title: "A", duration: 0.5), Song(videoId: "b", title: "B", duration: 0.5)])
+        #expect(await eventually(6) { heard == ["a", "b"] })
+    }
+
+    /// No mode repeats the whole list: at its last song there is no next one, and Next does not go back to the first.
+    @Test func nothingWrapsToTheFirstSong() async throws {
+        for mode in RepeatMode.allCases {
+            let (store, _) = makeStoreKeepingDefaults()
+            store.isAutoplayEnabled = false
+            store.setRepeatMode(mode)
+            store.play(songs: songs(3), startAt: 2)
+            #expect(!store.hasNext, "repeat \(mode)")
+            store.next()
+            #expect(store.current?.videoId == "v2", "repeat \(mode)")
+        }
+    }
+
+    /// A phone that saved the plain loop icon ("all") keeps it, now meaning this song forever; one that saved the
+    /// loop with a 1 ("one") keeps that, now meaning once more.
+    @Test func theSavedSettingKeepsItsIcon() async throws {
+        let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+        defaults.set("all", forKey: "player.repeatMode")
+        let forever = PlayerStore(api: StubAPI(), engine: fastEngine(), defaults: defaults)
+        var heard: [String] = []
+        forever.onListen = { heard.append($0.videoId) }
+        forever.play(songs: [Song(videoId: "loop", title: "Loop", duration: 0.5), Song(videoId: "after", title: "After", duration: 0.5)])
+        #expect(await eventually(8) { heard.count >= 3 })
+        #expect(Set(heard) == ["loop"])
+        forever.stop()
+
+        defaults.set("one", forKey: "player.repeatMode")
+        let once = PlayerStore(api: StubAPI(), engine: fastEngine(), defaults: defaults)
+        once.isAutoplayEnabled = false
+        var heardOnce: [String] = []
+        once.onListen = { heardOnce.append($0.videoId) }
+        once.play(songs: [Song(videoId: "once", title: "Once", duration: 0.5), Song(videoId: "after", title: "After", duration: 0.5)])
+        #expect(await eventually(8) { heardOnce.count >= 3 })
+        #expect(heardOnce == ["once", "once", "after"])
     }
 
     @Test func likingTheCurrentSongStaysWithThatSong() async throws {
@@ -391,9 +468,9 @@ private func songs(_ count: Int) -> [Song] {
         let store = PlayerStore(api: StubAPI(), engine: SimulatedEngine(), defaults: defaults)
         store.play(songs: songs(5), startAt: 0)
         store.toggleShuffle()
-        store.setRepeatMode(.all)
+        store.setRepeatMode(.forever)
         let reopened = PlayerStore(api: StubAPI(), engine: SimulatedEngine(), defaults: defaults)
-        #expect(reopened.repeatMode == .all)
+        #expect(reopened.repeatMode == .forever)
         #expect(reopened.isShuffled)
     }
 
@@ -734,14 +811,17 @@ private final class ManualEngine: PlaybackEngine {
     var duration: TimeInterval = 0
     var bufferedFraction: Double { 1 }
     private var isPlaying = false
+    /// What the player asked of the engine, in order: "load a", "prepare b", "prepare nil".
+    var calls: [String] = []
 
     func load(_ song: Song, autoplay: Bool, startAt: TimeInterval) {
+        calls.append("load \(song.videoId)")
         position = startAt
         duration = song.duration ?? 0
         isPlaying = true
         delegate?.engine(self, didChange: .playing)
     }
-    func prepareNext(_ song: Song?) {}
+    func prepareNext(_ song: Song?) { calls.append("prepare \(song?.videoId ?? "nil")") }
     func play() {
         isPlaying = true
         delegate?.engine(self, didChange: .playing)
@@ -837,6 +917,25 @@ private final class ManualEngine: PlaybackEngine {
         #expect(heard() == ["a", "b"])
     }
 
+    /// "This song once more": the song after the extra play is prepared during it, so it joins on without a gap and is
+    /// not loaded afresh.
+    @Test func theSongAfterTheExtraPlayOfRepeatOnceIsThePreparedOne() {
+        let (store, engine, _) = makeManual()
+        store.play(songs: [Song(videoId: "a", title: "A", duration: 200), Song(videoId: "b", title: "B", duration: 200)])
+        store.cycleRepeatMode()
+        store.cycleRepeatMode()
+        #expect(store.repeatMode == .once)
+        engine.calls = []
+        store.engineDidFinishSong(engine)
+        #expect(store.repeatMode == .off)
+        #expect(engine.calls.last == "prepare b")
+        #expect(engine.calls.contains("load a"))
+        engine.position = 0
+        store.engineDidAdvanceToPreparedSong(engine)
+        #expect(store.current?.videoId == "b")
+        #expect(!engine.calls.contains("load b"))
+    }
+
     /// A song that ended with nothing after it, played again from its end, is a second play.
     @Test func playingAFinishedSongAgainCountsAgain() {
         let (store, engine, heard) = makeManual()
@@ -873,7 +972,7 @@ private final class ManualEngine: PlaybackEngine {
         let (store, _) = makeStore()
         var heard: [String] = []
         store.onListen = { heard.append($0.videoId) }
-        store.setRepeatMode(.one)
+        store.setRepeatMode(.forever)
         store.play(songs: [Song(videoId: "loop", title: "Loop", duration: 0.8)])
         #expect(await eventually(6) { heard.count >= 3 })
         #expect(Set(heard) == ["loop"])
@@ -935,9 +1034,9 @@ private final class ManualEngine: PlaybackEngine {
 
     private func tone(_ id: String) -> Song { Song(videoId: id, title: id, duration: 12) }
 
-    /// Near the end of a song, with the next one already joined on behind it, the listener turns repeat one on:
-    /// the same song starts again, each time round, and the next song is never heard.
-    @Test func repeatOneTurnedOnAfterTheNextSongWasPrepared() async throws {
+    /// Near the end of a song, with the next one already joined on behind it, the listener turns repeat on (one tap,
+    /// this song forever): the same song starts again, each time round, and the next song is never heard.
+    @Test func repeatTurnedOnAfterTheNextSongWasPrepared() async throws {
         let (player, done) = try makeLivePlayer(opus: ["aaa"], aac: ["bbb"])
         defer { done() }
         player.play(songs: [tone("aaa"), tone("bbb")])
@@ -945,13 +1044,32 @@ private final class ManualEngine: PlaybackEngine {
         for _ in 0..<2 {
             player.seek(to: 9.5)
             try await Task.sleep(for: .milliseconds(500))
-            player.setRepeatMode(.one)
+            player.setRepeatMode(.forever)
             // Past the end of the song: it has started again from the top.
             try await Task.sleep(for: .milliseconds(3000))
             #expect(player.current?.videoId == "aaa")
             #expect(await eventually(3) { player.status == .playing && player.clock.position < 3 })
             #expect(player.audioFormat?.hasPrefix("Opus") == true)
         }
+    }
+
+    /// Two taps (this song once more) on the real engine: the song plays one more time from the top, repeat is off
+    /// during that play, and then the next song is heard.
+    @Test func repeatOncePlaysTheSongAgainThenTheNext() async throws {
+        let (player, done) = try makeLivePlayer(opus: ["aaa"], aac: ["bbb"])
+        defer { done() }
+        player.play(songs: [tone("aaa"), tone("bbb")])
+        #expect(await eventually(5) { player.status == .playing && player.audioFormat?.hasPrefix("Opus") == true })
+        player.cycleRepeatMode()
+        player.cycleRepeatMode()
+        player.seek(to: 10)
+        #expect(await eventually(6) { player.repeatMode == .off })
+        #expect(player.current?.videoId == "aaa")
+        #expect(await eventually(3) { player.status == .playing && player.clock.position < 3 })
+        #expect(player.audioFormat?.hasPrefix("Opus") == true)
+        player.seek(to: 10)
+        #expect(await eventually(6) { player.current?.videoId == "bbb" })
+        #expect(await eventually(3) { player.status == .playing && player.audioFormat?.hasPrefix("AAC") == true })
     }
 
     /// Shuffle switched on, and later off, after the next song was already joined on: the song "Up next" shows is

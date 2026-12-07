@@ -57,9 +57,8 @@ struct CoverCarousel: View {
         if index > 0 {
             slots.append(Slot(id: queue[index - 1].id, song: queue[index - 1].song, position: -1))
         }
-        let following = index + 1 < queue.count ? queue[index + 1] : (player.repeatMode == .all ? queue.first : nil)
-        if let following, !slots.contains(where: { $0.id == following.id }) {
-            slots.append(Slot(id: following.id, song: following.song, position: 1))
+        if index + 1 < queue.count {
+            slots.append(Slot(id: queue[index + 1].id, song: queue[index + 1].song, position: 1))
         }
         return slots
     }

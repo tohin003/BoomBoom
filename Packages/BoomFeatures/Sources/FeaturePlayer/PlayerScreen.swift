@@ -304,7 +304,7 @@ private struct TransportRow: View {
                 .opacity(player.hasNext ? 1 : 0.35)
             Spacer(minLength: 0)
             IconButton(
-                systemName: player.repeatMode == .one ? "repeat.1" : "repeat", label: repeatLabel(player.repeatMode),
+                systemName: player.repeatMode == .once ? "repeat.1" : "repeat", label: repeatLabel(player.repeatMode),
                 size: 21, tint: player.repeatMode == .off ? BoomColor.textPrimary : BoomColor.accent
             ) { player.cycleRepeatMode() }
                 .contentTransition(.symbolEffect(.replace))
@@ -314,8 +314,8 @@ private struct TransportRow: View {
     private func repeatLabel(_ mode: RepeatMode) -> String {
         switch mode {
         case .off: "Repeat off"
-        case .all: "Repeat all"
-        case .one: "Repeat one"
+        case .forever: "Repeat this song"
+        case .once: "Repeat once"
         }
     }
 }

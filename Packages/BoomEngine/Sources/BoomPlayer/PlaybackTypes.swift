@@ -20,8 +20,14 @@ public enum PlaybackStatus: Sendable, Equatable {
     }
 }
 
+/// What happens when the playing song ends by itself. No mode repeats the whole queue.
+/// The stored values are the ones each icon always had, so a saved setting keeps its icon.
 public enum RepeatMode: String, Sendable, Codable, CaseIterable {
-    case off, all, one
+    case off
+    /// The plain loop icon: this song again, every time it ends.
+    case forever = "all"
+    /// The loop with a 1: this song one more time, then repeat turns itself off.
+    case once = "one"
 }
 
 /// One place in the queue. The same song can be queued twice, so entries have their own identity.
