@@ -129,6 +129,44 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(store.top.map(\.id) == ["b", "a"])
     }
 
+    @Test func keepingOutTheOnlyTopSongTakesItOffThePhone() {
+        let (store, downloads) = makeStores()
+        store.record(song("a"), at: start)
+        #expect(onPhone(downloads) == ["a"])
+        store.keepOut("a")
+        #expect(onPhone(downloads).isEmpty)
+        #expect(downloads.songs(of: ListeningStore.topCollectionID).isEmpty)
+    }
+
+    @Test func withKeepingOffARemovedDownloadStaysInTheTopList() {
+        let (store, downloads) = makeStores()
+        store.keepsTopDownloaded = false
+        downloads.download(song("a"))
+        store.record(song("a"), at: start)
+        store.removeDownloads(["a"])
+        #expect(onPhone(downloads).isEmpty && store.keptOut.isEmpty && store.top.map(\.id) == ["a"])
+    }
+
+    @Test func removingATopSongsDownloadKeepsItOffThePhone() {
+        let (store, downloads) = makeStores()
+        downloads.download(song("own"))
+        store.record(song("a"), at: start)
+        store.record(song("own"), at: start.addingTimeInterval(1))
+        downloads.download(song("x"))
+        store.removeDownloads(["a", "own", "x"])
+        #expect(onPhone(downloads).isEmpty)
+        // The next counted plays bring none of them back.
+        store.record(song("a"), at: start.addingTimeInterval(2))
+        store.record(song("own"), at: start.addingTimeInterval(3))
+        store.record(song("b"), at: start.addingTimeInterval(4))
+        #expect(onPhone(downloads) == ["b"])
+        // Only songs the top list held are kept out of it.
+        #expect(store.keptOut == ["a", "own"])
+        // Downloaded by the listener again, a song is let back in.
+        downloads.download(song("a"))
+        #expect(store.top.contains { $0.id == "a" })
+    }
+
     @Test func seedingFillsOnlyAnEmptyStoreAndSkipsEpisodes() {
         let (store, downloads) = makeStores()
         store.seed([song("x"), song("ep", kind: .episode), song("y"), song("x"), song("z")], now: start)
@@ -162,19 +200,70 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(third.listens.isEmpty && third.keptOut.isEmpty)
     }
 
-    @Test func lostCountsLeaveTheKeptSongsOnThePhone() throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "boom-listening-\(UUID().uuidString)/l.json")
-        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    /// The top list keeps four songs, then the counts file becomes unreadable: the store that starts next.
+    private func restartedWithLostCounts(_ file: URL) throws -> (ListeningStore, DownloadStore) {
         let defaults = freshDefaults()
         let (first, downloads) = makeStores(defaults: defaults, file: file)
         first.record(song("a"), at: start)
-        first.record(song("b"), at: start.addingTimeInterval(1))
+        for (index, id) in ["a", "b", "c", "d"].enumerated() {
+            first.record(song(id), at: start.addingTimeInterval(Double(index + 1)))
+        }
+        #expect(downloads.songs(of: ListeningStore.topCollectionID).map(\.id) == lostKept)
+        try Data("not json".utf8).write(to: file)
+        return (ListeningStore(downloads: downloads, fileURL: file, defaults: defaults), downloads)
+    }
 
+    private let lostKept = ["a", "d", "c", "b"]
+
+    private func tempFile() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "boom-listening-\(UUID().uuidString)/l.json")
+    }
+
+    @Test func lostCountsLeaveTheKeptSongsOnThePhone() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (restarted, downloads) = try restartedWithLostCounts(file)
+        // Counted again from what the top list keeps: falling from the first song, the last with 2 plays.
+        #expect(restarted.listens.map(\.id) == lostKept && restarted.listens.map(\.plays) == [5, 4, 3, 2])
+        #expect(downloads.songs(of: ListeningStore.topCollectionID).map(\.id) == lostKept)
+        #expect(onPhone(downloads) == Set(lostKept))
+    }
+
+    @Test func aPlayAfterLostCountsTakesNoKeptSongOffThePhone() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (restarted, downloads) = try restartedWithLostCounts(file)
+        restarted.record(song("new"), at: start.addingTimeInterval(100))
+        #expect(onPhone(downloads) == Set(lostKept + ["new"]))
+        #expect(restarted.listens.first { $0.id == "new" }?.plays == 1)
+        #expect(Set(downloads.songs(of: ListeningStore.topCollectionID).map(\.id)) == Set(lostKept + ["new"]))
+    }
+
+    @Test func aFirstPlayAfterLostCountsOnAFullListTakesNoKeptSongOffThePhone() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let defaults = freshDefaults()
+        let (first, downloads) = makeStores(defaults: defaults, file: file)
+        for index in 0..<100 { first.record(song("s\(index)"), at: start.addingTimeInterval(Double(index))) }
+        let kept = downloads.songs(of: ListeningStore.topCollectionID).map(\.id)
+        #expect(kept.count == 100)
         try Data("not json".utf8).write(to: file)
         let restarted = ListeningStore(downloads: downloads, fileURL: file, defaults: defaults)
-        #expect(restarted.listens.isEmpty)
-        #expect(downloads.songs(of: ListeningStore.topCollectionID).map(\.id) == ["b", "a"])
-        #expect(onPhone(downloads) == ["a", "b"])
+        restarted.record(song("new"), at: start.addingTimeInterval(200))
+        #expect(onPhone(downloads) == Set(kept))
+        #expect(restarted.listens.first { $0.id == "new" }?.plays == 1)
+        // The ordinary rule is back: a second play ties the last kept song's two plays and wins on recency.
+        restarted.record(song("new"), at: start.addingTimeInterval(201))
+        #expect(onPhone(downloads) == Set(kept.dropLast() + ["new"]))
+    }
+
+    @Test func theFirstDaySeedAfterLostCountsTakesNoKeptSongOffThePhone() throws {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let (restarted, downloads) = try restartedWithLostCounts(file)
+        restarted.seed([song("h1"), song("h2"), song("b")], now: start.addingTimeInterval(100))
+        #expect(onPhone(downloads).isSuperset(of: lostKept))
+        #expect(Set(downloads.songs(of: ListeningStore.topCollectionID).map(\.id)).isSuperset(of: lostKept))
     }
 
     @Test func turningKeepingOffRemovesTheListAndLeavesSongsKeptOnTheirOwn() {

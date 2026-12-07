@@ -6,6 +6,12 @@ private struct PagedPlaylistAPI: MusicAPI {
     var first: PlaylistPage
     var pages: [String: SongsContinuation] = [:]
     var failOn: String?
+    /// Every `addToPlaylist` call's video ids.
+    let sent = Sent()
+
+    final class Sent: @unchecked Sendable {
+        var calls: [[String]] = []
+    }
 
     func playlist(id: String) async throws -> PlaylistPage { first }
     func playlistContinuation(_ token: String) async throws -> SongsContinuation {
@@ -41,7 +47,7 @@ private struct PagedPlaylistAPI: MusicAPI {
         async throws -> String { "" }
     func deletePlaylist(id: String) async throws {}
     func editPlaylist(id: String, title: String?, description: String?, privacy: PlaylistPrivacy?) async throws {}
-    func addToPlaylist(id: String, videoIds: [String]) async throws {}
+    func addToPlaylist(id: String, videoIds: [String]) async throws { sent.calls.append(videoIds) }
     func removeFromPlaylist(id: String, songs: [Song]) async throws {}
 }
 
@@ -75,5 +81,25 @@ private func page(_ tracks: [Song], next: String? = nil) -> PlaylistPage {
     @Test func failedPageThrows() async {
         let api = PagedPlaylistAPI(first: page(songs("a"), next: "t1"), failOn: "t1")
         await #expect(throws: MusicAPIError.self) { try await api.videoIds(inPlaylist: "PLx") }
+    }
+
+    @Test func savingSongsAllInThePlaylistSendsNothing() async throws {
+        let api = PagedPlaylistAPI(
+            first: page(songs("a"), next: "t1"), pages: ["t1": SongsContinuation(songs: songs("b"), continuation: nil)])
+        #expect(try await api.addMissing(["a", "b", "a"], toPlaylist: "PLx").isEmpty)
+        #expect(api.sent.calls.isEmpty)
+    }
+
+    @Test func savingSendsOnlyTheMissingSongsEachOnce() async throws {
+        let api = PagedPlaylistAPI(
+            first: page(songs("a"), next: "t1"), pages: ["t1": SongsContinuation(songs: songs("c"), continuation: nil)])
+        #expect(try await api.addMissing(["a", "b", "b", "c", "d"], toPlaylist: "PLx") == ["b", "d"])
+        #expect(api.sent.calls == [["b", "d"]])
+    }
+
+    @Test func savingToAPlaylistThatCannotBeReadSendsNothing() async {
+        let api = PagedPlaylistAPI(first: page(songs("a"), next: "t1"), failOn: "t1")
+        await #expect(throws: MusicAPIError.self) { try await api.addMissing(["b"], toPlaylist: "PLx") }
+        #expect(api.sent.calls.isEmpty)
     }
 }

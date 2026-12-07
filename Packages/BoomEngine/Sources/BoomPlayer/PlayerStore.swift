@@ -248,6 +248,8 @@ public final class PlayerStore: PlaybackEngineDelegate {
     public func seek(to seconds: TimeInterval) {
         guard current != nil else { return }
         let target = max(0, clock.duration > 0 ? min(seconds, clock.duration) : seconds)
+        // Back from the very end of the song: it is played again, a new play.
+        if clock.duration > 0, clock.position >= clock.duration - 0.25, target < clock.position { startListening() }
         engine.seek(to: target)
         clock.position = target
         heardMark = (target, Date())
@@ -486,6 +488,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
             return
         }
         if repeatMode == .one, let song = current {
+            startListening()
             start(song, at: 0)
         } else if let successor = successorForAutoAdvance() {
             move(to: successor.id)
@@ -521,6 +524,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
             arrival = next
         }
         currentEntryID = entryID
+        startListening()
         start(entry.song, at: 0)
         didChangeSong()
     }
@@ -541,8 +545,8 @@ public final class PlayerStore: PlaybackEngineDelegate {
         }
     }
 
+    /// Loads the song into the engine. Not a new play by itself: a retry carries on the play that failed.
     private func start(_ song: Song, at seconds: TimeInterval) {
-        startListening()
         clock.position = seconds
         clock.duration = song.duration ?? 0
         clock.bufferedFraction = 0

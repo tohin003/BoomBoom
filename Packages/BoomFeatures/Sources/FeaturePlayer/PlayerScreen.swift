@@ -201,7 +201,9 @@ private struct PlayerMoreMenu: View {
         case nil, .failed:
             Button("Download", systemImage: "arrow.down.circle") { downloads.download(song) }
         case .waiting, .downloading, .downloaded:
-            Button("Remove download", systemImage: "trash", role: .destructive) { downloads.remove([song.videoId]) }
+            Button("Remove download", systemImage: "trash", role: .destructive) {
+                services.listening.removeDownloads([song.videoId])
+            }
         }
     }
 

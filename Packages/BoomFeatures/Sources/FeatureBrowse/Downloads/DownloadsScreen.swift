@@ -214,7 +214,7 @@ struct DownloadsScreen: View {
                 .plainListRow()
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) {
-                        store.remove([item.id])
+                        services.listening.removeDownloads([item.id])
                     } label: {
                         Label("Remove", systemImage: "trash")
                     }
@@ -367,7 +367,7 @@ struct DownloadsScreen: View {
         let ids = picked
         switch view {
         case .songs:
-            store.remove(ids)
+            services.listening.removeDownloads(ids)
         case .collections:
             for id in ids { services.removeDownloadedCollection(id) }
         }

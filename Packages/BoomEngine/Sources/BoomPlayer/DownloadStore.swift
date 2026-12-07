@@ -274,8 +274,9 @@ public final class DownloadStore {
 
     // MARK: Removing
 
-    /// Takes songs off the phone (downloaded or not yet) and out of every downloaded album and playlist.
-    public func remove(_ videoIds: Set<String>) {
+    /// Takes songs off the phone (downloaded or not yet) and out of every downloaded album and playlist. Screens call
+    /// `ListeningStore.removeDownloads` instead, which also keeps a removed top song from coming back.
+    func remove(_ videoIds: Set<String>) {
         guard !videoIds.isEmpty else { return }
         items.removeAll { videoIds.contains($0.id) }
         for index in collections.indices {

@@ -59,7 +59,7 @@ struct DownloadedCollectionScreen: View {
                 .plainListRow()
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) {
-                        store.remove([item.id])
+                        services.listening.removeDownloads([item.id])
                     } label: {
                         Label("Remove", systemImage: "trash")
                     }

@@ -95,11 +95,11 @@ public struct ItemMenu: View {
             case .failed:
                 Button("Try the download again", systemImage: "arrow.clockwise") { downloads.download(song) }
                 Button("Remove download", systemImage: "trash", role: .destructive) {
-                    downloads.remove([song.videoId])
+                    services.listening.removeDownloads([song.videoId])
                 }
             case .waiting, .downloading, .downloaded:
                 Button("Remove download", systemImage: "trash", role: .destructive) {
-                    downloads.remove([song.videoId])
+                    services.listening.removeDownloads([song.videoId])
                 }
             }
         case .album(let album):

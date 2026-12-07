@@ -622,18 +622,62 @@ private final class ManualEngine: PlaybackEngine {
         #expect(await eventually { heard == ["short"] })
     }
 
+    /// A pause longer than the song needs: nothing counts during it or on resuming, only once enough more has played.
     @Test func timePausedDoesNotCount() async {
-        let (store, _) = makeStore()
-        var heard: [String] = []
-        store.onListen = { heard.append($0.videoId) }
+        let (store, engine, heard) = makeManual()
         store.play(songs: [Song(videoId: "short", title: "Short", duration: 2)])
-        #expect(await eventually { store.status == .playing })
-        try? await Task.sleep(for: .milliseconds(300))
+        engine.advance(0.5)
         store.pause()
         try? await Task.sleep(for: .milliseconds(1500))
-        #expect(heard.isEmpty)
+        #expect(heard().isEmpty)
         store.resume()
-        #expect(await eventually { heard == ["short"] })
+        #expect(heard().isEmpty)
+        engine.advance(0.5)
+        #expect(heard() == ["short"])
+    }
+
+    /// The engine moves on to the prepared song by itself, with no gap: that song is a new play too.
+    @Test func theSongAfterAGaplessHandOverIsCounted() {
+        let (store, engine, heard) = makeManual()
+        store.play(songs: [Song(videoId: "a", title: "A", duration: 200), Song(videoId: "b", title: "B", duration: 200)])
+        engine.advance(31)
+        engine.position = 0
+        store.engineDidAdvanceToPreparedSong(engine)
+        #expect(store.current?.videoId == "b")
+        engine.advance(31)
+        #expect(heard() == ["a", "b"])
+    }
+
+    /// A song that ended with nothing after it, played again from its end, is a second play.
+    @Test func playingAFinishedSongAgainCountsAgain() {
+        let (store, engine, heard) = makeManual()
+        store.isAutoplayEnabled = false
+        store.play(songs: [Song(videoId: "a", title: "A", duration: 40)])
+        engine.advance(40)
+        store.engineDidFinishSong(engine)
+        #expect(store.status == .paused && heard() == ["a"])
+        store.resume()
+        engine.advance(31)
+        #expect(heard() == ["a", "a"])
+    }
+
+    /// Trying a song again after a failure is the same play: counted once, before or after the failure.
+    @Test func aRetryNeverCountsAPlayTwice() {
+        let (store, engine, heard) = makeManual()
+        store.play(songs: [Song(videoId: "a", title: "A", duration: 200)])
+        engine.advance(31)
+        store.engine(engine, didChange: .failed("lost"))
+        store.retry()
+        engine.advance(60)
+        #expect(heard() == ["a"])
+
+        let (other, otherEngine, otherHeard) = makeManual()
+        other.play(songs: [Song(videoId: "b", title: "B", duration: 200)])
+        otherEngine.advance(10)
+        other.engine(otherEngine, didChange: .failed("lost"))
+        other.retry()
+        otherEngine.advance(31)
+        #expect(otherHeard() == ["b"])
     }
 
     @Test func aSongOnRepeatCountsEachTimeRound() async {

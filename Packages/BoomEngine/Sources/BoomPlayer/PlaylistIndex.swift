@@ -42,7 +42,7 @@ public final class PlaylistIndex {
         generation += 1
         let mine = generation
         notedSinceRefresh = [:]
-        let read: [String: Set<String>]
+        let read: (holders: [String: Set<String>], unread: Set<String>)
         do {
             read = try await readAll()
         } catch MusicAPIError.signedOut {
@@ -50,11 +50,16 @@ public final class PlaylistIndex {
             replace(with: [:])
             return
         } catch {
-            // Something could not be read in full: what was known stays.
+            // The list of playlists could not be read in full: what was known stays.
             return
         }
         guard mine == generation else { return }
-        var fresh = read
+        var fresh = read.holders
+        // A playlist whose songs could not be read this time keeps what was known of it.
+        for (videoId, playlists) in holders {
+            let kept = playlists.intersection(read.unread)
+            if !kept.isEmpty { fresh[videoId, default: []].formUnion(kept) }
+        }
         for (videoId, playlists) in notedSinceRefresh { fresh[videoId, default: []].formUnion(playlists) }
         replace(with: fresh)
     }
@@ -76,24 +81,45 @@ public final class PlaylistIndex {
         replace(with: [:])
     }
 
-    /// Every song in every playlist the listener owns and can edit. Throws unless all of them were read in full.
-    private func readAll() async throws -> [String: Set<String>] {
-        let library = try await api.library(.playlists)
+    /// Every song in every playlist the listener owns and can edit, and the playlists whose songs could not be read.
+    /// Throws unless every page of the list of playlists was read.
+    private func readAll() async throws -> (holders: [String: Set<String>], unread: Set<String>) {
+        var page = try await api.library(.playlists)
+        var items = page.shelves.flatMap(\.items)
+        var tokens = Set<String>()
+        while let token = page.continuation {
+            guard tokens.insert(token).inserted, tokens.count <= Self.maxLibraryPages else {
+                throw MusicAPIError.unreadable("library continuation does not end")
+            }
+            page = try await api.browseContinuation(token)
+            items += page.shelves.flatMap(\.items)
+        }
         var ids: [String] = []
-        for item in library.shelves.flatMap(\.items) {
+        for item in items {
             // Only the listener's own playlists: not "Liked music" and the like.
             guard case .playlist(let playlist) = item else { continue }
             let id = Self.plain(playlist.id)
             if id.hasPrefix("PL"), !ids.contains(id) { ids.append(id) }
         }
         var read: [String: Set<String>] = [:]
+        var unread: Set<String> = []
         for id in ids {
-            let contents = try await api.playlistContents(id: id)
+            let contents: (page: PlaylistPage, videoIds: Set<String>)
+            do {
+                contents = try await api.playlistContents(id: id)
+            } catch {
+                // Signed out is the whole account, not this playlist.
+                if case MusicAPIError.signedOut = error { throw error }
+                unread.insert(id)
+                continue
+            }
             guard contents.page.isEditable else { continue }
             for videoId in contents.videoIds { read[videoId, default: []].insert(id) }
         }
-        return read
+        return (read, unread)
     }
+
+    private static let maxLibraryPages = 1000
 
     private func replace(with fresh: [String: Set<String>]) {
         holders = fresh

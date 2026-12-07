@@ -7,6 +7,15 @@ extension MusicAPI {
         try await playlistContents(id: id).videoIds
     }
 
+    /// Adds to a playlist only the songs it does not hold yet, each once, after reading it in full. Returns the ids it
+    /// sent: none when the playlist held them all. Throws, having sent nothing, when the playlist cannot be read.
+    public func addMissing(_ videoIds: [String], toPlaylist id: String) async throws -> [String] {
+        var known = try await self.videoIds(inPlaylist: id)
+        let missing = videoIds.filter { known.insert($0).inserted }
+        if !missing.isEmpty { try await addToPlaylist(id: id, videoIds: missing) }
+        return missing
+    }
+
     /// The playlist's first page (title, `isEditable`) and every video id it holds, read the same way as
     /// `videoIds(inPlaylist:)`.
     public func playlistContents(id: String) async throws -> (page: PlaylistPage, videoIds: Set<String>) {

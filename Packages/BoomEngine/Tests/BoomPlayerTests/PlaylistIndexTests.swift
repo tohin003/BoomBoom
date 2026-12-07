@@ -12,6 +12,12 @@ private final class LibraryAPI: MusicAPI, @unchecked Sendable {
     var readOnly: Set<String> = []
     var libraryError: MusicAPIError?
     var failingPlaylist: String?
+    /// How `failingPlaylist` fails.
+    var playlistError = MusicAPIError.network("down")
+    /// What the library's second page lists, when it has one.
+    var secondPage: [String]?
+    /// When true, the second page points on to itself, as a library whose pages never end.
+    var loopingLibrary = false
     /// How long the library read takes, so two refreshes can overlap.
     var libraryDelay: Duration = .zero
 
@@ -21,11 +27,21 @@ private final class LibraryAPI: MusicAPI, @unchecked Sendable {
         let delay = libraryDelay
         try? await Task.sleep(for: delay)
         if let error { throw error }
-        return BrowsePage(shelves: [Shelf(id: "playlists", title: "Playlists", layout: .list, items: ids.map { .playlist(PlaylistItem(id: $0, title: $0)) })])
+        return BrowsePage(shelves: [shelf(ids)], continuation: secondPage == nil ? nil : "library#2")
+    }
+
+    func browseContinuation(_ token: String) async throws -> BrowsePage {
+        guard token == "library#2", let secondPage else { throw MusicAPIError.unreadable("no page") }
+        return BrowsePage(shelves: [shelf(secondPage)], continuation: loopingLibrary ? token : nil)
+    }
+
+    private func shelf(_ ids: [String]) -> Shelf {
+        Shelf(id: "playlists", title: "Playlists", layout: .list, items: ids.map { .playlist(PlaylistItem(id: $0, title: $0)) })
     }
 
     func playlist(id: String) async throws -> PlaylistPage {
-        guard id != failingPlaylist, let pages = playlists[id] else { throw MusicAPIError.network("down") }
+        if id == failingPlaylist { throw playlistError }
+        guard let pages = playlists[id] else { throw MusicAPIError.network("down") }
         return PlaylistPage(
             playlist: PlaylistItem(id: id, title: id), tracks: songs(pages[0]),
             continuation: pages.count > 1 ? "\(id)#1" : nil, isEditable: !readOnly.contains(id))
@@ -47,7 +63,6 @@ private final class LibraryAPI: MusicAPI, @unchecked Sendable {
     func charts(country: String?) async throws -> BrowsePage { BrowsePage() }
     func moodsAndGenres() async throws -> [ChipGroup] { [] }
     func browse(_ endpoint: BrowseEndpoint) async throws -> BrowsePage { BrowsePage() }
-    func browseContinuation(_ token: String) async throws -> BrowsePage { BrowsePage() }
     func album(id: String) async throws -> AlbumPage { AlbumPage(album: AlbumItem(id: id, title: id)) }
     func artist(id: String) async throws -> ArtistPage { ArtistPage(artist: ArtistItem(id: id, name: id)) }
     func watchQueue(_ endpoint: WatchEndpoint) async throws -> WatchQueue { WatchQueue(songs: [], currentIndex: 0) }
@@ -89,18 +104,51 @@ private final class LibraryAPI: MusicAPI, @unchecked Sendable {
         #expect(index.playlists(holding: "c") == ["PLlong", "PLshort"])
     }
 
-    @Test func aFailedReadKeepsWhatWasKnown() async {
-        api.playlists = ["PL1": [["a"]], "PL2": [["b"]]]
+    @Test func aLibraryThatCannotBeListedKeepsWhatWasKnown() async {
+        api.playlists = ["PL1": [["a"]]]
         let index = PlaylistIndex(api: api)
         await index.refresh()
-        api.playlists = ["PL1": [["x"]], "PL2": [["y"]]]
-        api.failingPlaylist = "PL2"
-        await index.refresh()
-        #expect(index.isSaved("a") && index.isSaved("b") && !index.isSaved("x"))
-        api.failingPlaylist = nil
+        api.playlists = ["PL1": [["x"]]]
         api.libraryError = .network("down")
         await index.refresh()
         #expect(index.isSaved("a") && !index.isSaved("x"))
+    }
+
+    @Test func everyPageOfTheLibraryIsRead() async {
+        api.playlists = ["PL1": [["a"]], "PL2": [["b"]]]
+        api.listed = ["PL1"]
+        api.secondPage = ["PL2"]
+        let index = PlaylistIndex(api: api)
+        await index.refresh()
+        #expect(index.playlists(holding: "a") == ["PL1"] && index.playlists(holding: "b") == ["PL2"])
+
+        // Pages that never end are not a library read in full: what was known stays.
+        api.playlists = ["PL1": [["x"]], "PL2": [["y"]]]
+        api.loopingLibrary = true
+        await index.refresh()
+        #expect(index.isSaved("a") && index.isSaved("b") && !index.isSaved("x"))
+    }
+
+    @Test func anUnreadablePlaylistKeepsWhatWasKnownOfItAlone() async {
+        api.playlists = ["PL1": [["a"]], "PL2": [["b", "shared"]], "PL3": [["c", "shared"]]]
+        let index = PlaylistIndex(api: api)
+        await index.refresh()
+
+        api.playlists = ["PL1": [["x"]], "PL2": [["y"]], "PL3": [["z"]]]
+        api.failingPlaylist = "PL2"
+        await index.refresh()
+        #expect(index.playlists(holding: "x") == ["PL1"] && index.playlists(holding: "z") == ["PL3"])
+        #expect(!index.isSaved("a") && !index.isSaved("c"))
+        // PL2 keeps its earlier songs, and only its own mark on them.
+        #expect(index.playlists(holding: "b") == ["PL2"] && index.playlists(holding: "shared") == ["PL2"])
+        #expect(!index.isSaved("y"))
+
+        // A playlist never read before that cannot be read now adds nothing, and the rest is read as usual.
+        api.failingPlaylist = "PL4"
+        api.listed = ["PL1", "PL2", "PL3", "PL4"]
+        await index.refresh()
+        #expect(index.playlists(holding: "y") == ["PL2"] && !index.isSaved("b") && !index.isSaved("shared"))
+        #expect(index.playlists(holding: "x") == ["PL1"] && index.playlists(holding: "z") == ["PL3"])
     }
 
     @Test func signedOutEmptiesIt() async {
@@ -108,6 +156,15 @@ private final class LibraryAPI: MusicAPI, @unchecked Sendable {
         let index = PlaylistIndex(api: api)
         await index.refresh()
         api.libraryError = .signedOut
+        await index.refresh()
+        #expect(!index.isSaved("a"))
+
+        // Signed out while reading one playlist is the whole account, not that playlist.
+        api.libraryError = nil
+        await index.refresh()
+        #expect(index.isSaved("a"))
+        api.failingPlaylist = "PL1"
+        api.playlistError = .signedOut
         await index.refresh()
         #expect(!index.isSaved("a"))
     }

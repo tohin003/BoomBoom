@@ -259,15 +259,13 @@ struct SaveToPlaylistSheet: View {
         Task {
             defer { isBusy = false }
             do {
-                let held = try await services.api.videoIds(inPlaylist: playlist.id)
-                let missing = ids.filter { !held.contains($0) }
-                if missing.isEmpty {
+                let added = try await services.api.addMissing(ids, toPlaylist: playlist.id)
+                if added.isEmpty {
                     message = ids.count == 1
                         ? "Already in \(playlist.title)." : "All of these are already in \(playlist.title)."
                     return
                 }
-                try await services.api.addToPlaylist(id: playlist.id, videoIds: missing)
-                services.playlists.noteAdded(missing, to: playlist.id)
+                services.playlists.noteAdded(added, to: playlist.id)
                 dismiss()
             } catch {
                 message = "Couldn't save to \(playlist.title)."

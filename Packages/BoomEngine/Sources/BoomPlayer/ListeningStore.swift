@@ -73,12 +73,22 @@ public final class ListeningStore {
                 keptOut = saved.keptOut
             }
         }
+        // No counts while the top list is still kept means they were lost: count the kept songs in falling order, the
+        // last with 2 plays, so that a first play of a new song cannot take a kept one off the phone because of the loss.
+        if listens.isEmpty {
+            let now = Date()
+            let kept = downloads.songs(of: Self.topCollectionID)
+            listens = kept.enumerated().map {
+                Listen(song: $1.song, plays: kept.count - $0 + 1, lastPlayed: now.addingTimeInterval(-Double($0)))
+            }
+        }
         // The listener asked for these downloads on mobile data too. Turned on once, so turning it off stays off.
         if keepsTopDownloaded, !defaults.bool(forKey: Keys.didAllowMobileData) {
             downloads.isMobileDataAllowed = true
             defaults.set(true, forKey: Keys.didAllowMobileData)
         }
-        keepTopOnPhone()
+        // At start an empty list must never remove what is kept (the rebuild above covers lost counts; this covers anything it cannot).
+        if !(keepsTopDownloaded && top.isEmpty) { keepTopOnPhone() }
     }
 
     /// Counts one play.
@@ -118,6 +128,17 @@ public final class ListeningStore {
         didChange()
     }
 
+    /// Takes songs the listener chose off the phone. The ones in the top list are kept out of it too, or the next play
+    /// would download them again: they stay off until the listener downloads them themselves.
+    public func removeDownloads(_ videoIds: Set<String>) {
+        // With keeping off nothing downloads by itself, so the song stays in the list.
+        let inTop = keepsTopDownloaded ? videoIds.intersection(top.map(\.id)) : []
+        downloads.remove(videoIds)
+        guard !inTop.isEmpty else { return }
+        keptOut.formUnion(inTop)
+        didChange()
+    }
+
     /// Whether a song looks Bengali: Bengali script, or the word "bangla" or "bengali", in its title, an artist's name
     /// or its album's title.
     public static func isBengali(_ song: Song) -> Bool {
@@ -150,9 +171,6 @@ public final class ListeningStore {
     private func keepTopOnPhone() {
         let collection = DownloadCollection(id: Self.topCollectionID, kind: .playlist, title: "My Top 100")
         let songs = keepsTopDownloaded ? top.map(\.song) : []
-        // An empty top list while keeping is on means the counts were lost, not that the listener wants the songs
-        // gone: only switching keeping off takes them off the phone.
-        if keepsTopDownloaded, songs.isEmpty { return }
         downloads.sync(songs, as: collection)
     }
 
