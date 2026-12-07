@@ -94,6 +94,29 @@ private func song(_ id: String, available: Bool = true) -> Song {
         #expect(store.items.isEmpty && backend.removed.contains("d"))
     }
 
+    @Test func aSyncedCollectionHoldsExactlyItsSongs() {
+        let backend = FakeDownloads()
+        let store = makeStore(backend)
+        let mine = DownloadCollection(id: "mine", kind: .playlist, title: "Mine")
+        let other = DownloadCollection(id: "other", kind: .album, title: "Other")
+        store.download(song("solo"))
+        store.download([song("shared")], as: other)
+        store.sync([song("a"), song("b"), song("solo"), song("shared"), song("x", available: false)], as: mine)
+        #expect(store.collections.first { $0.id == "mine" }?.songIDs == ["a", "b", "solo", "shared"])
+        #expect(backend.started == ["solo", "shared", "a", "b"])
+        // The same songs again change nothing; a new order is kept as given.
+        store.sync([song("a"), song("b"), song("solo"), song("shared")], as: mine)
+        #expect(backend.started.count == 4 && backend.removed.isEmpty)
+        store.sync([song("b"), song("c"), song("solo"), song("shared")], as: mine)
+        #expect(store.collections.first { $0.id == "mine" }?.songIDs == ["b", "c", "solo", "shared"])
+        #expect(backend.started.last == "c" && backend.removed == ["a"])
+        #expect(store.isStandalone("solo") && !store.isStandalone("b") && !store.isStandalone("nothing"))
+        // Leaving it, the songs kept on their own or by another album stay; with no songs it is gone.
+        store.sync([], as: mine)
+        #expect(!store.collections.contains { $0.id == "mine" })
+        #expect(Set(store.items.map(\.id)) == ["solo", "shared"] && Set(backend.removed) == ["a", "b", "c"])
+    }
+
     @Test func aFailureCanBeTriedAgain() {
         let backend = FakeDownloads()
         let store = makeStore(backend)

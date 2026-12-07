@@ -20,7 +20,11 @@ final class AppModel {
         let browser = HiddenBrowser()
         let api = InnerTubeClient(sessionProvider: BrowserSessionProvider(browser: browser))
         self.browser = browser
-        runtime = BoomRuntime(api: api, browser: browser)
+        // Application Support, as the downloads' own list; unlike the downloads it is backed up.
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        runtime = BoomRuntime(
+            api: api, browser: browser, listeningURL: support.appending(path: "Listening.json"),
+            playlistsURL: support.appending(path: "Playlists.json"))
     }
 
     /// Called once the app's window exists: the hidden tab only runs properly inside a window.
@@ -30,6 +34,39 @@ final class AppModel {
         didStart = true
         browser.start()
         diagnostics = Diagnostics(runtime: runtime)
+        seedListening()
+        indexPlaylists()
+    }
+
+    /// On the first day the top list starts from the account's history: each time the listener is signed in and
+    /// nothing has been counted yet, it is fetched once in the background. A failure waits for the next sign-in or launch.
+    private func seedListening() {
+        let services = services
+        Task {
+            for await signedIn in Observations({ services.session.isSignedIn }) where signedIn {
+                guard services.listening.listens.isEmpty, let history = try? await services.api.history() else { continue }
+                services.listening.seed(history.shelves.flatMap(\.items).compactMap { item in
+                    if case .song(let song) = item { song } else { nil }
+                })
+            }
+        }
+    }
+
+    /// Keeps the record of which playlists hold which songs current, in the background: read once the listener is
+    /// signed in at launch, and forgotten and read again whenever the active account changes.
+    private func indexPlaylists() {
+        let services = services
+        Task {
+            var revision = services.session.revision
+            for await (now, signedIn) in Observations({ (services.session.revision, services.session.isSignedIn) }) {
+                if now != revision {
+                    revision = now
+                    services.playlists.clear()
+                }
+                // Not awaited, so a switch during a read clears at once; the index drops the older read's answer.
+                if signedIn { Task { await services.playlists.refresh() } }
+            }
+        }
     }
 }
 

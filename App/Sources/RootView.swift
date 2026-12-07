@@ -163,6 +163,7 @@ struct SaveToPlaylistSheet: View {
     @State private var message: String?
     @State private var newTitle = ""
     @State private var isNaming = false
+    @State private var isBusy = false
 
     var body: some View {
         NavigationStack {
@@ -173,6 +174,7 @@ struct SaveToPlaylistSheet: View {
                     Label("New playlist", systemImage: "plus")
                         .foregroundStyle(BoomColor.accent)
                 }
+                .disabled(isBusy)
                 .listRowBackground(BoomColor.surface)
                 if isLoading {
                     ProgressView().frame(maxWidth: .infinity).listRowBackground(BoomColor.surface)
@@ -193,8 +195,15 @@ struct SaveToPlaylistSheet: View {
                                     Text(detail).font(BoomFont.itemSubtitle).foregroundStyle(BoomColor.textSecondary)
                                 }
                             }
+                            if holdsAll(playlist) {
+                                Spacer()
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(BoomColor.accent)
+                                    .accessibilityLabel("Already saved here")
+                            }
                         }
                     }
+                    .disabled(isBusy)
                     .listRowBackground(BoomColor.surface)
                 }
             }
@@ -231,11 +240,34 @@ struct SaveToPlaylistSheet: View {
         }
     }
 
+    /// The chosen songs' ids, each once, in order.
+    private var uniqueIds: [String] {
+        var seen = Set<String>()
+        return songs.map(\.videoId).filter { seen.insert($0).inserted }
+    }
+
+    /// Whether the playlist already holds every chosen song, as far as the index knows.
+    private func holdsAll(_ playlist: PlaylistItem) -> Bool {
+        uniqueIds.allSatisfy { services.playlists.playlists(holding: $0).contains(playlist.id) }
+    }
+
+    /// Looks at what the playlist holds first and adds only what is missing. Never adds without that look.
     private func save(to playlist: PlaylistItem) {
-        let ids = songs.map(\.videoId)
+        guard !isBusy else { return }
+        isBusy = true
+        let ids = uniqueIds
         Task {
+            defer { isBusy = false }
             do {
-                try await services.api.addToPlaylist(id: playlist.id, videoIds: ids)
+                let held = try await services.api.videoIds(inPlaylist: playlist.id)
+                let missing = ids.filter { !held.contains($0) }
+                if missing.isEmpty {
+                    message = ids.count == 1
+                        ? "Already in \(playlist.title)." : "All of these are already in \(playlist.title)."
+                    return
+                }
+                try await services.api.addToPlaylist(id: playlist.id, videoIds: missing)
+                services.playlists.noteAdded(missing, to: playlist.id)
                 dismiss()
             } catch {
                 message = "Couldn't save to \(playlist.title)."
@@ -245,11 +277,14 @@ struct SaveToPlaylistSheet: View {
 
     private func createAndSave() {
         let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        let ids = songs.map(\.videoId)
+        guard !title.isEmpty, !isBusy else { return }
+        isBusy = true
+        let ids = uniqueIds
         Task {
+            defer { isBusy = false }
             do {
-                _ = try await services.api.createPlaylist(title: title, description: "", privacy: .private, videoIds: ids)
+                let id = try await services.api.createPlaylist(title: title, description: "", privacy: .private, videoIds: ids)
+                services.playlists.noteAdded(ids, to: id)
                 dismiss()
             } catch {
                 message = "Couldn't create the playlist."

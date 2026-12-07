@@ -536,3 +536,129 @@ private final class RecordingSink: SoundProcessing {
     func spectrum(bands: Int) -> [Float] { Array(repeating: -30, count: bands) }
     var isHeadTrackingAvailable = false
 }
+
+/// An engine whose time moves only when a test moves it, in steps a ticking player would report.
+@MainActor
+private final class ManualEngine: PlaybackEngine {
+    weak var delegate: (any PlaybackEngineDelegate)?
+    var position: TimeInterval = 0
+    var duration: TimeInterval = 0
+    var bufferedFraction: Double { 1 }
+    private var isPlaying = false
+
+    func load(_ song: Song, autoplay: Bool, startAt: TimeInterval) {
+        position = startAt
+        duration = song.duration ?? 0
+        isPlaying = true
+        delegate?.engine(self, didChange: .playing)
+    }
+    func prepareNext(_ song: Song?) {}
+    func play() {
+        isPlaying = true
+        delegate?.engine(self, didChange: .playing)
+    }
+    func pause() {
+        isPlaying = false
+        delegate?.engine(self, didChange: .paused)
+    }
+    func seek(to seconds: TimeInterval) { position = seconds }
+    func stop() {}
+
+    /// Plays on for `seconds`, half a second at a time.
+    func advance(_ seconds: TimeInterval) {
+        var left = seconds
+        while left > 0 {
+            let step = min(0.5, left)
+            position += step
+            left -= step
+            delegate?.engine(self, didChange: isPlaying ? .playing : .paused)
+        }
+    }
+}
+
+@MainActor
+@Suite struct ListenCountingTests {
+    private func makeManual() -> (PlayerStore, ManualEngine, () -> [String]) {
+        let engine = ManualEngine()
+        let store = PlayerStore(api: StubAPI(), engine: engine, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        var heard: [String] = []
+        store.onListen = { heard.append($0.videoId) }
+        return (store, engine, { heard })
+    }
+
+    @Test func aSongCountsAfterThirtySecondsOfPlaying() {
+        let (store, engine, heard) = makeManual()
+        store.play(songs: [Song(videoId: "long", title: "Long", duration: 200)])
+        engine.advance(29)
+        #expect(heard().isEmpty)
+        engine.advance(1.5)
+        #expect(heard() == ["long"])
+        engine.advance(100)
+        #expect(heard() == ["long"])
+    }
+
+    @Test func seekingForwardIsNotHearing() {
+        let (store, engine, heard) = makeManual()
+        store.play(songs: [Song(videoId: "long", title: "Long", duration: 200)])
+        engine.advance(10)
+        store.seek(to: 120)
+        engine.advance(10)
+        // A jump the player did not make through the store is not hearing either.
+        engine.position += 40
+        engine.advance(5)
+        #expect(heard().isEmpty)
+        engine.advance(6)
+        #expect(heard() == ["long"])
+    }
+
+    @Test func halfOfAShortSongCounts() async {
+        let (store, engine) = makeStore()
+        engine.loadDelay = .milliseconds(1)
+        var heard: [String] = []
+        store.onListen = { heard.append($0.videoId) }
+        store.play(songs: [Song(videoId: "short", title: "Short", duration: 1.2)])
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(heard.isEmpty)
+        #expect(await eventually { heard == ["short"] })
+    }
+
+    @Test func timePausedDoesNotCount() async {
+        let (store, _) = makeStore()
+        var heard: [String] = []
+        store.onListen = { heard.append($0.videoId) }
+        store.play(songs: [Song(videoId: "short", title: "Short", duration: 2)])
+        #expect(await eventually { store.status == .playing })
+        try? await Task.sleep(for: .milliseconds(300))
+        store.pause()
+        try? await Task.sleep(for: .milliseconds(1500))
+        #expect(heard.isEmpty)
+        store.resume()
+        #expect(await eventually { heard == ["short"] })
+    }
+
+    @Test func aSongOnRepeatCountsEachTimeRound() async {
+        let (store, _) = makeStore()
+        var heard: [String] = []
+        store.onListen = { heard.append($0.videoId) }
+        store.setRepeatMode(.one)
+        store.play(songs: [Song(videoId: "loop", title: "Loop", duration: 0.8)])
+        #expect(await eventually(6) { heard.count >= 3 })
+        #expect(Set(heard) == ["loop"])
+    }
+
+    /// Counted on the next turn of the main actor, never inside the engine's callback that heard it.
+    @Test func theAppCountsWhatThePlayerHears() async {
+        let engine = ManualEngine()
+        let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+        let api = StubAPI()
+        let player = PlayerStore(api: api, engine: engine, defaults: defaults)
+        let services = AppServices(
+            api: api, player: player, equalizer: EqualizerStore(defaults: defaults),
+            session: SessionStore(api: api, previewAccount: nil), cache: CacheStore(backend: nil, defaults: defaults),
+            downloads: DownloadStore(backend: nil, defaults: defaults))
+        player.play(songs: [Song(videoId: "a", title: "A", duration: 200)])
+        engine.advance(31)
+        #expect(services.listening.listens.isEmpty)
+        #expect(await eventually { services.listening.listens.map(\.id) == ["a"] })
+    }
+}

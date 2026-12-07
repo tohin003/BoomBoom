@@ -124,6 +124,13 @@ public final class PlayerStore: PlaybackEngineDelegate {
     @ObservationIgnored private var extras: [String: (lyrics: String?, related: String?)] = [:]
     /// Called after anything a Lock Screen would show has changed (song, playing or paused, a jump in time).
     @ObservationIgnored public var onChange: (@MainActor (PlayerStore) -> Void)?
+    /// Called once each time the listener has really heard a song: 30 seconds of it playing, or half of a song shorter
+    /// than a minute. Paused time and seeking do not count; a song on repeat counts each time round.
+    @ObservationIgnored public var onListen: (@MainActor (Song) -> Void)?
+    /// How long the current song has been heard this time round, and where and when that was last looked at.
+    @ObservationIgnored private var heard: TimeInterval = 0
+    @ObservationIgnored private var heardMark: (position: TimeInterval, at: Date)?
+    @ObservationIgnored private var didCountListen = false
 
     private enum Keys {
         static let repeatMode = "player.repeatMode"
@@ -243,6 +250,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
         let target = max(0, clock.duration > 0 ? min(seconds, clock.duration) : seconds)
         engine.seek(to: target)
         clock.position = target
+        heardMark = (target, Date())
         onChange?(self)
     }
 
@@ -461,6 +469,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
     public func engineDidAdvanceToPreparedSong(_ engine: any PlaybackEngine) {
         guard let successor = successorForAutoAdvance() else { return }
         currentEntryID = successor.id
+        startListening()
         didChangeSong()
         if sleepTimer == .endOfSong {
             pause()
@@ -533,6 +542,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
     }
 
     private func start(_ song: Song, at seconds: TimeInterval) {
+        startListening()
         clock.position = seconds
         clock.duration = song.duration ?? 0
         clock.bufferedFraction = 0
@@ -630,6 +640,29 @@ public final class PlayerStore: PlaybackEngineDelegate {
         if format != audioFormat { audioFormat = format }
         let output = format == nil ? nil : engine.outputDescription
         if output != audioOutput { audioOutput = output }
+        noteListening()
+    }
+
+    /// A song starts (again): nothing of it heard yet.
+    private func startListening() {
+        heard = 0
+        heardMark = nil
+        didCountListen = false
+    }
+
+    /// Adds the time heard since the last look, and counts the song once enough of it has been heard.
+    private func noteListening() {
+        let now = Date()
+        let position = clock.position
+        defer { heardMark = (position, now) }
+        guard status == .playing, !didCountListen, let mark = heardMark, let song = current else { return }
+        let moved = position - mark.position
+        // The position can only run as fast as time passes: a bigger jump is a seek, not listening.
+        if moved > 0, moved <= now.timeIntervalSince(mark.at) + 1 { heard += moved }
+        let needed = clock.duration > 0 && clock.duration < 60 ? clock.duration / 2 : 30
+        guard heard >= needed else { return }
+        didCountListen = true
+        onListen?(song)
     }
 
     private func startTicker() {

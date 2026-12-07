@@ -208,6 +208,26 @@ public final class DownloadStore {
         add(playable, standalone: false)
     }
 
+    /// Makes a kept album or playlist hold exactly these songs, in this order. Songs new to it are fetched; songs that
+    /// left it come off the phone, except ones kept on their own or in another kept album or playlist. With no songs
+    /// the collection is removed. Running it again with the same songs changes nothing.
+    public func sync(_ songs: [Song], as collection: DownloadCollection) {
+        let playable = songs.filter(\.isAvailable)
+        guard !playable.isEmpty else { return removeCollection(collection.id) }
+        let before = collections.first { $0.id == collection.id }?.songIDs
+        guard before != playable.map(\.videoId) else { return }
+        download(playable, as: collection)
+        let elsewhere = Set(collections.filter { $0.id != collection.id }.flatMap(\.songIDs))
+        let standalone = Set(items.filter(\.isStandalone).map(\.id))
+        let left = Set(before ?? []).subtracting(playable.map(\.videoId)).subtracting(elsewhere).subtracting(standalone)
+        remove(left)
+    }
+
+    /// True when the listener downloaded this song by itself, not only as part of an album or playlist.
+    public func isStandalone(_ videoId: String) -> Bool {
+        items.first { $0.id == videoId }?.isStandalone ?? false
+    }
+
     private func add(_ songs: [Song], standalone: Bool) {
         var started: [String] = []
         // Newest first in the list, while the songs of one request keep their own order.

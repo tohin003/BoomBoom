@@ -19,7 +19,10 @@ public final class BoomRuntime {
     /// - Parameters:
     ///   - api: The data client. It should take its session from `browser.sessionSnapshot()`.
     ///   - browser: The hidden tab. Put its web view in a window (`attach(to:)`) and call `start()`.
-    public init(api: any MusicAPI, browser: HiddenBrowser) {
+    ///   - listeningURL: Where the play counts are kept between launches. Required: a store that forgets would take
+    ///     the kept top songs off the phone at every launch.
+    ///   - playlistsURL: Where it is remembered which playlists hold which songs, so the marks show at launch.
+    public init(api: any MusicAPI, browser: HiddenBrowser, listeningURL: URL, playlistsURL: URL) {
         self.browser = browser
         cache = AudioCache()
         downloads = DownloadLibrary()
@@ -29,11 +32,14 @@ public final class BoomRuntime {
         let player = PlayerStore(api: api, engine: engine)
         let equalizer = EqualizerStore()
         equalizer.attach(engine)
+        let downloadStore = DownloadStore(backend: engine, indexURL: downloads.indexURL)
         services = AppServices(
             api: api, player: player, equalizer: equalizer,
             session: SessionStore(api: api, backend: browser),
             cache: CacheStore(backend: AudioCacheSettings(cache)),
-            downloads: DownloadStore(backend: engine, indexURL: downloads.indexURL))
+            downloads: downloadStore,
+            listening: ListeningStore(downloads: downloadStore, fileURL: listeningURL),
+            playlists: PlaylistIndex(api: api, fileURL: playlistsURL))
         #if canImport(MediaPlayer) && canImport(UIKit)
         nowPlaying = NowPlayingCenter(player: player)
         #endif

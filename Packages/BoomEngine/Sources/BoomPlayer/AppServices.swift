@@ -293,10 +293,14 @@ public final class AppServices {
     public let cache: CacheStore
     /// The songs, albums and playlists the listener keeps on the phone.
     public let downloads: DownloadStore
+    /// What the listener plays most, and their top songs kept on the phone.
+    public let listening: ListeningStore
+    /// Which of the listener's own playlists hold which songs.
+    public let playlists: PlaylistIndex
 
     public init(
         api: any MusicAPI, player: PlayerStore, equalizer: EqualizerStore, session: SessionStore, cache: CacheStore,
-        downloads: DownloadStore? = nil
+        downloads: DownloadStore? = nil, listening: ListeningStore? = nil, playlists: PlaylistIndex? = nil
     ) {
         self.api = api
         self.player = player
@@ -304,7 +308,15 @@ public final class AppServices {
         self.session = session
         self.cache = cache
         // Without one (previews, galleries) downloads "finish" at once, in memory.
-        self.downloads = downloads ?? DownloadStore(backend: nil, defaults: UserDefaults(suiteName: "boom.preview") ?? .standard)
+        let previewDefaults = UserDefaults(suiteName: "boom.preview") ?? .standard
+        let downloads = downloads ?? DownloadStore(backend: nil, defaults: previewDefaults)
+        self.downloads = downloads
+        let listening = listening ?? ListeningStore(downloads: downloads, defaults: previewDefaults)
+        self.listening = listening
+        self.playlists = playlists ?? PlaylistIndex(api: api)
+        // The play can be heard inside one of the audio engine's own callbacks, and counting it can start downloads
+        // on that same engine: count it on the next turn instead.
+        player.onListen = { song in Task { @MainActor in listening.record(song) } }
     }
 
     /// A silent, self-contained set for previews and UI work: the given data source (canned data), a player that
