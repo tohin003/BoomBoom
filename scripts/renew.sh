@@ -21,7 +21,8 @@
 # After every successful install it records an owner-only state file, state.json, in
 # ~/Library/Application Support/BoomBoomRenewer/ (BOOMBOOM_RENEWER_DIR moves the whole folder): version, installedAt,
 # snapshot (first 12 hex digits of a hash over the snapshot's files), snapshotAt, builtFrom ("tree" or "snapshot"),
-# device, bundleId and profileCreated/profileExpires. Nothing else of the signing profile is kept.
+# device, bundleId and profileCreated/profileExpires (the earliest end among the app's profile and its extensions'
+# profiles). Nothing else of the signing profile is kept.
 #
 # The last line of a successful run's script output reads:
 #   renew.sh: installed. This build expires Fri 06 Nov 2026, 02:07 (in 5.0 days). Run scripts/renew.sh again before then.
@@ -554,10 +555,23 @@ app=$(/usr/bin/find "$src/build/ios/Build/Products" -maxdepth 2 -type d -name "$
 if [ -z "$app" ]; then die 1 "the build finished, but no $APP_NAME was found under build/ios/Build/Products/*-iphoneos/."; fi
 say "built."
 
-# 6. The end date, from the profile inside the app that is about to be installed.
+# 6. The end date, from the profiles inside the app that is about to be installed: the app's and its extensions'.
 facts=$(profile_facts "$app/embedded.mobileprovision")
 if [ -z "$facts" ]; then die 1 "built, but the end date could not be read from $APP_NAME's embedded.mobileprovision."; fi
 read -r profile_created profile_expires bundle_id <<< "$facts"
+# Each extension inside the app has a profile of its own with its own end date, and it stops working when that one ends.
+# The earliest end date counts; created and bundle id stay the app's. An unreadable extension profile fails like the
+# app's: a date recorded without it could be too late, and nothing has been installed yet.
+for extension in "$app"/PlugIns/*.appex; do
+  if [ ! -d "$extension" ]; then continue; fi
+  extension_facts=$(profile_facts "$extension/embedded.mobileprovision")
+  if [ -z "$extension_facts" ]; then
+    die 1 "built, but the end date could not be read from $(/usr/bin/basename "$extension")'s embedded.mobileprovision."
+  fi
+  read -r _ extension_expires _ <<< "$extension_facts"
+  # The dates are fixed-width UTC, so text order is date order.
+  if [[ "$extension_expires" < "$profile_expires" ]]; then profile_expires=$extension_expires; fi
+done
 previous_expires=$(state_field profileExpires)
 
 # 7. Install. A first try sometimes fails while the iPhone wakes up; a second one has worked so far.

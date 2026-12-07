@@ -74,11 +74,13 @@ struct RenewScriptContractTests {
             try write("devices.json", "{\"result\":{\"devices\":[\(devices.joined(separator: ","))]}}", in: base)
         }
 
-        func setProfile(expires: Date, created: Date? = nil) throws {
+        /// `file` is "profile.plist" for the app's profile; "extension.plist" gives the built app a widget extension
+        /// with a profile of its own.
+        func setProfile(expires: Date, created: Date? = nil, file: String = "profile.plist") throws {
             let formatter = ISO8601DateFormatter()
             let made = formatter.string(from: created ?? expires.addingTimeInterval(-7 * 86_400))
             let ends = formatter.string(from: expires)
-            try write("profile.plist", """
+            try write(file, """
                 <?xml version="1.0" encoding="UTF-8"?>
                 <plist version="1.0"><dict><key>CreationDate</key><date>\(made)</date>\
                 <key>ExpirationDate</key><date>\(ends)</date><key>Entitlements</key><dict>\
@@ -151,6 +153,11 @@ struct RenewScriptContractTests {
                 mkdir -p "$app"
                 { printf '\\x30\\x82\\x01garbage'; cat "$FAKE_BASE/profile.plist"; printf 'tail\\x00\\x01'; } \\
                   > "$app/embedded.mobileprovision"
+                if [ -e "$FAKE_BASE/extension.plist" ]; then
+                  mkdir -p "$app/PlugIns/IslandExtension.appex"
+                  { printf '\\x30\\x82\\x01garbage'; cat "$FAKE_BASE/extension.plist"; printf 'tail\\x00\\x01'; } \\
+                    > "$app/PlugIns/IslandExtension.appex/embedded.mobileprovision"
+                fi
                 cp -R "$PWD/App" "$app/" 2>/dev/null || true ;;
             esac
             """
@@ -412,6 +419,46 @@ struct RenewScriptContractTests {
     @Test(.enabled(if: xcodeInstalled)) func aProfileThatCannotBeReadIsNoAppOrDate() throws {
         let box = try Sandbox()
         try box.write("profile.plist", "no property list in here", in: box.base)
+        let result = try box.renew(["--from-tree"])
+        #expect(result.status == RenewScript.missingAppOrDate)
+        #expect(box.calls().allSatisfy { !$0.contains("install app") }, "nothing was installed")
+    }
+
+    @Test(.enabled(if: xcodeInstalled)) func anExtensionThatEndsEarlierSetsTheEndDate() throws {
+        let box = try Sandbox()
+        let appEnds = Date().addingTimeInterval(6.5 * 86_400)
+        let appMade = appEnds.addingTimeInterval(-7 * 86_400)
+        let extensionEnds = Date().addingTimeInterval(2 * 86_400)
+        try box.setProfile(expires: appEnds, created: appMade)
+        try box.setProfile(expires: extensionEnds, created: extensionEnds.addingTimeInterval(-7 * 86_400), file: "extension.plist")
+        let result = try box.renew(["--from-tree"])
+        #expect(result.status == RenewScript.done, "\(result.output)")
+        guard case .renewed(let printed) = result.outcome else {
+            Issue.record("not renewed: \(result.output)")
+            return
+        }
+        let state = try #require(box.state())
+        let expires = try #require(state.profileExpires)
+        #expect(abs(expires.timeIntervalSince(extensionEnds)) < 2, "the extension's date is the one recorded")
+        #expect(abs(try #require(printed).timeIntervalSince(extensionEnds)) < 60, "and the one printed")
+        #expect(abs(try #require(state.profileCreated).timeIntervalSince(appMade)) < 2, "the created date stays the app's")
+        #expect(state.bundleId == "io.github.tohin003.BoomBoom")
+    }
+
+    @Test(.enabled(if: xcodeInstalled)) func anExtensionThatEndsLaterLeavesTheAppsEndDate() throws {
+        let box = try Sandbox()
+        let appEnds = Date().addingTimeInterval(6.5 * 86_400)
+        try box.setProfile(expires: appEnds)
+        try box.setProfile(expires: Date().addingTimeInterval(7 * 86_400), file: "extension.plist")
+        let result = try box.renew(["--from-tree"])
+        #expect(result.status == RenewScript.done, "\(result.output)")
+        let expires = try #require(box.state()?.profileExpires)
+        #expect(abs(expires.timeIntervalSince(appEnds)) < 2)
+    }
+
+    @Test(.enabled(if: xcodeInstalled)) func anExtensionProfileThatCannotBeReadIsNoAppOrDate() throws {
+        let box = try Sandbox()
+        try box.write("extension.plist", "no property list in here", in: box.base)
         let result = try box.renew(["--from-tree"])
         #expect(result.status == RenewScript.missingAppOrDate)
         #expect(box.calls().allSatisfy { !$0.contains("install app") }, "nothing was installed")

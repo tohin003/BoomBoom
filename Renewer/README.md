@@ -25,7 +25,8 @@ small music-note glyph (♪ 5 days).
 **Where the date comes from:**
 - The install last made by `scripts/renew.sh`. After every successful install it writes an owner-only state file,
   `~/Library/Application Support/BoomBoomRenewer/state.json`: the snapshot's identity, the device, and the profile's
-  dates and app id. Nothing else of the profile is kept.
+  dates and app id. Nothing else of the profile is kept. The end date is the earliest among the app's profile and the
+  profiles of the extensions inside it (the island's widget has its own).
 - Until renew.sh has installed once, the date comes from the newest Xcode profile for `io.github.tohin003.BoomBoom`,
   if there is one. Profiles are read straight from their files; the Keychain and the `security` tool are never used.
 
