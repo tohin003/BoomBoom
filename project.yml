@@ -62,9 +62,6 @@ targets:
         product: InnerTube
       - package: BoomEngine
         product: BoomPlayer
-      - package: BoomEngine
-        product: BoomIsland
-      - target: IslandExtension
       - package: BoomFeatures
         product: BoomDesign
       - package: BoomFeatures
@@ -73,31 +70,6 @@ targets:
         product: FeaturePlayer
     scheme:
       gatherCoverageData: false
-
-  # The Live Activity in the Dynamic Island and on the Lock Screen. Links only the light BoomIsland library: its
-  # buttons run in the app's process, which has the player.
-  IslandExtension:
-    type: app-extension
-    platform: iOS
-    deploymentTarget: "26.0"
-    sources:
-      - path: Island
-        excludes:
-          - Info.plist
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(BOOM_BUNDLE_ID).island
-        INFOPLIST_FILE: Island/Info.plist
-        GENERATE_INFOPLIST_FILE: NO
-        TARGETED_DEVICE_FAMILY: "1"
-        SWIFT_STRICT_CONCURRENCY: complete
-        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-        SWIFT_APPROACHABLE_CONCURRENCY: YES
-    dependencies:
-      - package: BoomEngine
-        product: BoomIsland
-      - sdk: WidgetKit.framework
-      - sdk: SwiftUI.framework
 
   # The real app driven by a finger on the simulator: taps, typing and drags against the live service, always
   # launched with -BoomSilent 1 so nothing is heard.

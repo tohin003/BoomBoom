@@ -4,7 +4,6 @@
 //               amplifier, limiter, meters and spectrum (BoomDSP)
 //   BoomAudio   demuxers (fragmented MP4, WebM), decoding, the AVAudioEngine graph
 //   BoomPlayer  what the screens talk to: queue and playback state, equaliser settings, the sign-in session
-//   BoomIsland  the Live Activity's value and buttons: light enough for the widget extension, which links only this
 import PackageDescription
 
 let package = Package(
@@ -13,7 +12,6 @@ let package = Package(
     products: [
         .library(name: "BoomAudio", targets: ["BoomAudio"]),
         .library(name: "BoomPlayer", targets: ["BoomPlayer"]),
-        .library(name: "BoomIsland", targets: ["BoomIsland"]),
     ],
     dependencies: [
         .package(path: "../BoomCore"),
@@ -21,12 +19,10 @@ let package = Package(
     targets: [
         .target(name: "CBoomAudio"),
         .target(name: "BoomAudio", dependencies: ["CBoomAudio"]),
-        .target(name: "BoomIsland"),
         .target(
             name: "BoomPlayer",
             dependencies: [
                 "BoomAudio",
-                "BoomIsland",
                 .product(name: "BoomModels", package: "BoomCore"),
             ],
             resources: [.process("Resources")]
@@ -38,7 +34,7 @@ let package = Package(
         ),
         .testTarget(
             name: "BoomPlayerTests",
-            dependencies: ["BoomPlayer", "BoomIsland", "BoomAudio", .product(name: "BoomModels", package: "BoomCore")]
+            dependencies: ["BoomPlayer", "BoomAudio", .product(name: "BoomModels", package: "BoomCore")]
         ),
     ],
     swiftLanguageModes: [.v6]

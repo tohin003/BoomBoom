@@ -26,8 +26,6 @@
 	<true/>
 	<key>NSMotionUsageDescription</key>
 	<string>BoomBoom uses the movement of your headphones to keep spatial sound in place when you turn your head.</string>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>
