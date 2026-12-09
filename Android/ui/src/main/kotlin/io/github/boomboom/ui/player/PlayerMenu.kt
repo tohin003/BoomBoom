@@ -132,7 +132,7 @@ internal fun PlayerMenuSheet(start: PlayerMenuPage, onDismiss: () -> Unit) {
                             }
                             else -> MenuRow(
                                 "Remove download", Icons.Outlined.Delete, "player.menu.removeDownload", tint = BoomColor.destructive,
-                            ) { act { services.downloads.remove(setOf(song.videoId)) } }
+                            ) { act { services.listening.removeDownloads(setOf(song.videoId)) } }
                         }
                         song.album?.id?.let { albumId ->
                             MenuRow("Go to album", Icons.Outlined.Album, "player.menu.album") {

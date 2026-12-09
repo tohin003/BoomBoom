@@ -60,6 +60,7 @@ import io.github.boomboom.ui.browse.explore.MoodsScreen
 import io.github.boomboom.ui.browse.home.HomeScreen
 import io.github.boomboom.ui.browse.library.HistoryScreen
 import io.github.boomboom.ui.browse.library.LibraryScreen
+import io.github.boomboom.ui.browse.library.TopSongsScreen
 import io.github.boomboom.ui.browse.pages.BrowsePageModel
 import io.github.boomboom.ui.browse.pages.BrowseScreen
 import io.github.boomboom.ui.browse.search.SearchScreen
@@ -155,6 +156,7 @@ private fun RouteScreen(route: BrowseRoute) {
         BrowseRoute.History -> HistoryScreen()
         BrowseRoute.Downloads -> DownloadsScreen()
         is BrowseRoute.DownloadedCollection -> DownloadedCollectionScreen(route.id)
+        BrowseRoute.TopSongs -> TopSongsScreen()
     }
 }
 

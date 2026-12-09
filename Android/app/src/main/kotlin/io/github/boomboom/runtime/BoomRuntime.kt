@@ -13,17 +13,21 @@ import io.github.boomboom.logic.AppServices
 import io.github.boomboom.logic.CacheStore
 import io.github.boomboom.logic.DownloadStore
 import io.github.boomboom.logic.EqualizerStore
+import io.github.boomboom.logic.ListeningStore
 import io.github.boomboom.logic.PlaybackStatus
 import io.github.boomboom.logic.PlayerStore
+import io.github.boomboom.logic.PlaylistIndex
 import io.github.boomboom.logic.SessionStore
 import io.github.boomboom.service.PlaybackService
 import io.github.boomboom.web.HiddenBrowser
 import io.github.boomboom.web.WebSessionProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
@@ -68,13 +72,18 @@ class BoomRuntime(private val context: Context) {
         val player = PlayerStore(api, engine, storage, scope)
         val equalizer = EqualizerStore(engine, storage, scope)
         equalizer.attach(engine)
+        val downloadStore = DownloadStore(engine, storage, scope, downloads.indexFile)
         services = AppServices(
             api = api,
             player = player,
             equalizer = equalizer,
             session = SessionStore(api, browser, storage, scope),
             cache = CacheStore(cache, storage),
-            downloads = DownloadStore(engine, storage, scope, downloads.indexFile),
+            downloads = downloadStore,
+            // Kept with the app's own files: a store that forgot the counts would take the kept top songs off the phone.
+            listening = ListeningStore(downloadStore, storage, File(context.filesDir, "Listening.json")),
+            // Remembered, so the marks on songs show at launch.
+            playlists = PlaylistIndex(api, File(context.filesDir, "Playlists.json")),
         )
         broker.onFetchingChange = { fetchingChanged() }
         network.onAvailable = {
@@ -92,6 +101,49 @@ class BoomRuntime(private val context: Context) {
             }
         }
         browser.start()
+        seedListening()
+        indexPlaylists()
+    }
+
+    /**
+     * On the first day the top list starts from the account's history: each time the listener is signed in and nothing
+     * has been counted yet, it is fetched once in the background. A failure waits for the next sign-in or launch.
+     */
+    private fun seedListening() {
+        val listening = services.listening
+        scope.launch {
+            services.session.state.map { it.isSignedIn }.distinctUntilChanged().filter { it }.collect {
+                if (listening.listens.isNotEmpty()) return@collect
+                val history = try {
+                    api.history()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    return@collect
+                }
+                listening.seed(history.shelves.flatMap { it.items }.mapNotNull { it.asSong })
+            }
+        }
+    }
+
+    /**
+     * Keeps the record of which playlists hold which songs current, in the background: read once the listener is
+     * signed in at launch, and forgotten and read again whenever the active account changes.
+     */
+    private fun indexPlaylists() {
+        val session = services.session
+        val playlists = services.playlists
+        scope.launch {
+            var revision = session.revision
+            session.state.map { it.revision to it.isSignedIn }.distinctUntilChanged().collect { (now, signedIn) ->
+                if (now != revision) {
+                    revision = now
+                    playlists.clear()
+                }
+                // Not awaited, so a switch during a read clears at once; the index drops the older read's answer.
+                if (signedIn) scope.launch { playlists.refresh() }
+            }
+        }
     }
 
     /**

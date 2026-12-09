@@ -128,9 +128,10 @@ class LibraryModel(private val api: MusicAPI, private val scope: CoroutineScope)
 
     /**
      * Takes the playlist out of the list at once, asks YouTube Music to delete it, and puts it back where it was if
-     * that fails. Runs in [appScope], so it finishes even if the Library is left.
+     * that fails. Runs in [appScope], so it finishes even if the Library is left. [afterwards] runs once the answer is
+     * in, refused or not (the record of which playlists hold which songs is read again: a refused delete costs nothing).
      */
-    fun deletePlaylist(playlist: PlaylistItem, appScope: CoroutineScope) {
+    fun deletePlaylist(playlist: PlaylistItem, appScope: CoroutineScope, afterwards: suspend () -> Unit = {}) {
         val item = MusicItem.OfPlaylist(playlist)
         val content = (states[LibrarySection.PLAYLISTS] as? LoadState.Loaded)?.value ?: return
         val index = content.items.indexOf(item)
@@ -152,6 +153,7 @@ class LibraryModel(private val api: MusicAPI, private val scope: CoroutineScope)
                     userMessage(failure) + " The playlist is still in your library.",
                 )
             }
+            afterwards()
         }
     }
 

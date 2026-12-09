@@ -215,7 +215,8 @@ class LibraryBehaviourTests : PlacesTest() {
     fun deletingAPlaylistAsksFirstAndTakesItOut() {
         val api = PreviewMusicAPI(delays = false)
         showApp(build(api), library)
-        val before = compose.onAllNodesWithTag("row.playlist").fetchSemanticsNodes().size
+        // The third row is "Late Night Drive". Counting rows would depend on how many the screen has room for.
+        compose.onNode(hasTestTag("row.playlist") and hasText("Late Night Drive")).assertExists()
         compose.onAllNodesWithTag("row.more")[2].performClick()
         compose.onNodeWithTag("menu").performScrollToNode(hasTestTag("menu.delete"))
         compose.onNodeWithTag("menu.delete").performClick()
@@ -224,7 +225,7 @@ class LibraryBehaviourTests : PlacesTest() {
         compose.onNodeWithTag("library.delete.confirm").performClick()
         compose.waitForIdle()
         assertEquals(1, api.log.count("deletePlaylist:"))
-        assertEquals(before - 1, compose.onAllNodesWithTag("row.playlist").fetchSemanticsNodes().size)
+        compose.onNode(hasTestTag("row.playlist") and hasText("Late Night Drive")).assertDoesNotExist()
     }
 
     /** The app as [showApp] puts it on screen, with a keyboard that records what it is asked. */

@@ -136,6 +136,8 @@ fun LibraryScreen() {
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
                     item(key = "downloads") { DownloadsEntryRow(Modifier.padding(top = 4.dp)) }
+                    // Also from the phone alone: the listener's own top songs.
+                    item(key = "top") { TopSongsSection() }
                     if (!session.isSignedIn) {
                         item(key = "signedOut") {
                             SignedOutView(
@@ -182,7 +184,7 @@ fun LibraryScreen() {
                 "Delete “${shown.playlist.title}”?",
                 "The playlist and the order of its songs will be gone. The songs themselves stay on BoomBoom.",
                 confirm = "Delete", tag = "library.delete",
-                onConfirm = { model.deletePlaylist(shown.playlist, appScope) },
+                onConfirm = { model.deletePlaylist(shown.playlist, appScope) { services.playlists.refresh() } },
                 onDismiss = { prompt = LibraryPrompt.None },
             )
         }

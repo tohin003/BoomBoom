@@ -25,8 +25,8 @@ android {
         // Android 8.1: the first whose own audio path (AAudio) is dependable; on 8.0 it was not.
         minSdk = 27
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         // The on-device tests drive the engine themselves, in a process without the app's own player (BareRunner).
         testInstrumentationRunner = "io.github.boomboom.BareRunner"
         // Only the processors the engine is built for: a library of some other kind (a dependency brings one for

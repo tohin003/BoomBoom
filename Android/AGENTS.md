@@ -35,6 +35,19 @@ Three things were learnt the hard way and must not be undone:
 
 `./gradlew --stop` stops every worker's build on this Mac: do not run it while others are working.
 
+## Where Android differs from the iPhone on purpose
+
+The Android build goes to other people's phones; the iPhone build is its owner's alone. So three things differ:
+
+- **No Bengali rule.** The iPhone's top list leaves out songs that look Bengali. On Android every song counts. The
+  owner decided this on 10 December 2026.
+- **Mobile data stays off until the listener switches it on.** The iPhone switches "download over mobile data" on by
+  itself once, because its owner asked for that. Android never does. The lead chose this on 10 December 2026 and told
+  the owner.
+- **The Top 100 is not kept on the phone until the listener switches that on.** On the iPhone "Keep on this phone"
+  starts on. On Android it starts off, so a new install downloads nothing by itself. The lead chose this on
+  10 December 2026 and told the owner.
+
 ## Rules
 
 1. Stay inside the paths you were given. No git commands. Never edit the iPhone app's sources: read them, port them.

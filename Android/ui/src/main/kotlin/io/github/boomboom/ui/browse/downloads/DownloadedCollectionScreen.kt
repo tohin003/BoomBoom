@@ -34,9 +34,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.boomboom.logic.DownloadCollection
 import io.github.boomboom.logic.DownloadItem
+import io.github.boomboom.logic.ListeningStore
 import io.github.boomboom.ui.browse.LocalShellRouter
 import io.github.boomboom.ui.browse.PageFrame
 import io.github.boomboom.ui.browse.collections.freedBytes
+import io.github.boomboom.ui.browse.library.TopSongsScreen
+import io.github.boomboom.ui.browse.library.removeDownloadedCollection
 import io.github.boomboom.ui.browse.rememberPageListState
 import io.github.boomboom.ui.browse.scrolledPast
 import io.github.boomboom.ui.design.ArtworkView
@@ -57,6 +60,12 @@ import io.github.boomboom.ui.design.songsText
  */
 @Composable
 fun DownloadedCollectionScreen(id: String) {
+    // The top list is not a real playlist: it has its own screen, and nothing here may ask a server for it.
+    if (id == ListeningStore.TOP_COLLECTION_ID) TopSongsScreen() else DownloadedPage(id)
+}
+
+@Composable
+private fun DownloadedPage(id: String) {
     val services = LocalAppServices.current
     val store = services.downloads
     val router = LocalShellRouter.current
@@ -82,12 +91,12 @@ fun DownloadedCollectionScreen(id: String) {
             ) {
                 item(key = "header") {
                     Header(collection, songs, state.bytesOf(id), canPlay = playable.isNotEmpty(),
-                        onPlay = { services.player.play(playable, startAt = 0, source = source) },
-                        onShuffle = { services.player.play(playable.shuffled(), startAt = 0, source = source) },
+                        onPlay = { services.player.play(playable, startAt = 0, source = source, shuffled = false) },
+                        onShuffle = { services.player.play(playable, startAt = playable.indices.randomOrNull() ?: 0, source = source, shuffled = true) },
                     )
                 }
                 items(songs, key = { "song:" + it.id }) { item ->
-                    SwipeToRemove(enabled = true, onRemove = { store.remove(setOf(item.id)) }, modifier = Modifier.animateItem(fadeInSpec = null)) {
+                    SwipeToRemove(enabled = true, onRemove = { services.listening.removeDownloads(setOf(item.id)) }, modifier = Modifier.animateItem(fadeInSpec = null)) {
                         DownloadSongRow(
                             item,
                             DownloadRowMode.Normal {
@@ -96,7 +105,7 @@ fun DownloadedCollectionScreen(id: String) {
                             },
                             isWaitingForWiFi = state.isWaitingForWiFi,
                             onRetry = { retry(item, store) },
-                            onRemove = { store.remove(setOf(item.id)) },
+                            onRemove = { services.listening.removeDownloads(setOf(item.id)) },
                         )
                     }
                 }
@@ -113,7 +122,7 @@ fun DownloadedCollectionScreen(id: String) {
                         "that another download holds, stay.",
                     confirm = "Remove download", tag = "downloads.removeCollection",
                     onConfirm = {
-                        store.removeCollection(id)
+                        services.removeDownloadedCollection(id)
                         router.back()
                     },
                     onDismiss = { isAskingRemove = false },

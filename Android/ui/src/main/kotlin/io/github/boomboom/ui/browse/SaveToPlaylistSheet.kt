@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,10 +40,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.boomboom.logic.PlaylistIndex
 import io.github.boomboom.models.LibrarySection
 import io.github.boomboom.models.PlaylistItem
 import io.github.boomboom.models.PlaylistPrivacy
 import io.github.boomboom.models.Song
+import io.github.boomboom.models.addMissing
 import io.github.boomboom.ui.design.ArtworkView
 import io.github.boomboom.ui.design.BoomColor
 import io.github.boomboom.ui.design.BoomFont
@@ -51,7 +55,10 @@ import io.github.boomboom.ui.design.LocalAppServices
 import io.github.boomboom.ui.design.quietly
 import kotlinx.coroutines.launch
 
-/** "Save to playlist": the listener's own playlists, and a way to make a new one with the songs in it. */
+/**
+ * "Save to playlist": the listener's own playlists, and a way to make a new one with the songs in it. A playlist is
+ * read first and only the songs it does not hold are added; one that holds them all says so and is sent nothing.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SaveToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
@@ -62,6 +69,9 @@ fun SaveToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
     var load by remember { mutableStateOf<LoadState<List<PlaylistItem>>>(LoadState.Loading) }
     var message by remember { mutableStateOf<String?>(null) }
     var isNaming by remember { mutableStateOf(false) }
+    var isBusy by remember { mutableStateOf(false) }
+    val held by services.playlists.state.collectAsState()
+    val ids = remember(songs) { songs.map { it.videoId }.distinct() }
     val close: () -> Unit = { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
 
     LaunchedEffect(Unit) {
@@ -88,7 +98,7 @@ fun SaveToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                        .clickable(role = Role.Button) { isNaming = true }
+                        .clickable(enabled = !isBusy, role = Role.Button) { isNaming = true }
                         .padding(horizontal = BoomMetrics.margin),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(BoomMetrics.rowSpacing),
@@ -120,12 +130,26 @@ fun SaveToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clickable(role = Role.Button) {
+                                .clickable(enabled = !isBusy, role = Role.Button) {
+                                    isBusy = true
                                     appScope.launch {
-                                        val saved = quietly { services.api.addToPlaylist(playlist.id, songs.map { it.videoId }) } != null
-                                        if (saved) close() else message = "Couldn't save to ${playlist.title}."
+                                        val added = quietly { services.api.addMissing(ids, playlist.id) }
+                                        isBusy = false
+                                        when {
+                                            added == null -> message = "Couldn't save to ${playlist.title}."
+                                            added.isEmpty() -> message = if (ids.size == 1) {
+                                                "Already in ${playlist.title}."
+                                            } else {
+                                                "All of these are already in ${playlist.title}."
+                                            }
+                                            else -> {
+                                                services.playlists.noteAdded(added, playlist.id)
+                                                close()
+                                            }
+                                        }
                                     }
                                 }
+                                .testTag("saveToPlaylist.row")
                                 .padding(horizontal = BoomMetrics.margin, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(BoomMetrics.rowSpacing),
@@ -136,6 +160,13 @@ fun SaveToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                                 playlist.detailText?.let {
                                     Text(it, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
+                            }
+                            // As far as the record knows, the playlist already holds every chosen song.
+                            if (ids.all { id -> held[id]?.contains(PlaylistIndex.plain(playlist.id)) == true }) {
+                                Icon(
+                                    Icons.Filled.Check, "Already saved here", tint = BoomColor.accent,
+                                    modifier = Modifier.size(24.dp).testTag("saveToPlaylist.held"),
+                                )
                             }
                         }
                     }
@@ -161,12 +192,18 @@ fun SaveToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                     onClick = {
                         val name = title.trim()
                         if (name.isEmpty()) return@TextButton
+                        if (isBusy) return@TextButton
                         isNaming = false
+                        isBusy = true
                         appScope.launch {
-                            val made = quietly {
-                                services.api.createPlaylist(name, "", PlaylistPrivacy.PRIVATE, songs.map { it.videoId })
+                            val made = quietly { services.api.createPlaylist(name, "", PlaylistPrivacy.PRIVATE, ids) }
+                            isBusy = false
+                            if (made != null) {
+                                services.playlists.noteAdded(ids, made)
+                                close()
+                            } else {
+                                message = "Couldn't create the playlist."
                             }
-                            if (made != null) close() else message = "Couldn't create the playlist."
                         }
                     },
                 ) { Text("Create", color = BoomColor.accent) }

@@ -45,13 +45,8 @@ class StorePlayer(private val store: PlayerStore, scope: CoroutineScope) : Simpl
         val now = store.state.value
         val builder = State.Builder()
             .setAudioAttributes(MUSIC)
-            .setRepeatMode(
-                when (now.repeatMode) {
-                    RepeatMode.OFF -> Player.REPEAT_MODE_OFF
-                    RepeatMode.ALL -> Player.REPEAT_MODE_ALL
-                    RepeatMode.ONE -> Player.REPEAT_MODE_ONE
-                },
-            )
+            // Both repeat modes play this song again: the system's "one".
+            .setRepeatMode(if (now.repeatMode == RepeatMode.OFF) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE)
             .setShuffleModeEnabled(now.isShuffled)
         val index = now.currentIndex
         if (now.queue.isEmpty() || index == null) {
@@ -81,6 +76,7 @@ class StorePlayer(private val store: PlayerStore, scope: CoroutineScope) : Simpl
             Player.COMMAND_GET_TIMELINE, Player.COMMAND_GET_METADATA, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_DEFAULT_POSITION, Player.COMMAND_SEEK_TO_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS,
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_PREPARE, Player.COMMAND_GET_AUDIO_ATTRIBUTES,
+            Player.COMMAND_SET_SHUFFLE_MODE, Player.COMMAND_SET_REPEAT_MODE,
         )
         if (now.hasNext) commands.addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
 
@@ -118,6 +114,17 @@ class StorePlayer(private val store: PlayerStore, scope: CoroutineScope) : Simpl
 
     override fun handlePrepare(): ListenableFuture<*> {
         if (store.status.isFailure) store.retry()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
+        if (shuffleModeEnabled != store.isShuffled) store.toggleShuffle()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
+        // There is no repeat of the whole queue: the system's "one" and "all" both mean this song forever.
+        store.setRepeatMode(if (repeatMode == Player.REPEAT_MODE_OFF) RepeatMode.OFF else RepeatMode.FOREVER)
         return Futures.immediateVoidFuture()
     }
 

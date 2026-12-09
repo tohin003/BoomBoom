@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +119,11 @@ fun PlaylistEditorSheet(page: PlaylistPage, onChanged: () -> Unit, onDismiss: ()
     var continuation by remember { mutableStateOf(page.continuation) }
     var removalNotice by remember { mutableStateOf<String?>(null) }
     var isConfirmingDelete by remember { mutableStateOf(false) }
+    /** A song was taken out: the marks on songs must be worked out again once the sheet closes. */
+    var removedASong by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose { if (removedASong) appScope.launch { services.playlists.refresh() } }
+    }
 
     val trimmedTitle = title.trim()
     val trimmedDetails = details.trim()
@@ -169,6 +175,7 @@ fun PlaylistEditorSheet(page: PlaylistPage, onChanged: () -> Unit, onDismiss: ()
                 status = EditorStatus.Idle
                 close()
                 onDeleted()
+                services.playlists.refresh()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -184,6 +191,7 @@ fun PlaylistEditorSheet(page: PlaylistPage, onChanged: () -> Unit, onDismiss: ()
         appScope.launch {
             try {
                 services.api.removeFromPlaylist(page.playlist.id, listOf(song))
+                removedASong = true
                 onChanged()
             } catch (cancelled: CancellationException) {
                 throw cancelled

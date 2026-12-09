@@ -102,6 +102,7 @@ import io.github.boomboom.ui.design.BoomMetrics
 import io.github.boomboom.ui.design.LocalAppServices
 import io.github.boomboom.ui.design.LocalBoomNavigator
 import io.github.boomboom.ui.design.PreviewArt
+import io.github.boomboom.ui.design.SongMarks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -289,21 +290,27 @@ private fun TitleBlock(modifier: Modifier = Modifier) {
                 modifier = Modifier.testTag("player.title"),
             )
             val artistId = song?.firstLinkedArtist?.id
-            Text(
-                song?.artistLine ?: "", style = BoomFont.itemTitle.copy(fontWeight = FontWeight.Normal),
-                color = BoomColor.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .then(
-                        if (artistId != null) {
-                            Modifier.clickable(role = Role.Button, onClickLabel = "Opens the artist") {
-                                navigator.open(BrowseEndpoint(artistId, pageType = BrowseEndpoint.PageType.ARTIST))
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .testTag("player.artist"),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                if (song != null) SongMarks(song.videoId, size = 14.dp)
+                Text(
+                    song?.artistLine ?: "", style = BoomFont.itemTitle.copy(fontWeight = FontWeight.Normal),
+                    color = BoomColor.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .then(
+                            if (artistId != null) {
+                                Modifier.clickable(role = Role.Button, onClickLabel = "Opens the artist") {
+                                    navigator.open(BrowseEndpoint(artistId, pageType = BrowseEndpoint.PageType.ARTIST))
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .testTag("player.artist"),
+                )
+            }
         }
         RateButton(LikeStatus.LIKE, state.likeStatus, enabled = song != null)
     }
@@ -364,11 +371,11 @@ private fun TransportRow(player: PlayerStore, modifier: Modifier = Modifier) {
             iconSize = 38.dp, enabled = state.hasNext,
         )
         PlayerIconButton(
-            if (state.repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+            if (state.repeatMode == RepeatMode.ONCE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
             when (state.repeatMode) {
                 RepeatMode.OFF -> "Repeat off"
-                RepeatMode.ALL -> "Repeat all"
-                RepeatMode.ONE -> "Repeat one"
+                RepeatMode.FOREVER -> "Repeat this song"
+                RepeatMode.ONCE -> "Repeat once"
             },
             { player.cycleRepeatMode() }, Modifier.testTag("player.repeat"), iconSize = 24.dp,
             tint = if (state.repeatMode == RepeatMode.OFF) BoomColor.textPrimary else BoomColor.accent,

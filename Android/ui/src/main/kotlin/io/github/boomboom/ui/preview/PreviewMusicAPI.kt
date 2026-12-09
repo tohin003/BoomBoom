@@ -73,6 +73,9 @@ class PreviewMusicAPI(
     /** Every call, in order, for tests. */
     val log = CallLog()
 
+    /** What `addToPlaylist` was asked to add, as (playlist id, video ids), in order, for tests. */
+    val playlistAdds = java.util.concurrent.CopyOnWriteArrayList<Pair<String, List<String>>>()
+
     companion object {
         /** The listener the preview pretends is signed in. */
         val previewAccount = Account(
@@ -781,6 +784,7 @@ class PreviewMusicAPI(
     override suspend fun addToPlaylist(id: String, videoIds: List<String>) {
         wait("addToPlaylist", id)
         requireSignIn()
+        playlistAdds.add(id to videoIds)
     }
 
     override suspend fun removeFromPlaylist(id: String, songs: List<Song>) {

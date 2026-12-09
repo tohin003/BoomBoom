@@ -188,6 +188,9 @@ class DownloadStore(
 
     private var saveJob: Job? = null
 
+    /** The collections [sync] has run for since this store was made. */
+    private val syncedCollections = HashSet<String>()
+
     val items: List<DownloadItem> get() = _state.value.items
     val collections: List<DownloadCollection> get() = _state.value.collections
     val isWaitingForWiFi: Boolean get() = _state.value.isWaitingForWiFi
@@ -266,6 +269,12 @@ class DownloadStore(
      */
     fun download(songs: List<Song>, collection: DownloadCollection) {
         val playable = songs.filter { it.isAvailable }
+        hold(playable, collection)
+        add(playable, standalone = false)
+    }
+
+    /** Records [collection] as holding these songs, in this order. */
+    private fun hold(playable: List<Song>, collection: DownloadCollection) {
         val existing = collections.firstOrNull { it.id == collection.id }
         val entry = collection.copy(
             songIds = playable.map { it.videoId },
@@ -280,8 +289,34 @@ class DownloadStore(
                 },
             )
         }
-        add(playable, standalone = false)
     }
+
+    /**
+     * Makes a kept album or playlist hold exactly these songs, in this order. Songs new to it are fetched; songs that
+     * left it come off the phone, except ones kept on their own or in another kept album or playlist. With no songs the
+     * collection is removed. Running it again with the same songs changes nothing.
+     *
+     * A song of it whose download failed is not started again here, or a list that changes with every play would fetch
+     * it after every song (and fail again: a full phone, a song that cannot be had). It is tried again when the
+     * listener asks ([retryFailed], or downloading it), when it joins the collection anew, and once by the first sync
+     * of the collection after this store is made, that is at each start of the app.
+     */
+    fun sync(songs: List<Song>, collection: DownloadCollection) {
+        val playable = songs.filter { it.isAvailable }
+        val isFirst = syncedCollections.add(collection.id)
+        if (playable.isEmpty()) return removeCollection(collection.id)
+        val wanted = playable.map { it.videoId }
+        val before = collections.firstOrNull { it.id == collection.id }?.songIds
+        if (before == wanted && !isFirst) return
+        hold(playable, collection)
+        add(if (isFirst) playable else playable.filter { it.videoId !in before.orEmpty() }, standalone = false)
+        val elsewhere = collections.filter { it.id != collection.id }.flatMap { it.songIds }.toSet()
+        val standalone = items.filter { it.isStandalone }.map { it.id }.toSet()
+        remove((before ?: emptyList()).toSet() - wanted.toSet() - elsewhere - standalone)
+    }
+
+    /** True when the listener downloaded this song by itself, not only as part of an album or playlist. */
+    fun isStandalone(videoId: String): Boolean = items.firstOrNull { it.id == videoId }?.isStandalone ?: false
 
     private fun add(songs: List<Song>, standalone: Boolean) {
         val started = ArrayList<String>()
@@ -334,8 +369,11 @@ class DownloadStore(
 
     // MARK: Removing
 
-    /** Takes songs off the phone (downloaded or not yet) and out of every downloaded album and playlist. */
-    fun remove(videoIds: Set<String>) {
+    /**
+     * Takes songs off the phone (downloaded or not yet) and out of every downloaded album and playlist. Screens call
+     * [ListeningStore.removeDownloads] instead, which also keeps a removed top song from coming back.
+     */
+    internal fun remove(videoIds: Set<String>) {
         if (videoIds.isEmpty()) return
         update {
             copy(

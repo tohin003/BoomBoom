@@ -16,7 +16,15 @@ class AppServices(
     val cache: CacheStore,
     /** The songs, albums and playlists the listener keeps on the phone. */
     val downloads: DownloadStore,
+    /** What the listener plays most, and their top songs kept on the phone. Without one, counted in memory. */
+    val listening: ListeningStore = ListeningStore(downloads, InMemoryKeyValueStore()),
+    /** Which of the listener's own playlists hold which songs. */
+    val playlists: PlaylistIndex = PlaylistIndex(api),
 ) {
+    init {
+        player.onListen = { song -> listening.record(song) }
+    }
+
     companion object {
         /**
          * A silent, self-contained set for previews and UI work: the given data source (canned data), a player that
@@ -32,13 +40,16 @@ class AppServices(
             time: Clock = Clock.System,
         ): AppServices {
             val storage = InMemoryKeyValueStore()
+            val downloads = DownloadStore(backend = null, storage = storage, scope = scope, time = time)
             return AppServices(
                 api = api,
                 player = PlayerStore(api, SimulatedEngine(scope, time), storage, scope, time),
                 equalizer = EqualizerStore(KotlinSoundMath, storage, scope, time),
                 session = SessionStore.preview(api, scope, account, otherAccounts),
                 cache = CacheStore(backend = null, storage = storage),
-                downloads = DownloadStore(backend = null, storage = storage, scope = scope, time = time),
+                downloads = downloads,
+                listening = ListeningStore(downloads, storage, time = time),
+                playlists = PlaylistIndex(api),
             )
         }
     }

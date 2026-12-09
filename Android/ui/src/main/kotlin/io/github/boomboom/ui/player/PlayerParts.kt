@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.boomboom.logic.PlayerState
 import io.github.boomboom.logic.PlayerStore
-import io.github.boomboom.logic.RepeatMode
 import io.github.boomboom.models.Artwork
 import io.github.boomboom.models.Song
 import io.github.boomboom.ui.design.ArtworkView
@@ -96,7 +95,7 @@ private fun slots(state: PlayerState): List<Slot> {
     val queue = state.queue
     val slots = arrayListOf(Slot(queue[index].id, queue[index].song, 0))
     if (index > 0) slots += Slot(queue[index - 1].id, queue[index - 1].song, -1)
-    val following = if (index + 1 < queue.size) queue[index + 1] else if (state.repeatMode == RepeatMode.ALL) queue.first() else null
+    val following = if (index + 1 < queue.size) queue[index + 1] else null
     if (following != null && slots.none { it.id == following.id }) slots += Slot(following.id, following.song, 1)
     return slots
 }

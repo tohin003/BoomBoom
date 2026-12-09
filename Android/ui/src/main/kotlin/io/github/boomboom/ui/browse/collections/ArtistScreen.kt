@@ -175,7 +175,7 @@ private fun ArtistHeader(page: ArtistPage, model: ArtistModel, source: QueueSour
             )
             Spacer(Modifier.weight(1f))
             val shuffle = page.shuffle
-            CircleIconButton(Icons.Filled.Shuffle, "Shuffle", { shuffle?.let { services.player.play(it, source) } }, enabled = shuffle != null)
+            CircleIconButton(Icons.Filled.Shuffle, "Shuffle", { shuffle?.let { services.player.play(it, source, shuffled = true) } }, enabled = shuffle != null)
             AccentPlayButton({ playTopSongs(page, source, actions) }, size = 56.dp, modifier = Modifier.testTag("artist.play"))
         }
     }

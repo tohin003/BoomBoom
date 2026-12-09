@@ -80,7 +80,7 @@ class ItemActions(
                 )
                 val endpoint = if (shuffled) page.shuffle ?: page.radio else page.radio ?: page.shuffle
                 if (endpoint != null) {
-                    player.play(endpoint, source)
+                    player.play(endpoint, source, shuffled = if (shuffled) true else null)
                 } else {
                     val top = page.shelves.firstOrNull { it.layout == Shelf.Layout.LIST }
                     if (top != null) playList(top.items.mapNotNull { it.asSong }, shuffled, source)
@@ -89,11 +89,14 @@ class ItemActions(
         }
     }
 
-    /** Plays a tracklist from the start, or shuffled. */
+    /**
+     * Plays a tracklist: Play starts it in order and turns shuffle off, Shuffle starts at a random song and turns
+     * shuffle on. The player does the shuffling.
+     */
     fun playList(songs: List<Song>, shuffled: Boolean, source: QueueSource?) {
         val playable = songs.filter { it.isAvailable }
         if (playable.isEmpty()) return
-        player.play(if (shuffled) playable.shuffled() else playable, startAt = 0, source = source)
+        player.play(playable, startAt = if (shuffled) playable.indices.random() else 0, source = source, shuffled = shuffled)
     }
 
     /** "Start radio": songs like this one, or like this album, playlist or artist. */

@@ -66,6 +66,8 @@ import io.github.boomboom.ui.browse.LocalShellRouter
 import io.github.boomboom.ui.browse.PageBarHeight
 import io.github.boomboom.ui.browse.PageTitle
 import io.github.boomboom.ui.browse.collections.freedBytes
+import io.github.boomboom.ui.browse.library.removeAllDownloads
+import io.github.boomboom.ui.browse.library.removeDownloadedCollection
 import io.github.boomboom.ui.browse.rememberPageListState
 import io.github.boomboom.ui.browse.rememberPageModel
 import io.github.boomboom.ui.browse.scrolledPast
@@ -138,13 +140,13 @@ fun DownloadsScreen() {
     fun playAll(shuffled: Boolean) {
         val songs = shown.filter { it.isDownloaded }.map { it.song }
         if (songs.isEmpty()) return
-        services.player.play(if (shuffled) songs.shuffled() else songs, startAt = 0, source = DownloadsMath.source)
+        services.player.play(songs, startAt = if (shuffled) songs.indices.random() else 0, source = DownloadsMath.source, shuffled = shuffled)
     }
 
     fun deleteSelection() {
         when (view) {
-            DownloadsView.SONGS -> store.remove(picked)
-            DownloadsView.COLLECTIONS -> picked.forEach { store.removeCollection(it) }
+            DownloadsView.SONGS -> services.listening.removeDownloads(picked)
+            DownloadsView.COLLECTIONS -> picked.forEach { services.removeDownloadedCollection(it) }
         }
         page.mode = DownloadsMode.Browsing
     }
@@ -211,7 +213,7 @@ fun DownloadsScreen() {
                     val playable = shown.filter { it.isDownloaded }
                     items(shown, key = { "song:" + it.id }) { item ->
                         SwipeToRemove(
-                            enabled = !mode.isSelecting, onRemove = { store.remove(setOf(item.id)) },
+                            enabled = !mode.isSelecting, onRemove = { services.listening.removeDownloads(setOf(item.id)) },
                             modifier = Modifier
                                 .animateItem(fadeInSpec = null)
                                 .testTag("downloads.swipe"),
@@ -226,7 +228,7 @@ fun DownloadsScreen() {
                                 },
                                 isWaitingForWiFi = state.isWaitingForWiFi,
                                 onRetry = { retry(item, store) },
-                                onRemove = { store.remove(setOf(item.id)) },
+                                onRemove = { services.listening.removeDownloads(setOf(item.id)) },
                             )
                         }
                     }
@@ -296,7 +298,7 @@ fun DownloadsScreen() {
             "All ${songsText(state.items.size)} leave this phone, freeing ${DownloadSize.text(state.totalBytes)}. " +
                 "Getting them back means downloading them again.",
             confirm = "Remove all", dismiss = "Keep them", tag = "downloads.removeAllAgain",
-            onConfirm = { store.removeAll() }, onDismiss = dismiss,
+            onConfirm = { services.removeAllDownloads() }, onDismiss = dismiss,
         )
         DownloadsQuestion.MobileData -> ConfirmDialog(
             "Download over mobile data?", "A song is about 4 to 10 MB. This stays on until you turn it off in Settings.",
@@ -308,7 +310,7 @@ fun DownloadsScreen() {
             "This frees ${DownloadSize.text(freedBytes(setOf(question.collection.id), state))}. Songs you also downloaded on " +
                 "their own, or that another download holds, stay.",
             confirm = "Remove download", tag = "downloads.removeCollection",
-            onConfirm = { store.removeCollection(question.collection.id) }, onDismiss = dismiss,
+            onConfirm = { services.removeDownloadedCollection(question.collection.id) }, onDismiss = dismiss,
         )
     }
 }
@@ -450,8 +452,9 @@ private fun DownloadsHeader(
     }
 }
 
+/** The notice for downloads held back on mobile data. A page that has the switch itself passes no button. */
 @Composable
-private fun WiFiBanner(onUseMobileData: () -> Unit) {
+internal fun WiFiBanner(onUseMobileData: (() -> Unit)?) {
     val shape = RoundedCornerShape(BoomMetrics.cardRadius)
     Column(
         Modifier
@@ -470,7 +473,7 @@ private fun WiFiBanner(onUseMobileData: () -> Unit) {
             "The phone is on mobile data, and downloads use Wi-Fi only. They start again as soon as you are on Wi-Fi.",
             style = BoomFont.itemSubtitle, color = BoomColor.textSecondary,
         )
-        PillButton("Use mobile data", onUseMobileData, Modifier.testTag("downloads.mobileData"), compact = true)
+        if (onUseMobileData != null) PillButton("Use mobile data", onUseMobileData, Modifier.testTag("downloads.mobileData"), compact = true)
     }
 }
 

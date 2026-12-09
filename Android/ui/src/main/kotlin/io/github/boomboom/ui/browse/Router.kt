@@ -38,6 +38,9 @@ sealed class BrowseStart {
 
     /** The Downloads screen, pushed onto Library. */
     data object Downloads : BrowseStart()
+
+    /** The Top 100 screen, pushed onto Library. */
+    data object TopSongs : BrowseStart()
 }
 
 /** A screen in a tab's stack. */
@@ -61,6 +64,9 @@ sealed class BrowseRoute {
 
     /** One downloaded album or playlist, by its browse id. */
     data class DownloadedCollection(val id: String) : BrowseRoute()
+
+    /** "My Top 100": the songs the listener plays most, from Library. */
+    data object TopSongs : BrowseRoute()
 }
 
 /**
@@ -104,6 +110,7 @@ class ShellRouter(start: BrowseStart, private val scope: CoroutineScope) {
             BrowseStart.Moods -> BrowseTab.EXPLORE to BrowseRoute.Moods
             BrowseStart.Settings -> BrowseTab.HOME to BrowseRoute.Settings
             BrowseStart.Downloads -> BrowseTab.LIBRARY to BrowseRoute.Downloads
+            BrowseStart.TopSongs -> BrowseTab.LIBRARY to BrowseRoute.TopSongs
         }
         selected = tab
         route?.let { stacks.getValue(tab).add(entry(it)) }

@@ -102,7 +102,7 @@ class PlayerBehaviourTests : PlayerTest() {
         compose.onNodeWithTag("player.shuffle").performClick()
         assertTrue(player.isShuffled)
         compose.onNodeWithTag("player.repeat").performClick()
-        assertEquals(io.github.boomboom.logic.RepeatMode.ALL, player.repeatMode)
+        assertEquals(io.github.boomboom.logic.RepeatMode.FOREVER, player.repeatMode)
         compose.onNodeWithTag("player.like").performClick()
         assertEquals(LikeStatus.LIKE, player.likeStatus)
     }

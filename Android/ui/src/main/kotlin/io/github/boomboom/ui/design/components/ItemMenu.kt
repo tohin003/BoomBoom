@@ -304,9 +304,9 @@ private fun DownloadEntries(item: MusicItem, act: (() -> Unit) -> Unit) {
                     MenuEntry("Try the download again", Icons.Outlined.Refresh, "menu.retryDownload") {
                         act { downloads.download(song) }
                     }
-                    RemoveDownloadEntry { act { downloads.remove(setOf(song.videoId)) } }
+                    RemoveDownloadEntry { act { services.listening.removeDownloads(setOf(song.videoId)) } }
                 }
-                else -> RemoveDownloadEntry { act { downloads.remove(setOf(song.videoId)) } }
+                else -> RemoveDownloadEntry { act { services.listening.removeDownloads(setOf(song.videoId)) } }
             }
         }
         is MusicItem.OfAlbum -> CollectionEntries(DownloadCollection.Kind.ALBUM, item.album.id, act)

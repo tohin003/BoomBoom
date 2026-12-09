@@ -73,6 +73,7 @@ import io.github.boomboom.ui.design.LocalAppServices
 import io.github.boomboom.ui.design.NowPlayingBars
 import io.github.boomboom.ui.design.PillButton
 import io.github.boomboom.ui.design.PillStyle
+import io.github.boomboom.ui.design.SongMarks
 import io.github.boomboom.ui.design.boomTime
 import io.github.boomboom.ui.sound.SoundSwitchKnob
 import java.util.UUID
@@ -390,10 +391,13 @@ private fun QueueRow(
                             song.title, style = BoomFont.itemTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = if (isCurrent) BoomColor.accent else BoomColor.textPrimary,
                         )
-                        Text(
-                            song.artistLine, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            SongMarks(song.videoId, size = 12.dp)
+                            Text(
+                                song.artistLine, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     song.duration?.let { Text(boomTime(it), style = BoomFont.time, color = BoomColor.textTertiary) }
                 }

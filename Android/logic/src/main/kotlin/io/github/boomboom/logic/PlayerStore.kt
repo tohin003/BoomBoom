@@ -102,7 +102,7 @@ data class PlayerState(
     val hasNext: Boolean
         get() {
             val index = currentIndex ?: return false
-            return index + 1 < queue.size || repeatMode == RepeatMode.ALL || hasContinuation
+            return index + 1 < queue.size || hasContinuation
         }
 
     val hasPrevious: Boolean get() = (currentIndex ?: 0) > 0
@@ -196,10 +196,12 @@ class PlayerStore(
             prepareNext()
         }
 
+    /** The listener's setting, like repeat: it stays on for every list started after it, and across launches. */
     private var shuffle: Shuffle = Shuffle.Off
         set(value) {
             field = value
             update { copy(isShuffled = value is Shuffle.On) }
+            storage.putBoolean(Keys.SHUFFLE, value is Shuffle.On)
         }
 
     private var arrival: Arrival = Arrival.Chosen
@@ -238,12 +240,30 @@ class PlayerStore(
     /** Called after anything a lock screen would show has changed (song, playing or paused, a jump in time). */
     var onChange: ((PlayerStore) -> Unit)? = null
 
+    /**
+     * Called once each time the listener has really heard a song: 30 seconds of it playing, or half of a song shorter
+     * than a minute. Paused time and seeking do not count; a song on repeat counts each time round. Called on the next
+     * turn of the store's thread, never inside the engine's callback that heard it: counting can start downloads on
+     * that same engine.
+     */
+    var onListen: ((Song) -> Unit)? = null
+
+    /** Where the song was, and when (milliseconds since 1970), when the time heard was last looked at. */
+    private class HeardMark(val position: Double, val atMillis: Long)
+
+    /** How long the current song has been heard this time round, in seconds. */
+    private var heard = 0.0
+    private var heardMark: HeardMark? = null
+    private var didCountListen = false
+
     private object Keys {
         const val REPEAT_MODE = "player.repeatMode"
+        const val SHUFFLE = "player.shuffle"
         const val AUTOPLAY = "player.autoplay"
     }
 
     init {
+        if (storage.getBoolean(Keys.SHUFFLE) == true) shuffle = Shuffle.On(emptyList())
         engine.delegate = this
     }
 
@@ -265,8 +285,7 @@ class PlayerStore(
                 rememberExtras(song.videoId, radio)
                 // The radio starts with the song itself; everything after it goes up next.
                 val start = radio.songs.indexOfFirst { it.videoId == song.videoId }.let { if (it >= 0) it + 1 else 0 }
-                val rest = radio.songs.drop(start).filter { it.isAvailable }
-                queueValue = queue + rest.map { QueueEntry(song = it) }
+                appendArrivals(radio.songs.drop(start).filter { it.isAvailable })
                 continuation = radio.continuation
                 prepareNext()
             } finally {
@@ -275,17 +294,23 @@ class PlayerStore(
         }
     }
 
-    /** Plays a list (an album, a playlist, "Top songs") from the song at [startAt]. */
-    fun play(songs: List<Song>, startAt: Int = 0, source: QueueSource? = null) {
+    /**
+     * Plays a list (an album, a playlist, "Top songs") from the song at [startAt]. [shuffled] sets shuffle for it (the
+     * list's own Play or Shuffle button); null keeps the listener's setting (a tap on one of its songs).
+     */
+    fun play(songs: List<Song>, startAt: Int = 0, source: QueueSource? = null, shuffled: Boolean? = null) {
         val playable = songs.withIndex().filter { it.value.isAvailable || it.index == startAt }
         if (playable.isEmpty()) return
         val entries = playable.map { QueueEntry(song = it.value) }
         val position = playable.indexOfFirst { it.index == startAt }.let { if (it >= 0) it else 0 }
-        replaceQueue(entries, entries[position].id, source)
+        replaceQueue(entries, entries[position].id, source, shuffled)
     }
 
-    /** Plays what a button's endpoint describes: "Shuffle", "Radio", "Play" on a playlist card. */
-    fun play(endpoint: WatchEndpoint, source: QueueSource? = null) {
+    /**
+     * Plays what a button's endpoint describes: "Shuffle", "Radio", "Play" on a playlist card. The queue keeps the
+     * service's order; [shuffled] only sets the listener's shuffle (an artist's Shuffle button), null keeps it.
+     */
+    fun play(endpoint: WatchEndpoint, source: QueueSource? = null, shuffled: Boolean? = null) {
         generation += 1
         val request = generation
         update { copy(isLoadingQueue = true) }
@@ -309,7 +334,7 @@ class PlayerStore(
                 endpoint.videoId?.let { rememberExtras(it, result) }
                 // `replaceQueue` raises the generation itself; this request is still the current one afterwards.
                 generation -= 1
-                replaceQueue(entries, start.id, source)
+                replaceQueue(entries, start.id, source, shuffled, keepsOrder = true)
                 continuation = result.continuation
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -360,18 +385,19 @@ class PlayerStore(
     fun seek(seconds: Double) {
         if (current == null) return
         val target = maxOf(0.0, if (clock.duration > 0) minOf(seconds, clock.duration) else seconds)
+        // Back from the very end of the song: it is played again, a new play.
+        if (clock.duration > 0 && clock.position >= clock.duration - 0.25 && target < clock.position) startListening()
         engine.seek(target)
         clock.update { it.copy(position = target) }
+        heardMark = HeardMark(target, time.nowMillis())
         onChange?.invoke(this)
     }
 
-    /** The next song. At the end of the queue: wraps when repeating all, or loads more of a radio. */
+    /** The next song. At the end of the queue: loads more of a radio. */
     fun next() {
         val index = currentIndex ?: return
         if (index + 1 < queue.size) {
             move(queue[index + 1].id)
-        } else if (repeatMode == RepeatMode.ALL && queue.isNotEmpty()) {
-            move(queue.first().id)
         } else {
             fetchMore(thenAdvance = true)
         }
@@ -421,6 +447,8 @@ class PlayerStore(
             return
         }
         queueValue = queue.take(index + 1) + entries + queue.drop(index + 1)
+        // Kept first in the order that shuffle off puts back.
+        (shuffle as? Shuffle.On)?.let { on -> shuffle = Shuffle.On(entries.map { it.id } + on.orderBefore) }
         prepareNext()
     }
 
@@ -433,6 +461,7 @@ class PlayerStore(
             return
         }
         queueValue = queue + entries
+        (shuffle as? Shuffle.On)?.let { on -> shuffle = Shuffle.On(on.orderBefore + entries.map { it.id }) }
         prepareNext()
     }
 
@@ -445,7 +474,7 @@ class PlayerStore(
         val rest = queue.filter { it.id !in ids }
         queueValue = rest.take(before) + moving + rest.drop(before)
         // The listener has put the queue in an order of their own: that is now the order to keep.
-        if (isShuffled) shuffle = Shuffle.On(emptyList())
+        if (isShuffled) shuffle = Shuffle.On(queue.map { it.id })
         prepareNext()
     }
 
@@ -507,9 +536,9 @@ class PlayerStore(
 
     fun cycleRepeatMode() {
         when (repeatMode) {
-            RepeatMode.OFF -> setRepeatMode(RepeatMode.ALL)
-            RepeatMode.ALL -> setRepeatMode(RepeatMode.ONE)
-            RepeatMode.ONE -> setRepeatMode(RepeatMode.OFF)
+            RepeatMode.OFF -> setRepeatMode(RepeatMode.FOREVER)
+            RepeatMode.FOREVER -> setRepeatMode(RepeatMode.ONCE)
+            RepeatMode.ONCE -> setRepeatMode(RepeatMode.OFF)
         }
     }
 
@@ -599,6 +628,7 @@ class PlayerStore(
     override fun engineDidAdvanceToPreparedSong(engine: PlaybackEngine) {
         val successor = successorForAutoAdvance() ?: return
         currentEntryIdValue = successor.id
+        startListening()
         didChangeSong()
         if (sleepTimer == SleepTimer.EndOfSong) {
             pause()
@@ -616,8 +646,11 @@ class PlayerStore(
         }
         val song = current
         val successor = successorForAutoAdvance()
-        if (repeatMode == RepeatMode.ONE && song != null) {
+        if (repeatMode != RepeatMode.OFF && song != null) {
+            startListening()
             start(song, 0.0)
+            // After the load, so the song that now follows is prepared behind this last play.
+            if (repeatMode == RepeatMode.ONCE) setRepeatMode(RepeatMode.OFF)
         } else if (successor != null) {
             move(successor.id)
         } else if (isAutoplayEnabled && (continuation != null || source?.kind != QueueSource.Kind.RADIO)) {
@@ -631,13 +664,41 @@ class PlayerStore(
 
     // MARK: Inside: moving through the queue
 
-    private fun replaceQueue(entries: List<QueueEntry>, current: UUID, source: QueueSource?) {
+    /**
+     * [shuffled] sets shuffle for the new queue; null keeps it as it is. Shuffled, the chosen song comes first and every
+     * other one follows in random order, unless [keepsOrder]: a queue the service returned keeps its order, and shuffle
+     * on then records that same order for when it goes off.
+     */
+    private fun replaceQueue(
+        entries: List<QueueEntry>,
+        current: UUID,
+        source: QueueSource?,
+        shuffled: Boolean? = null,
+        keepsOrder: Boolean = false,
+    ) {
         generation += 1
-        queueValue = entries
+        val chosen = entries.firstOrNull { it.id == current }
+        if ((shuffled ?: isShuffled) && chosen != null) {
+            val others = entries.filter { it.id != current }
+            queueValue = if (keepsOrder) entries else listOf(chosen) + others.shuffled(random)
+            shuffle = Shuffle.On(others.map { it.id })
+        } else {
+            queueValue = entries
+            shuffle = Shuffle.Off
+        }
         continuation = null
-        shuffle = Shuffle.Off
         update { copy(source = source) }
         move(current, Arrival.Chosen)
+    }
+
+    /**
+     * Songs that join the end of the queue by themselves (a radio, more of it, autoplay after a list). They keep the
+     * order the service gave, shuffle or not, and that order is recorded for when shuffle goes off.
+     */
+    private fun appendArrivals(songs: List<Song>) {
+        val entries = songs.map { QueueEntry(song = it) }
+        (shuffle as? Shuffle.On)?.let { on -> shuffle = Shuffle.On(on.orderBefore + entries.map { it.id }) }
+        queueValue = queue + entries
     }
 
     /**
@@ -654,6 +715,7 @@ class PlayerStore(
             next
         }
         currentEntryIdValue = entryId
+        startListening()
         start(entry.song, 0.0)
         didChangeSong()
     }
@@ -675,6 +737,7 @@ class PlayerStore(
         }
     }
 
+    /** Loads the song into the engine. Not a new play by itself: a retry carries on the play that failed. */
     private fun start(song: Song, seconds: Double) {
         clock.update { ClockState(position = seconds, duration = song.duration ?: 0.0, bufferedFraction = 0.0) }
         statusValue = PlaybackStatus.Loading
@@ -692,11 +755,8 @@ class PlayerStore(
     /** The entry that follows by itself when the current song ends. */
     private fun successorForAutoAdvance(): QueueEntry? {
         val index = currentIndex ?: return null
-        return when (repeatMode) {
-            RepeatMode.ONE -> null
-            RepeatMode.ALL -> if (index + 1 < queue.size) queue[index + 1] else queue.firstOrNull()
-            RepeatMode.OFF -> if (index + 1 < queue.size) queue[index + 1] else null
-        }
+        if (repeatMode != RepeatMode.OFF || index + 1 >= queue.size) return null
+        return queue[index + 1]
     }
 
     private fun prepareNext() {
@@ -737,8 +797,7 @@ class PlayerStore(
                 }
                 if (request != generation) return@launch
                 continuation = nextToken
-                val fresh = songs.filter { it.isAvailable && it.videoId !in known }
-                queueValue = queue + fresh.map { QueueEntry(song = it) }
+                appendArrivals(songs.filter { it.isAvailable && it.videoId !in known })
                 prepareNext()
                 if (thenAdvance) {
                     val index = currentIndex
@@ -779,6 +838,31 @@ class PlayerStore(
         if (format != audioFormat) update { copy(audioFormat = format) }
         val output = if (format == null) null else engine.outputDescription
         if (output != audioOutput) update { copy(audioOutput = output) }
+        noteListening()
+    }
+
+    /** A song starts (again): nothing of it heard yet. */
+    private fun startListening() {
+        heard = 0.0
+        heardMark = null
+        didCountListen = false
+    }
+
+    /** Adds the time heard since the last look, and counts the song once enough of it has been heard. */
+    private fun noteListening() {
+        val now = time.nowMillis()
+        val position = clock.position
+        val mark = heardMark
+        heardMark = HeardMark(position, now)
+        val song = current
+        if (status != PlaybackStatus.Playing || didCountListen || mark == null || song == null) return
+        val moved = position - mark.position
+        // The position can only run as fast as time passes: a bigger jump is a seek, not listening.
+        if (moved > 0 && moved <= (now - mark.atMillis) / 1000.0 + 1) heard += moved
+        val needed = if (clock.duration > 0 && clock.duration < 60) clock.duration / 2 else 30.0
+        if (heard < needed) return
+        didCountListen = true
+        scope.launch { onListen?.invoke(song) }
     }
 
     private fun startTicker() {

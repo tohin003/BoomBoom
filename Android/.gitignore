@@ -7,3 +7,6 @@ keystore.properties
 core/target/
 app/src/main/jniLibs/
 dist/
+.kotlin/
+hs_err_pid*
+replay_pid*

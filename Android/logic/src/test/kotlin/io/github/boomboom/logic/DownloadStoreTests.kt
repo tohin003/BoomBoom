@@ -12,7 +12,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Stands in for the engine: remembers what it was asked and lets a test say what happens to each song. */
-private class FakeDownloads : DownloadBackend {
+internal class FakeDownloads : DownloadBackend {
     override var onDownloadEvent: ((DownloadEvent) -> Unit)? = null
     override var onDownloadHoldChange: (() -> Unit)? = null
     override var allowsDownloadsOnMobileData = false
@@ -105,6 +105,30 @@ class DownloadStoreTests {
     }
 
     @Test
+    fun aSyncedCollectionHoldsExactlyItsSongs() = runTest {
+        val backend = FakeDownloads()
+        val store = makeStore(backend)
+        val mine = DownloadCollection(id = "mine", kind = DownloadCollection.Kind.PLAYLIST, title = "Mine")
+        val other = DownloadCollection(id = "other", kind = DownloadCollection.Kind.ALBUM, title = "Other")
+        store.download(song("solo"))
+        store.download(listOf(song("shared")), other)
+        store.sync(listOf(song("a"), song("b"), song("solo"), song("shared"), song("x", available = false)), mine)
+        assertEquals(listOf("a", "b", "solo", "shared"), store.collections.firstOrNull { it.id == "mine" }?.songIds)
+        assertEquals(listOf("solo", "shared", "a", "b"), backend.started)
+        // The same songs again change nothing; a new order is kept as given.
+        store.sync(listOf(song("a"), song("b"), song("solo"), song("shared")), mine)
+        assertTrue(backend.started.size == 4 && backend.removed.isEmpty())
+        store.sync(listOf(song("b"), song("c"), song("solo"), song("shared")), mine)
+        assertEquals(listOf("b", "c", "solo", "shared"), store.collections.firstOrNull { it.id == "mine" }?.songIds)
+        assertTrue(backend.started.last() == "c" && backend.removed == listOf("a"))
+        assertTrue(store.isStandalone("solo") && !store.isStandalone("b") && !store.isStandalone("nothing"))
+        // Leaving it, the songs kept on their own or by another album stay; with no songs it is gone.
+        store.sync(emptyList(), mine)
+        assertTrue(store.collections.none { it.id == "mine" })
+        assertTrue(store.items.map { it.id }.toSet() == setOf("solo", "shared") && backend.removed.toSet() == setOf("a", "b", "c"))
+    }
+
+    @Test
     fun aFailureCanBeTriedAgain() = runTest {
         val backend = FakeDownloads()
         val store = makeStore(backend)
@@ -113,6 +137,25 @@ class DownloadStoreTests {
         assertTrue(store.stateOf("a") == DownloadItem.State.Failed("This song is not available.") && store.failedCount == 1)
         store.retryFailed()
         assertTrue(store.stateOf("a") == DownloadItem.State.Waiting && backend.started == listOf("a", "a"))
+    }
+
+    @Test
+    fun anAlbumDownloadedAgainTriesItsFailedSongsAgainButASyncedListDoesNot() = runTest {
+        val backend = FakeDownloads()
+        val store = makeStore(backend)
+        val album = DownloadCollection(id = "MPREb_1", kind = DownloadCollection.Kind.ALBUM, title = "An album")
+        store.download(listOf(song("t1"), song("t2")), album)
+        backend.onDownloadEvent?.invoke(DownloadEvent.Failed("t1", "This song is not available."))
+        store.download(listOf(song("t1"), song("t2")), album)
+        assertEquals(listOf("t1", "t2", "t1"), backend.started)
+
+        val mine = DownloadCollection(id = "mine", kind = DownloadCollection.Kind.PLAYLIST, title = "Mine")
+        store.sync(listOf(song("a"), song("b")), mine)
+        backend.onDownloadEvent?.invoke(DownloadEvent.Failed("a", "This song is not available."))
+        backend.started.clear()
+        store.sync(listOf(song("b"), song("a"), song("c")), mine)
+        assertEquals(listOf("c"), backend.started)
+        assertTrue(store.stateOf("a") is DownloadItem.State.Failed)
     }
 
     @Test

@@ -94,6 +94,7 @@ fun ItemRow(
     val services = actions.services
     val player by services.player.state.collectAsState()
     val downloads by services.downloads.state.collectAsState()
+    val playlists by services.playlists.state.collectAsState()
     val song = item.asSong
     val isCurrent = song != null && player.current?.videoId == song.videoId
     val isAvailable = song?.isAvailable ?: true
@@ -105,6 +106,7 @@ fun ItemRow(
         is MusicItem.OfPlaylist -> downloads.collectionState(item.playlist.id)
         is MusicItem.OfArtist -> null
     }
+    val isSaved = song != null && playlists[song.videoId]?.isNotEmpty() == true
     val second = secondLine(item, leading, showsKind)
 
     Row(
@@ -141,13 +143,23 @@ fun ItemRow(
                     )
                     if (item.isExplicit) ExplicitBadge()
                 }
-                if (second.isNotEmpty() || download != null) {
+                if (second.isNotEmpty() || download != null || isSaved) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         DownloadBadge(download)
-                        Text(
-                            second, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        PlaylistBadge(isSaved)
+                        // The plays or the length keep their room: on a crowded line the names give way.
+                        Row(Modifier.weight(1f, fill = false)) {
+                            Text(
+                                second.first, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (second.extra.isNotEmpty()) {
+                                Text(
+                                    if (second.first.isEmpty()) second.extra else " • ${second.extra}", style = BoomFont.itemSubtitle,
+                                    color = BoomColor.textSecondary, maxLines = 1, softWrap = false,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -226,15 +238,17 @@ private fun RowCover(item: MusicItem, isCurrent: Boolean, isPlaying: Boolean) {
     }
 }
 
-/** "Song • Artist • 3:45": the item's own line, then plays or the length where known. */
-private fun secondLine(item: MusicItem, leading: RowLeading, showsKind: Boolean): String {
-    val song = item.asSong ?: return item.subtitle
-    if (leading is RowLeading.TrackNumber) {
-        return listOf(song.artistLine, song.playsText ?: "").filter { it.isNotEmpty() }.joinToString(" • ")
-    }
+/** The two parts of a row's second line: what may be cut short, and what stays whole (plays or the length). */
+private data class SecondLine(val first: String, val extra: String = "") {
+    fun isNotEmpty() = first.isNotEmpty() || extra.isNotEmpty()
+}
+
+/** "Song • Artist" then "3:45": the item's own line, then plays or the length where known. */
+private fun secondLine(item: MusicItem, leading: RowLeading, showsKind: Boolean): SecondLine {
+    val song = item.asSong ?: return SecondLine(item.subtitle)
+    if (leading is RowLeading.TrackNumber) return SecondLine(song.artistLine, song.playsText ?: "")
     val extra = song.playsText ?: song.duration?.let(::boomTime) ?: ""
-    val first = if (showsKind) item.subtitle else song.artistLine
-    return listOf(first, extra).filter { it.isNotEmpty() }.joinToString(" • ")
+    return SecondLine(if (showsKind) item.subtitle else song.artistLine, extra)
 }
 
 /** The small "E" next to an explicit title. */

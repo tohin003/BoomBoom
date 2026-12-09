@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +56,8 @@ fun ItemCard(
 ) {
     val actions = rememberItemActions()
     val player by actions.services.player.state.collectAsState()
+    val downloads by actions.services.downloads.state.collectAsState()
+    val playlists by actions.services.playlists.state.collectAsState()
     val coverWidth = cardWidth(item, cover)
     val isCurrent = item.asSong?.let { it.videoId == player.current?.videoId } ?: false
     val likeOverride = remember { mutableStateOf<LikeStatus?>(null) }
@@ -108,11 +112,24 @@ fun ItemCard(
                     textAlign = if (centred) TextAlign.Center else TextAlign.Start,
                 )
             }
-            if (subtitle.isNotEmpty()) {
-                Text(
-                    subtitle, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, textAlign = if (centred) TextAlign.Center else TextAlign.Start,
-                )
+            val song = item.asSong
+            val hasMarks = song != null &&
+                (downloads.stateOf(song.videoId) != null || playlists[song.videoId]?.isNotEmpty() == true)
+            if (subtitle.isNotEmpty() || hasMarks) {
+                Row {
+                    if (song != null && hasMarks) {
+                        // As tall as the first line of a subtitle that runs to two, so the marks sit beside it.
+                        Row(
+                            Modifier.height(19.dp).padding(end = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) { SongMarks(song.videoId, size = 12.dp) }
+                    }
+                    Text(
+                        subtitle, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, textAlign = if (centred) TextAlign.Center else TextAlign.Start,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
         }
     }

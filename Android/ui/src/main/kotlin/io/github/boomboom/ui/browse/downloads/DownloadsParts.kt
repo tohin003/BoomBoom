@@ -62,6 +62,7 @@ import io.github.boomboom.models.MusicItem
 import io.github.boomboom.ui.browse.BrowseRoute
 import io.github.boomboom.ui.browse.LocalShellRouter
 import io.github.boomboom.ui.browse.collections.CollectionDownloadLook
+import io.github.boomboom.ui.browse.library.DownloadedCollectionCover
 import io.github.boomboom.ui.design.ArtworkView
 import io.github.boomboom.ui.design.BarIconButton
 import io.github.boomboom.ui.design.BoomColor
@@ -74,6 +75,7 @@ import io.github.boomboom.ui.design.LocalAppServices
 import io.github.boomboom.ui.design.LocalDownloadCollector
 import io.github.boomboom.ui.design.MoreButton
 import io.github.boomboom.ui.design.NowPlayingBars
+import io.github.boomboom.ui.design.PlaylistBadge
 import io.github.boomboom.ui.design.collectionState
 import io.github.boomboom.ui.design.songsText
 import kotlinx.coroutines.launch
@@ -228,6 +230,7 @@ fun DownloadSongRow(
 ) {
     val services = LocalAppServices.current
     val player by services.player.state.collectAsState()
+    val playlists by services.playlists.state.collectAsState()
     val song = item.song
     val isCurrent = player.current?.videoId == song.videoId
     val isFailed = item.state is DownloadItem.State.Failed
@@ -271,6 +274,7 @@ fun DownloadSongRow(
                 // A failure's reason may take a second line; the other states fit on one.
                 Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     DownloadBadge(item.state, size = 12.dp, modifier = Modifier.padding(top = 2.dp))
+                    PlaylistBadge(playlists[song.videoId]?.isNotEmpty() == true, Modifier.padding(top = 2.dp), size = 12.dp)
                     Text(
                         DownloadsMath.detail(item, isWaitingForWiFi), style = BoomFont.time, maxLines = if (isFailed) 2 else 1,
                         overflow = TextOverflow.Ellipsis, color = if (isFailed) BoomColor.destructive else BoomColor.textTertiary,
@@ -321,7 +325,7 @@ fun DownloadCollectionRow(collection: DownloadCollection, mode: DownloadRowMode)
         horizontalArrangement = Arrangement.spacedBy(BoomMetrics.rowSpacing),
     ) {
         if (mode is DownloadRowMode.Selecting) SelectionMark(mode.isSelected)
-        ArtworkView(collection.artwork, width = BoomMetrics.rowCover)
+        DownloadedCollectionCover(collection, BoomMetrics.rowCover)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(collection.title, style = BoomFont.itemTitle, color = BoomColor.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(DownloadsMath.kindLine(collection), style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

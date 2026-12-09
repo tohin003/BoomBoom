@@ -25,8 +25,18 @@ sealed class PlaybackStatus {
     val isFailure: Boolean get() = this is Failed
 }
 
+/**
+ * What happens when the playing song ends by itself. No mode repeats the whole queue. The stored values are the ones
+ * each icon always had, so a saved setting keeps its icon.
+ */
 enum class RepeatMode(val rawValue: String) {
-    OFF("off"), ALL("all"), ONE("one");
+    OFF("off"),
+
+    /** The plain loop icon: this song again, every time it ends. */
+    FOREVER("all"),
+
+    /** The loop with a 1: this song one more time, then repeat turns itself off. */
+    ONCE("one");
 
     companion object {
         fun fromRawValue(raw: String): RepeatMode? = entries.firstOrNull { it.rawValue == raw }

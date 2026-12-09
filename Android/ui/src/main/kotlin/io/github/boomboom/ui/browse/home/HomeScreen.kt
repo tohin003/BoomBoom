@@ -21,6 +21,7 @@ import io.github.boomboom.ui.browse.LocalShellRouter
 import io.github.boomboom.ui.browse.MoreState
 import io.github.boomboom.ui.browse.PageErrorView
 import io.github.boomboom.ui.browse.RefreshBox
+import io.github.boomboom.ui.browse.library.ListeningShelves
 import io.github.boomboom.ui.browse.rememberPageListState
 import io.github.boomboom.ui.browse.rememberPageModel
 import io.github.boomboom.ui.design.BoomMetrics
@@ -39,6 +40,10 @@ fun HomeScreen() {
     val list = rememberPageListState()
     val scope = rememberCoroutineScope()
     val session by services.session.state.collectAsState()
+    val listening by services.listening.state.collectAsState()
+    // From the phone's own counts: there while the feed loads or fails, and above its shelves. A tap plays that song
+    // with the service's recommendations, as a song tapped anywhere else does.
+    val recent = ListeningShelves.recentlyPlayed(listening.listens)
 
     LaunchedEffect(session.revision) { model.sync(session.revision) }
     // A tap on Home while it is shown at its root: back to the top.
@@ -64,13 +69,18 @@ fun HomeScreen() {
                         }
                     }
                 }
+                if (recent != null) {
+                    item(key = "recent") { ShelfView(recent, Modifier.padding(top = 16.dp)) }
+                }
                 when (val state = model.state) {
-                    LoadState.Loading -> item(key = "loading") { LoadingView(modifier = Modifier.padding(top = 16.dp)) }
+                    LoadState.Loading -> item(key = "loading") {
+                        LoadingView(modifier = Modifier.padding(top = if (recent != null) BoomMetrics.shelfSpacing else 16.dp))
+                    }
                     is LoadState.Failed -> item(key = "error") { PageErrorView(state.message) { model.retry() } }
                     is LoadState.Loaded -> {
                         val shelves = state.value.content
                         items(shelves, key = { "shelf:" + it.id }) { shelf ->
-                            val top = if (shelf.id == shelves.first().id) BoomMetrics.shelfSpacing - 12.dp else BoomMetrics.shelfSpacing
+                            val top = if (shelf.id == shelves.first().id && recent == null) BoomMetrics.shelfSpacing - 12.dp else BoomMetrics.shelfSpacing
                             ShelfView(shelf, Modifier.padding(top = top))
                         }
                         if (state.value.more != MoreState.End) {
