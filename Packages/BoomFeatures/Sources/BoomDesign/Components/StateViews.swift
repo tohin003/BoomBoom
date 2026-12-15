@@ -125,7 +125,12 @@ struct SkeletonCarousel: View {
                 }
             }
             .padding(.horizontal, BoomMetrics.margin)
+            #if os(macOS)
+            // Any width the page offers, asking for none: three covers set a loading page's least width.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            #else
             .frame(maxWidth: .infinity, alignment: .leading)
+            #endif
             .clipped()
         }
     }

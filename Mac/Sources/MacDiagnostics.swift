@@ -3,6 +3,7 @@ import BoomDesign
 import BoomModels
 import BoomPlayer
 import FeatureBrowse
+import FeaturePlayer
 import SwiftUI
 import Synchronization
 import WebKit
@@ -64,8 +65,34 @@ import WebKit
 ///                                    Video (song, video), seeks (seek:<seconds>), pauses, plays or skips (pause, play,
 ///                                    next), printing the sound's place and the video's state just before, just after
 ///                                    and a second after ("BOOM video step …")
+///   -BoomMadeUpAccount 1             the windows show the previews' made-up account and data (signed in, no network,
+///                                    a silent player) instead of the app's own
+///   -BoomMadeUpLatency <ms>          the made-up account answers after that long (100-300 ms otherwise), to see pages
+///                                    still loading
+///   -BoomSidebar <row>@<s>,...       chooses the main window's sidebar row at that place (from 1, headings not
+///                                    counted: 1 Home, 2 Explore, 3-7 the library, 8 Downloads, 9 My Top 100,
+///                                    10 History, then signed in 11 Liked Music and the playlists) at that moment,
+///                                    through the list's own selection as a click does
+///   -BoomSteps <step>@<s>,...        at that moment: open:<album|artist|playlist>:<id> opens that page as a link in
+///                                    another window does; panel:<upNext|lyrics|related|none> opens the side panel on
+///                                    that tab or closes it; nowplaying:<on|off> opens or closes the full Now Playing;
+///                                    play plays the account's Liked Music; split:<sidebar>:<panel> moves the edges
+///                                    of the sidebar and the side panel to those widths as a pointer dragging them
+///                                    does, and prints each column's width; sidebarbutton says whether the toolbar
+///                                    has the sidebar's button and chooses the View menu's Show or Hide Sidebar when
+///                                    it is enabled
 @MainActor
 final class MacDiagnostics {
+    /// The made-up account's services, for `-BoomMadeUpAccount`.
+    static let madeUpServices: AppServices? = UserDefaults.standard.bool(forKey: "BoomMadeUpAccount")
+        ? AppServices.preview(api: PreviewMusicAPI(latency: madeUpLatency), account: PreviewMusicAPI.previewAccount)
+        : nil
+
+    private static var madeUpLatency: ClosedRange<Int> {
+        let milliseconds = UserDefaults.standard.integer(forKey: "BoomMadeUpLatency")
+        return milliseconds > 0 ? milliseconds...milliseconds : 100...300
+    }
+
     private weak var app: MacAppDelegate?
     private var tasks: [Task<Void, Never>] = []
     private var previewWindow: NSWindow?
@@ -76,7 +103,8 @@ final class MacDiagnostics {
             "BoomWindowSize", "BoomResize", "BoomWindowIDs", "BoomHideAfter", "BoomKeys", "BoomMenus", "BoomControls",
             "BoomNotch", "BoomIsland", "BoomNotchClick", "BoomMenuBar", "BoomDockMenu", "BoomReopenAfter", "BoomOpenPage", "BoomType", "BoomClose",
             "BoomDraw", "BoomScroll", "BoomPreviewHistory", "BoomWindowDo", "BoomMeterRate", "BoomStalls",
-            "BoomVideoAssumeVisible", "BoomHandsOff", "BoomVideoCounterpart", "BoomVideoSteps",
+            "BoomVideoAssumeVisible", "BoomHandsOff", "BoomVideoCounterpart", "BoomVideoSteps", "BoomMadeUpAccount",
+            "BoomSidebar", "BoomSteps",
         ]
         guard keys.contains(where: { defaults.object(forKey: $0) != nil }) else { return nil }
         self.app = app
@@ -456,6 +484,36 @@ final class MacDiagnostics {
                 print("BOOM closed window \(id): \(window != nil)")
             })
         }
+        for step in (defaults.string(forKey: "BoomSidebar") ?? "").split(separator: ",") {
+            let parts = step.split(separator: "@")
+            guard parts.count == 2, let row = Int(parts[0]), let at = Double(parts[1]) else { continue }
+            tasks.append(Task { [weak app] in
+                try? await Task.sleep(for: .seconds(at))
+                print("BOOM sidebar: \(Self.chooseRow(row, in: app?.mainWindow))")
+            })
+        }
+        for spec in (defaults.string(forKey: "BoomSteps") ?? "").split(separator: ",") {
+            guard let mark = spec.lastIndex(of: "@"), let at = Double(spec[spec.index(after: mark)...]) else { continue }
+            let step = spec[..<mark].split(separator: ":", maxSplits: 2).map(String.init)
+            tasks.append(Task { [weak app] in
+                try? await Task.sleep(for: .seconds(at))
+                guard let app else { return }
+                switch (step.first, step.count) {
+                case ("open", 3):
+                    app.links.pageToOpen = BrowseEndpoint(browseId: step[2], pageType: .init(rawValue: step[1]) ?? .generic)
+                case ("panel", 2): app.links.panel = NowPlayingPanel(rawValue: step[1])
+                case ("nowplaying", 2): app.links.isNowPlayingOpen = step[1] == "on"
+                case ("play", 1): app.windowServices.player.play(WatchEndpoint(playlistId: "LM"))
+                case ("sidebarbutton", 1):
+                    return print("BOOM sidebar button: \(Self.pressSidebarButton(in: app.mainWindow))")
+                case ("split", 3):
+                    guard let sidebar = Double(step[1]), let panel = Double(step[2]) else { fallthrough }
+                    return print("BOOM split: \(Self.drag(sidebar: sidebar, panel: panel, in: app.mainWindow))")
+                default: return print("BOOM step \(spec): not understood")
+                }
+                print("BOOM step \(step.joined(separator: ":"))")
+            })
+        }
         let pageAt = defaults.double(forKey: "BoomOpenPage")
         if pageAt > 0 {
             tasks.append(Task { [weak app] in
@@ -495,6 +553,65 @@ final class MacDiagnostics {
         guard let data = image.representation(using: .png, properties: [:]), (try? data.write(to: file)) != nil else { return nil }
         return "\(file.path) \(Int(frameView.bounds.width))x\(Int(frameView.bounds.height))"
             + (webViews.isEmpty ? "" : " with \(webViews.count) web page")
+    }
+
+    /// Selects the sidebar's row at that place (from 1, down the list, section headings not counted) through the
+    /// list's own selection, as a click on it does. (SwiftUI's rows show no titles to the app itself.)
+    private static func chooseRow(_ number: Int, in window: NSWindow?) -> String {
+        guard let view = window?.contentView,
+              let list = all(NSOutlineView.self, in: view).min(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX })
+        else { return "no sidebar" }
+        let rows = (0..<list.numberOfRows).filter { row in
+            list.item(atRow: row).map { list.delegate?.outlineView?(list, isGroupItem: $0) != true } ?? false
+        }
+        guard rows.indices.contains(number - 1) else { return "no row \(number) of \(rows.count)" }
+        list.selectRowIndexes(IndexSet(integer: rows[number - 1]), byExtendingSelection: false)
+        return "chose row \(number) of \(rows.count)"
+    }
+
+    /// Moves the main window's sidebar and side panel edges as a pointer dragging them does (each column keeps to
+    /// its own least and most width), and says the width each column ends at.
+    private static func drag(sidebar: CGFloat, panel: CGFloat, in window: NSWindow?) -> String {
+        guard let view = window?.contentView else { return "no main window" }
+        var widths: [String] = []
+        // The sidebar's split view sits inside the side panel's.
+        func splits(in view: NSView) -> [NSSplitView] {
+            ((view as? NSSplitView).map { [$0] } ?? []) + view.subviews.flatMap(splits)
+        }
+        for split in splits(in: view) {
+            guard let controller = split.delegate as? NSSplitViewController else { continue }
+            for (index, item) in controller.splitViewItems.enumerated() where !item.isCollapsed {
+                if item.behavior == .sidebar {
+                    split.setPosition(sidebar, ofDividerAt: index)
+                } else if item.behavior == .inspector, index > 0 {
+                    split.setPosition(split.bounds.width - panel - split.dividerThickness, ofDividerAt: index - 1)
+                }
+            }
+            split.layoutSubtreeIfNeeded()
+            widths += controller.splitViewItems.map { item in
+                let name = item.behavior == .sidebar ? "sidebar" : item.behavior == .inspector ? "panel" : "pages"
+                return "\(name) \(Int(item.viewController.view.frame.width))\(item.isCollapsed ? " (folded)" : "")"
+            }
+        }
+        let frame = window?.frame ?? .zero
+        return widths.joined(separator: ", ") + ", window \(Int(frame.width)) at \(Int(frame.minX)),\(Int(frame.minY))"
+    }
+
+    /// Says whether the toolbar has the sidebar's button, and chooses the View menu's Show or Hide Sidebar when it is
+    /// enabled, as ⌃⌘S does.
+    private static func pressSidebarButton(in window: NSWindow?) -> String {
+        let button = window?.toolbar?.items.contains { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") } == true
+        guard let view = NSApp.mainMenu?.items.first(where: { $0.title == "View" })?.submenu else {
+            return "no View menu"
+        }
+        view.update()
+        guard let at = view.items.firstIndex(where: { $0.title.hasSuffix("Sidebar") }) else {
+            return "toolbar button \(button), no Sidebar item"
+        }
+        let item = view.items[at]
+        guard item.isEnabled else { return "toolbar button \(button), \(item.title) disabled" }
+        view.performActionForItem(at: at)
+        return "toolbar button \(button), chose \(item.title)"
     }
 
     private static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {

@@ -96,6 +96,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func dockNext() { model.services.player.next() }
     @objc private func dockPrevious() { model.services.player.previous() }
 
+    /// The services the windows show: the app's own, or the previews' made-up account (`-BoomMadeUpAccount`).
+    var windowServices: AppServices { MacDiagnostics.madeUpServices ?? model.services }
+
     /// The main window, while it is open.
     var mainWindow: NSWindow? {
         NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(Self.mainWindowID) == true && $0.isVisible }

@@ -16,9 +16,9 @@ struct MacRootView: View {
     @State private var sheet: MacSheet?
     @State private var width: CGFloat = 0
 
-    /// Below this width the side panel takes the sidebar's place: the pages and the player bar beside both would be
-    /// too narrow (sidebar about 230 pt, panel 330, the bar's controls about 520).
-    private static let roomForBoth: CGFloat = 1080
+    /// Below this width the side panel takes the sidebar's place. Beside both, the pages ask for about 290 pt and the
+    /// panel's width twice: at their widest (sidebar 320, panel 420) that is 1450. With less, the layout never settled.
+    private static let roomForBoth: CGFloat = 1450
 
     var body: some View {
         @Bindable var links = app.links
@@ -117,23 +117,24 @@ private struct SheetPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         let model = app.model
+        let services = app.windowServices
         content
-            .environment(model.services)
+            .environment(services)
             .environment(\.boomNavigator, navigator)
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .signIn(let profile):
-                    SignInSheet(browser: model.browser, session: model.services.session, profile: profile)
+                    SignInSheet(browser: model.browser, session: services.session, profile: profile)
                 case .saveToPlaylist(let songs):
                     SaveToPlaylistSheet(songs: songs)
-                        .environment(model.services)
+                        .environment(services)
                         .environment(\.boomNavigator, navigator)
                 case .newPlaylist:
                     NewPlaylistSheet { _ in }
-                        .environment(model.services)
+                        .environment(services)
                 case .editPlaylist(let page):
                     PlaylistEditorSheet(page: page, onChanged: {})
-                        .environment(model.services)
+                        .environment(services)
                 }
             }
     }
@@ -141,6 +142,7 @@ private struct SheetPresenter: ViewModifier {
     private var navigator: BoomNavigator {
         let app = app
         let model = app.model
+        let services = app.windowServices
         let openWindow = openWindow
         let sheet = $sheet
         return BoomNavigator(
@@ -150,12 +152,12 @@ private struct SheetPresenter: ViewModifier {
             },
             openEqualizer: { openWindow(id: MacAppDelegate.equalizerWindowID) },
             addToPlaylist: { songs in
-                sheet.wrappedValue = model.services.session.isSignedIn
+                sheet.wrappedValue = services.session.isSignedIn
                     ? .saveToPlaylist(songs) : .signIn(profile: model.browser.activeProfileID)
             },
             signIn: { sheet.wrappedValue = .signIn(profile: model.browser.activeProfileID) },
             addAccount: {
-                guard let profile = model.services.session.beginAddingAccount() else { return }
+                guard let profile = services.session.beginAddingAccount() else { return }
                 sheet.wrappedValue = .signIn(profile: profile)
             })
     }

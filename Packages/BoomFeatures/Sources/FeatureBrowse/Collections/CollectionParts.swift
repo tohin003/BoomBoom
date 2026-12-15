@@ -24,9 +24,14 @@ struct CollectionBackdrop: View {
             .blur(radius: 26, opaque: true)
             .scaleEffect(scale)
             .frame(maxWidth: .infinity)
-            .frame(height: height)
             #if os(macOS)
+            // Up to its height, in whatever room the page has, asking for none: a fixed height set the least height
+            // of the page, and as the window's first page in a shorter window its layout never settled (AppKit
+            // aborted the app).
+            .frame(minHeight: 0, maxHeight: height)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            #else
+            .frame(height: height)
             #endif
             .clipped()
             .opacity(0.6)

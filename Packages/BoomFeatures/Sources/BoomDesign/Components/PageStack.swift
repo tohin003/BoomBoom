@@ -15,6 +15,10 @@ public struct PageStack<Content: View>: View {
     public var body: some View {
         #if os(macOS)
         VStack(alignment: alignment, spacing: 0) { content }
+            // Any width the page offers, asking for none: a whole stack takes the least width of its widest row (an
+            // album's buttons), and a pushed page asking for it while the sidebar came back never settled (AppKit
+            // aborted the app).
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
         #else
         LazyVStack(alignment: alignment, spacing: 0) { content }
         #endif

@@ -246,7 +246,14 @@ struct ShelfGrid: View {
             }
         }
         .padding(.horizontal, BoomMetrics.margin)
+        #if os(macOS)
+        // Any width the page offers, asking for none: columns sized from the width drawn last made that width the
+        // least the grid could take, so a wider window or the side panel opening ratcheted it wider for good (a page
+        // cut off at both sides, or a layout that never settled).
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        #else
         .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .opacity(width > 0 ? 1 : 0)
     }
