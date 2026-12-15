@@ -40,7 +40,7 @@ struct CollectionDownloadButton: View {
             }
         } label: {
             glyph(look)
-                .frame(width: 44, height: 44)
+                .frame(width: BoomMetrics.iconButton, height: BoomMetrics.iconButton)
                 .background(look.isComplete ? BoomColor.accent : Color.white.opacity(0.1), in: Circle())
                 .contentShape(Circle())
         }
@@ -55,16 +55,16 @@ struct CollectionDownloadButton: View {
         ) { asked in
             switch asked {
             case .partlyFailed:
-                Button("Try the missing songs again") { retry() }
-                Button("Remove download", role: .destructive) { remove() }
+                Button(DeviceText.title("Try the missing songs again")) { retry() }
+                Button(DeviceText.title("Remove download"), role: .destructive) { remove() }
             case .downloaded:
-                Button("Remove download", role: .destructive) { remove() }
+                Button(DeviceText.title("Remove download"), role: .destructive) { remove() }
                 // A playlist grows: downloading it again adds the songs that joined it since.
                 if source.kind == .playlist {
-                    Button("Add new songs") { start() }
+                    Button(DeviceText.title("Add new songs")) { start() }
                 }
             case .collecting, .arriving:
-                Button("Stop and remove", role: .destructive) { remove() }
+                Button(DeviceText.title("Stop and remove"), role: .destructive) { remove() }
             case .notDownloaded:
                 EmptyView()
             }
@@ -78,7 +78,7 @@ struct CollectionDownloadButton: View {
         switch look {
         case .notDownloaded:
             Image(systemName: "arrow.down")
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: .medium))
                 .foregroundStyle(BoomColor.textPrimary)
         case .collecting:
             ProgressView()
@@ -94,11 +94,11 @@ struct CollectionDownloadButton: View {
             }
         case .downloaded:
             Image(systemName: "arrow.down")
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: .bold))
                 .foregroundStyle(BoomColor.onAccent)
         case .partlyFailed:
             Image(systemName: "exclamationmark")
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: .bold))
                 .foregroundStyle(BoomColor.destructive)
         }
     }
@@ -179,7 +179,8 @@ struct CollectionDownloadStatus: View {
         case .collecting(let found):
             found > 0 ? "Collecting the list… \(DownloadsMath.songs(found))" : "Collecting the list…"
         case .arriving(let done, let total):
-            waitingForWiFi ? "\(done) of \(total) · waiting for Wi-Fi" : "Downloading \(done) of \(total)"
+            waitingForWiFi
+                ? "\(done) of \(total) · waiting for \(DeviceText.freeNetwork)" : "Downloading \(done) of \(total)"
         case .downloaded(let total, let bytes):
             "Downloaded · \(DownloadsMath.songs(total)) · \(DownloadSize.text(bytes))"
         case .partlyFailed(let done, let total):
@@ -233,7 +234,7 @@ extension CollectionDownloadLook {
             "This frees \(DownloadSize.text(freed)). Songs you also downloaded on their own, or that another "
                 + "download holds, stay."
         case .partlyFailed(let done, let total):
-            "\(done) of \(total) are on the phone. The others can be tried again."
+            "\(done) of \(total) are on the \(DeviceText.device). The others can be tried again."
         }
     }
 }

@@ -1,12 +1,19 @@
 import BoomModels
 import Foundation
 
-#if canImport(MediaPlayer) && canImport(UIKit)
+#if canImport(MediaPlayer)
 import MediaPlayer
+#if canImport(UIKit)
 import UIKit
+private typealias ArtworkImage = UIImage
+#else
+import AppKit
+private typealias ArtworkImage = NSImage
+#endif
 
 /// The song on the Lock Screen, in Control Centre and in the Dynamic Island, and the buttons there, on headphones
-/// and in a car. The system draws all of it from what is published here.
+/// and in a car; on the Mac, Control Centre's Now Playing, the media keys and AirPods. The system draws all of it
+/// from what is published here.
 @MainActor
 final class NowPlayingCenter {
     private weak var player: PlayerStore?
@@ -18,7 +25,9 @@ final class NowPlayingCenter {
         self.player = player
         player.onChange = { [weak self] _ in self?.publish() }
         installCommands()
+        #if os(iOS)
         UIApplication.shared.beginReceivingRemoteControlEvents()
+        #endif
         reflectCommandState(of: player)
     }
 
@@ -76,6 +85,9 @@ final class NowPlayingCenter {
     private func publish() {
         guard let player, let song = player.current else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            #if os(macOS)
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
+            #endif
             return
         }
         var info: [String: Any] = [
@@ -91,6 +103,10 @@ final class NowPlayingCenter {
         if player.clock.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = player.clock.duration }
         if artworkVideoId == song.videoId, let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        #if os(macOS)
+        // The Mac passes the media keys and its Now Playing controls only to an app that says it is playing.
+        MPNowPlayingInfoCenter.default().playbackState = player.isPlayingOrAboutTo ? .playing : .paused
+        #endif
 
         let commands = MPRemoteCommandCenter.shared()
         commands.nextTrackCommand.isEnabled = player.hasNext
@@ -104,7 +120,7 @@ final class NowPlayingCenter {
         guard let url = song.artwork.url(pixelWidth: 600) else { return }
         artworkTask = Task { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled,
-                  let image = UIImage(data: data) else { return }
+                  let image = ArtworkImage(data: data) else { return }
             guard let self, self.artworkVideoId == song.videoId else { return }
             self.artwork = Self.makeArtwork(image)
             self.publish()
@@ -114,7 +130,7 @@ final class NowPlayingCenter {
     /// The system asks for the picture on a queue of its own (never the main thread), so the closure handed to it
     /// must not belong to the main actor: one made inside a main-actor method would, and the runtime stops the app
     /// when it is then called from elsewhere.
-    nonisolated private static func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+    nonisolated private static func makeArtwork(_ image: ArtworkImage) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
     }
 

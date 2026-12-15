@@ -9,6 +9,10 @@ public enum DemuxError: Error, Sendable, Equatable {
     case unsupported(String)
 }
 
+/// Times on a media timeline beyond this (about a hundred years at 90 kHz) cannot be real. A stream that claims one
+/// is refused, so that no sum of times made from a stream can overflow.
+public let latestMediaTime: Int64 = 1 << 48
+
 /// Reads big-endian fields from a byte range, with every read bounds-checked.
 struct ByteCursor {
     private let base: UnsafeRawBufferPointer
@@ -83,6 +87,27 @@ struct ByteCursor {
     /// Copies everything left.
     mutating func rest() throws -> Data {
         try data(remaining)
+    }
+
+    /// Visits each ISO BMFF (MP4) box in what is left, with its type and a cursor over its body.
+    mutating func forEachBox(_ visit: (String, inout ByteCursor) throws -> Void) throws {
+        while remaining >= 8 {
+            let size = Int(try u32())
+            let type = try fourCC()
+            var headerLength = 8
+            var total = size
+            if size == 1 {
+                total = Int(clamping: try u64())
+                headerLength = 16
+            } else if size == 0 {
+                total = remaining + 8
+            }
+            guard total >= headerLength, total - headerLength <= remaining else {
+                throw DemuxError.corrupt("box '\(type)' overruns its parent")
+            }
+            var body = try sub(total - headerLength)
+            try visit(type, &body)
+        }
     }
 }
 

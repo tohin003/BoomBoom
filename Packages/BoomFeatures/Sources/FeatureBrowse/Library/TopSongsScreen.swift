@@ -7,6 +7,7 @@ import SwiftUI
 /// on the phone, so it opens with no connection and signed out.
 struct TopSongsScreen: View {
     @Environment(AppServices.self) private var services
+    @State private var isTitleShown = false
 
     private var listening: ListeningStore { services.listening }
 
@@ -55,10 +56,9 @@ struct TopSongsScreen: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
+        .onScrolledPast(40) { isTitleShown = $0 }
         .background(BoomColor.background.ignoresSafeArea())
-        .navigationTitle(ListeningShelves.topTitle)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(BoomColor.background, for: .navigationBar)
+        .headingTitle(ListeningShelves.topTitle, isShown: isTitleShown)
     }
 
     // MARK: Header
@@ -71,32 +71,41 @@ struct TopSongsScreen: View {
                 .font(BoomFont.pageTitle)
                 .foregroundStyle(BoomColor.textPrimary)
                 .accessibilityAddTraits(.isHeader)
-            Text("Your most played songs, kept on this phone.")
+            Text("Your most played songs, kept on this \(DeviceText.device).")
                 .font(BoomFont.itemSubtitle)
                 .foregroundStyle(BoomColor.textSecondary)
-            HStack(spacing: 10) {
-                Button {
-                    services.player.play(songs: songs, startAt: 0, source: ListeningShelves.topSource, shuffled: false)
-                } label: {
-                    Label("Play", systemImage: "play.fill")
+            #if os(macOS)
+            // Nothing to play yet: the Mac leaves the buttons out rather than greying them.
+            let showsButtons = !songs.isEmpty
+            #else
+            let showsButtons = true
+            #endif
+            if showsButtons {
+                HStack(spacing: 10) {
+                    Button {
+                        services.player.play(
+                            songs: songs, startAt: 0, source: ListeningShelves.topSource, shuffled: false)
+                    } label: {
+                        Label("Play", systemImage: "play.fill")
+                    }
+                    .buttonStyle(FilledPillButtonStyle())
+                    .accessibilityIdentifier("top100.play")
+                    Button {
+                        services.player.play(
+                            songs: songs, startAt: songs.indices.randomElement() ?? 0,
+                            source: ListeningShelves.topSource, shuffled: true)
+                    } label: {
+                        Label("Shuffle", systemImage: "shuffle")
+                    }
+                    .buttonStyle(TonalPillButtonStyle())
+                    .accessibilityIdentifier("top100.shuffle")
                 }
-                .buttonStyle(FilledPillButtonStyle())
-                .accessibilityIdentifier("top100.play")
-                Button {
-                    services.player.play(
-                        songs: songs, startAt: songs.indices.randomElement() ?? 0, source: ListeningShelves.topSource,
-                        shuffled: true)
-                } label: {
-                    Label("Shuffle", systemImage: "shuffle")
-                }
-                .buttonStyle(TonalPillButtonStyle())
-                .accessibilityIdentifier("top100.shuffle")
+                .disabled(songs.isEmpty)
             }
-            .disabled(songs.isEmpty)
 
             VStack(spacing: 0) {
                 Toggle(isOn: Binding(get: { listening.keepsTopDownloaded }, set: { listening.keepsTopDownloaded = $0 })) {
-                    Text("Keep on this phone")
+                    Text("Keep on this \(DeviceText.device)")
                         .font(BoomFont.itemTitle)
                         .foregroundStyle(BoomColor.textPrimary)
                 }
@@ -106,7 +115,7 @@ struct TopSongsScreen: View {
                 BoomColor.separator.frame(height: 0.5)
                 Toggle(isOn: Binding(get: { downloads.isMobileDataAllowed }, set: { downloads.isMobileDataAllowed = $0 })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Download over mobile data")
+                        Text("Download \(DeviceText.overMeteredNetwork)")
                             .font(BoomFont.itemTitle)
                             .foregroundStyle(BoomColor.textPrimary)
                         Text("The same setting as in Settings. It applies to all downloads, not only this list.")
@@ -196,7 +205,7 @@ private struct TopSongRow: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 17, weight: .semibold))
-                    .rotationEffect(.degrees(90))
+                    .moreGlyphTurn()
                     .foregroundStyle(BoomColor.textSecondary)
                     .frame(width: BoomMetrics.minimumTarget, height: BoomMetrics.minimumTarget)
                     .contentShape(Rectangle())

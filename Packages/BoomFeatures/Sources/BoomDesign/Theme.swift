@@ -27,7 +27,17 @@ public enum BoomColor {
     public static let destructive = Color(hex: 0xFF5A52)
 }
 
+// The text styles already take each platform's sizes (the Mac's body is 13 points, the iPhone's 17). Where the Mac's
+// own apps use a different style for the same job, the Mac's line says so.
 public enum BoomFont {
+    #if os(macOS)
+    public static let pageTitle = Font.system(.largeTitle, design: .default, weight: .bold)
+    public static let shelfTitle = Font.system(.title2, design: .default, weight: .bold)
+    public static let strapline = Font.system(.footnote, design: .default, weight: .regular)
+    public static let itemTitle = Font.system(.body, design: .default, weight: .regular)
+    public static let itemSubtitle = Font.system(.callout, design: .default, weight: .regular)
+    public static let button = Font.system(.body, design: .default, weight: .semibold)
+    #else
     /// Page titles ("Library", an album's name).
     public static let pageTitle = Font.system(.title, design: .default, weight: .bold)
     /// Shelf headers ("Quick picks").
@@ -39,12 +49,31 @@ public enum BoomFont {
     /// A row's or card's second line.
     public static let itemSubtitle = Font.system(.subheadline, design: .default, weight: .regular)
     public static let button = Font.system(.subheadline, design: .default, weight: .semibold)
+    #endif
     public static let caption = Font.system(.caption, design: .default, weight: .regular)
     /// Times next to the scrubber.
     public static let time = Font.system(.caption, design: .default, weight: .regular).monospacedDigit()
 }
 
 public enum BoomMetrics {
+    #if os(macOS)
+    // A Mac window is read from closer, with a pointer: denser lists, smaller covers in rows, controls of the Mac's
+    // own heights. Top picks and the full Now Playing set their own, larger sizes.
+    public static let margin: CGFloat = 20
+    public static let coverRadius: CGFloat = 4
+    public static let cardRadius: CGFloat = 8
+    public static let rowCover: CGFloat = 40
+    public static let cardCover: CGFloat = 160
+    public static let rowSpacing: CGFloat = 10
+    public static let shelfSpacing: CGFloat = 28
+    public static let miniPlayerHeight: CGFloat = 64
+    public static let tabBarHeight: CGFloat = 56
+    public static let minimumTarget: CGFloat = 28
+    public static let pillHeight: CGFloat = 28
+    public static let compactPillHeight: CGFloat = 24
+    public static let chipHeight: CGFloat = 28
+    public static let iconButton: CGFloat = 32
+    #else
     /// The gap between the screen's edge and content.
     public static let margin: CGFloat = 16
     /// Corner radius of covers.
@@ -63,6 +92,14 @@ public enum BoomMetrics {
     public static let tabBarHeight: CGFloat = 56
     /// The least a tappable thing may measure.
     public static let minimumTarget: CGFloat = 44
+    /// A pill button's height ("Play", "Shuffle", "Retry"), and the small header variant's ("More").
+    public static let pillHeight: CGFloat = 36
+    public static let compactPillHeight: CGFloat = 30
+    /// A filter pill's height.
+    public static let chipHeight: CGFloat = 34
+    /// A round icon button's diameter (download, shuffle beside Play).
+    public static let iconButton: CGFloat = 44
+    #endif
 }
 
 extension Color {

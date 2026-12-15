@@ -31,23 +31,33 @@ struct LibraryScreen: View {
     @Environment(\.tabReselect) private var reselect
     @AppStorage("library.showsGrid") private var showsGrid = false
     @State private var model = LibraryModel()
-    @State private var section = LibrarySection.playlists
+    @State private var chosenSection = LibrarySection.playlists
+    /// Set on the Mac, where the window's sidebar picks the section: the page shows that one alone, without the
+    /// section pills, and Downloads and the top songs have sidebar rows of their own. Nil: the iPhone's tab.
+    private let fixedSection: LibrarySection?
     @State private var sheet: LibrarySheet?
     @State private var playlistToDelete: PlaylistItem?
     @State private var retryCount = 0
 
     private var api: any MusicAPI { services.api }
+    private var section: LibrarySection { fixedSection ?? chosenSection }
+
+    init(section: LibrarySection? = nil) {
+        fixedSection = section
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 0).id("top")
-                    // First, and signed out too: downloads are on the phone and play without a connection.
-                    DownloadsEntryRow()
-                        .padding(.top, 4)
-                    // Also from the phone alone: the listener's own top songs.
-                    TopSongsSection()
+                    if fixedSection == nil {
+                        // First, and signed out too: downloads are on the phone and play without a connection.
+                        DownloadsEntryRow()
+                            .padding(.top, 4)
+                        // Also from the phone alone: the listener's own top songs.
+                        TopSongsSection()
+                    }
                     if services.session.isSignedIn {
                         signedInContent
                     } else {
@@ -67,11 +77,13 @@ struct LibraryScreen: View {
                 withAnimation { proxy.scrollTo("top", anchor: .top) }
             }
         }
+        #if os(iOS)
         .safeAreaInset(edge: .top, spacing: 0) {
             LibraryTopBar().background(BoomColor.background)
         }
+        #endif
         .background(BoomColor.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .hidesNavigationBar()
         .task(id: LibraryLoadKey(
             section: section, revision: services.session.revision, isSignedIn: services.session.isSignedIn,
             retry: retryCount)
@@ -124,12 +136,14 @@ struct LibraryScreen: View {
 
     @ViewBuilder
     private var signedInContent: some View {
-        ChipBar(LibrarySection.allCases, selection: section, title: \.title) { chosen in
-            guard chosen != section else { return }
-            model.cancelLoadingMore()
-            section = chosen
+        if fixedSection == nil {
+            ChipBar(LibrarySection.allCases, selection: section, title: \.title) { chosen in
+                guard chosen != section else { return }
+                model.cancelLoadingMore()
+                chosenSection = chosen
+            }
+            .padding(.vertical, 4)
         }
-        .padding(.vertical, 4)
         switch model.state(of: section) {
         case .loading:
             LoadingView(.list).padding(.top, 8)
@@ -240,11 +254,15 @@ private struct LibraryGrid: View {
 
     var body: some View {
         let spacing: CGFloat = 12
+        #if os(macOS)
+        let layout = GridLayout(width: width, spacing: spacing)
+        let cover = layout.cover
+        let columns = layout.columns
+        #else
         let cover = max(80, ((width - BoomMetrics.margin * 2 - spacing) / 2).rounded(.down))
-        LazyVGrid(
-            columns: [GridItem(.fixed(cover), spacing: spacing, alignment: .top), GridItem(.fixed(cover))],
-            alignment: .leading, spacing: 20
-        ) {
+        let columns = [GridItem(.fixed(cover), spacing: spacing, alignment: .top), GridItem(.fixed(cover))]
+        #endif
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
             ForEach(items) { item in
                 if case .playlist(let playlist) = item, playlist.isOwn {
                     OwnPlaylistCard(

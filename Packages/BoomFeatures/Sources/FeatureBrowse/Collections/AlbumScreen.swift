@@ -23,7 +23,7 @@ struct AlbumScreen: View {
             ZStack(alignment: .top) {
                 CollectionBackdrop(artwork: page.album.artwork, tracker: tracker)
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    PageStack {
                         header(page)
                         tracklist(page)
                         ForEach(page.shelves) { shelf in

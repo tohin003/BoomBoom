@@ -7,11 +7,12 @@
 // Build one module for the simulator, with your own derived data folder:
 //   xcodebuild -scheme FeatureBrowse -destination 'platform=iOS Simulator,name=iPhone 17' \
 //     -derivedDataPath ../../build/dd-<task> build      (run inside Packages/BoomFeatures)
+// Run every self-check of the screens on the Mac: swift test --package-path Packages/BoomFeatures
 import PackageDescription
 
 let package = Package(
     name: "BoomFeatures",
-    platforms: [.iOS(.v26)],
+    platforms: [.iOS(.v26), .macOS(.v26)],
     products: [
         .library(name: "BoomDesign", targets: ["BoomDesign"]),
         .library(name: "FeatureBrowse", targets: ["FeatureBrowse"]),
@@ -45,6 +46,7 @@ let package = Package(
                 .product(name: "BoomPlayer", package: "BoomEngine"),
             ]
         ),
+        .testTarget(name: "SelfCheckTests", dependencies: ["BoomDesign", "FeatureBrowse", "FeaturePlayer"]),
     ],
     swiftLanguageModes: [.v6]
 )

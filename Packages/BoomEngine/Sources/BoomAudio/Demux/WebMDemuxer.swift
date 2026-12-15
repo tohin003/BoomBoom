@@ -93,7 +93,9 @@ public final class WebMDemuxer: AudioDemuxer {
                         track = info
                         events.append(.track(info))
                     case ID.timestamp:
-                        clusterTime = Int64(clamping: try Self.readUnsigned(&body))
+                        let ticks = try Self.readUnsigned(&body)
+                        guard ticks <= UInt64(latestMediaTime) else { throw DemuxError.corrupt("a cluster at \(ticks) ticks") }
+                        clusterTime = Int64(ticks)
                     case ID.simpleBlock:
                         try readBlock(&body, into: &packets)
                     case ID.blockGroup:
@@ -162,9 +164,10 @@ public final class WebMDemuxer: AudioDemuxer {
             guard codec == "A_OPUS", head.count >= 19, head.starts(with: Data("OpusHead".utf8)) else { return }
             let bytes = [UInt8](head)
             let preSkip = Int(bytes[10]) | Int(bytes[11]) << 8
+            // A delay of a minute or more is no encoder's (Opus uses 6.5 ms); refused before it overflows below.
+            if let codecDelay, codecDelay >= 60_000_000_000 { throw DemuxError.corrupt("a codec delay of \(codecDelay) ns") }
             let leadIn = codecDelay.map { Int64(($0 * UInt64(Self.timescale) + 500_000_000) / 1_000_000_000) }
-            trackNumber = number
-            found = AudioTrackInfo(
+            let info = AudioTrackInfo(
                 codec: .opus,
                 timescale: Self.timescale,
                 sampleRate: Double(Self.timescale),
@@ -174,6 +177,9 @@ public final class WebMDemuxer: AudioDemuxer {
                 defaultPacketDuration: nil,
                 duration: durationTicks.map { $0 * Double(timestampScale) / 1_000_000_000 }
             )
+            guard info.isWithinLimits else { throw DemuxError.corrupt("a track of \(info.channels) channels") }
+            trackNumber = number
+            found = info
         }
         guard let found else {
             throw DemuxError.unsupported("no Opus track (found: \(codecsSeen.joined(separator: ", ")))")
@@ -198,7 +204,9 @@ public final class WebMDemuxer: AudioDemuxer {
         // Ticks to 48 kHz samples. With the usual millisecond ticks this is exact to 48 samples only, so the time is
         // snapped to a whole number of packets: YouTube stamps packet k at about 20k + 1 ms.
         let nanos = Double(ticks) * Double(timestampScale)
-        let raw = Int64((nanos * Double(Self.timescale) / 1_000_000_000).rounded())
+        let units = (nanos * Double(Self.timescale) / 1_000_000_000).rounded()
+        guard units.magnitude <= Double(latestMediaTime) else { throw DemuxError.corrupt("a block at \(ticks) ticks") }
+        let raw = Int64(units)
         let length = Int64(samples)
         let time = max(0, (raw + length / 4) / length) * length
         packets.append(AudioPacket(decodeTime: time, duration: samples, data: payload))

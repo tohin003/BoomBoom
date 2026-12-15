@@ -20,7 +20,7 @@ struct SearchScreen: View {
             }
         }
         .background(BoomColor.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .hidesNavigationBar()
         .onAppear {
             if model == nil { model = SearchModel(api: services.api) }
         }
@@ -87,7 +87,12 @@ private struct SearchContent: View {
                     .focused($isFieldFocused)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
+                    #if os(iOS)
                     .textInputAutocapitalization(.never)
+                    #else
+                    // The capsule behind is the field's look; the Mac's default bezel would draw a second box in it.
+                    .textFieldStyle(.plain)
+                    #endif
                     .onSubmit {
                         model.submit()
                     }
@@ -120,7 +125,7 @@ private struct SearchContent: View {
 }
 
 /// Earlier searches, newest first, each removable.
-private struct RecentsList: View {
+struct RecentsList: View {
     let model: SearchModel
 
     var body: some View {
@@ -166,13 +171,14 @@ private struct RecentsList: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel("Remove \(query) from recent searches")
                         }
+                        .hoverHighlight(inset: -8)
                         .listRowInsets(EdgeInsets(top: 0, leading: BoomMetrics.margin, bottom: 0, trailing: 4))
                         .listRowBackground(BoomColor.background)
                         .listRowSeparator(.hidden)
                     }
                 } header: {
                     HStack {
-                        Text("Recent searches")
+                        Text(DeviceText.title("Recent searches"))
                             .font(.system(.headline, weight: .bold))
                             .foregroundStyle(BoomColor.textPrimary)
                         Spacer()
@@ -194,7 +200,7 @@ private struct RecentsList: View {
 }
 
 /// The lines under the field while typing.
-private struct SuggestionsList: View {
+struct SuggestionsList: View {
     let model: SearchModel
 
     var body: some View {
@@ -264,6 +270,7 @@ private struct QuerySuggestionRow: View {
             .padding(.trailing, 4)
             .accessibilityLabel("Use \(query.text)")
         }
+        .hoverHighlight(inset: BoomMetrics.margin - 8)
     }
 
     /// The typed part plain, the completion bold.
@@ -279,7 +286,7 @@ private struct QuerySuggestionRow: View {
 }
 
 /// Results: the filter pills, "Showing results for …", then the shelves or the filtered list.
-private struct ResultsView: View {
+struct ResultsView: View {
     let model: SearchModel
 
     private static let filters: [SearchFilter] = [
@@ -290,7 +297,7 @@ private struct ResultsView: View {
         let results = model.results
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                PageStack(alignment: .leading) {
                     ChipBar(Self.filters, selection: results.filter, title: \.title) { filter in
                         model.select(filter)
                         proxy.scrollTo("results-top", anchor: .top)
@@ -311,7 +318,12 @@ private struct ResultsView: View {
                         if let corrected = page.correctedQuery {
                             CorrectionLine(corrected: corrected)
                         }
+                        #if os(macOS)
+                        // A list that grows as it is scrolled: its rows are made as they come.
+                        LazyVStack(alignment: .leading, spacing: 0) { filtered }
+                        #else
                         filtered
+                        #endif
                     }
                 }
                 .padding(.bottom, 24)

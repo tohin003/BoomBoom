@@ -21,19 +21,19 @@ public struct ItemMenu: View {
 
     public var body: some View {
         Section {
-            Button("Play next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+            Button(DeviceText.title("Play next"), systemImage: "text.line.first.and.arrowtriangle.forward") {
                 actions.enqueue(item, next: true)
             }
-            Button("Add to queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+            Button(DeviceText.title("Add to queue"), systemImage: "text.line.last.and.arrowtriangle.forward") {
                 actions.enqueue(item, next: false)
             }
-            Button("Start radio", systemImage: "dot.radiowaves.left.and.right") {
+            Button(DeviceText.title("Start radio"), systemImage: "dot.radiowaves.left.and.right") {
                 actions.startRadio(item)
             }
         }
         Section {
             if item.song != nil || isAlbumOrPlaylist {
-                Button("Save to playlist", systemImage: "text.badge.plus") {
+                Button(DeviceText.title("Save to playlist"), systemImage: "text.badge.plus") {
                     let item = item
                     let actions = actions
                     let navigator = navigator
@@ -50,17 +50,17 @@ public struct ItemMenu: View {
         }
         Section {
             if let album = albumRef, let id = album.id {
-                Button("Go to album", systemImage: "square.stack") {
+                Button(DeviceText.title("Go to album"), systemImage: "square.stack") {
                     navigator.open(BrowseEndpoint(browseId: id, pageType: .album))
                 }
             }
             let artists = linkedArtists
             if artists.count == 1, let artist = artists.first, let id = artist.id {
-                Button("Go to artist", systemImage: "person") {
+                Button(DeviceText.title("Go to artist"), systemImage: "person") {
                     navigator.open(BrowseEndpoint(browseId: id, pageType: .artist))
                 }
             } else if artists.count > 1 {
-                Menu("Go to artist", systemImage: "person") {
+                Menu(DeviceText.title("Go to artist"), systemImage: "person") {
                     ForEach(artists, id: \.self) { artist in
                         Button(artist.name) {
                             if let id = artist.id { navigator.open(BrowseEndpoint(browseId: id, pageType: .artist)) }
@@ -93,12 +93,12 @@ public struct ItemMenu: View {
             case nil:
                 Button("Download", systemImage: "arrow.down.circle") { downloads.download(song) }
             case .failed:
-                Button("Try the download again", systemImage: "arrow.clockwise") { downloads.download(song) }
-                Button("Remove download", systemImage: "trash", role: .destructive) {
+                Button(DeviceText.title("Try the download again"), systemImage: "arrow.clockwise") { downloads.download(song) }
+                Button(DeviceText.title("Remove download"), systemImage: "trash", role: .destructive) {
                     services.listening.removeDownloads([song.videoId])
                 }
             case .waiting, .downloading, .downloaded:
-                Button("Remove download", systemImage: "trash", role: .destructive) {
+                Button(DeviceText.title("Remove download"), systemImage: "trash", role: .destructive) {
                     services.listening.removeDownloads([song.videoId])
                 }
             }
@@ -117,9 +117,9 @@ public struct ItemMenu: View {
         let collector = DownloadCollector.shared
         let id = DownloadCollector.key(id)
         if collector.isCollecting(id) {
-            Button("Stop downloading", systemImage: "xmark.circle") { collector.cancel(id) }
+            Button(DeviceText.title("Stop downloading"), systemImage: "xmark.circle") { collector.cancel(id) }
         } else if downloads.collections.contains(where: { $0.id == id }) {
-            Button("Remove download", systemImage: "trash", role: .destructive) {
+            Button(DeviceText.title("Remove download"), systemImage: "trash", role: .destructive) {
                 downloads.removeCollection(id)
             }
         } else {
@@ -147,7 +147,7 @@ public struct ItemMenu: View {
         let isCurrent = services.player.current?.videoId == song.videoId
         let status = isCurrent ? services.player.likeStatus : (likeOverride?.wrappedValue ?? song.likeStatus)
         let liked = status == .like
-        Button(liked ? "Remove like" : "Like", systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup") {
+        Button(liked ? DeviceText.title("Remove like") : "Like", systemImage: liked ? "hand.thumbsup.fill" : "hand.thumbsup") {
             // A rating needs an account: signed out, it would only flip and silently flip back.
             guard services.session.isSignedIn else { return navigator.signIn() }
             let newStatus: LikeStatus = liked ? .indifferent : .like
@@ -209,7 +209,7 @@ public struct ItemMoreButton: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 17, weight: .semibold))
-                .rotationEffect(.degrees(90))
+                .moreGlyphTurn()
                 .foregroundStyle(BoomColor.textSecondary)
                 .frame(width: BoomMetrics.minimumTarget, height: BoomMetrics.minimumTarget)
                 .contentShape(Rectangle())
@@ -219,6 +219,15 @@ public struct ItemMoreButton: View {
 }
 
 extension View {
+    /// The ellipsis of a "more" menu: upright on the iPhone, across on the Mac as the Mac's own apps draw it.
+    public func moreGlyphTurn() -> some View {
+        #if os(iOS)
+        rotationEffect(.degrees(90))
+        #else
+        self
+        #endif
+    }
+
     /// Long press shows `ItemMenu` for the item.
     public func itemContextMenu(_ item: MusicItem, likeOverride: Binding<LikeStatus?>? = nil) -> some View {
         contextMenu {

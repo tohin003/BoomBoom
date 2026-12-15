@@ -30,12 +30,15 @@ public protocol PlaybackEngine: AnyObject {
     /// The songs that follow the next one, nearest first, so their audio can be fetched ahead. With the screen
     /// locked the hidden tab may be slowed down or stopped; what is already in hand keeps playing regardless.
     func fetchAhead(_ songs: [Song])
+    /// The player's own loudness, 0...1, on top of the system's.
+    func setVolume(_ volume: Float)
 }
 
 extension PlaybackEngine {
     public var formatDescription: String? { nil }
     public var outputDescription: String? { nil }
     public func fetchAhead(_ songs: [Song]) {}
+    public func setVolume(_ volume: Float) {}
 }
 
 public enum EngineState: Sendable, Equatable {

@@ -223,7 +223,8 @@ public struct MessageView: View {
                 .font(.system(size: 36))
                 .foregroundStyle(BoomColor.textTertiary)
                 .accessibilityHidden(true)
-            Text(title)
+            // A heading: title case on the Mac, as written on the iPhone.
+            Text(DeviceText.title(title))
                 .font(.system(.title3, weight: .semibold))
                 .foregroundStyle(BoomColor.textPrimary)
                 .multilineTextAlignment(.center)

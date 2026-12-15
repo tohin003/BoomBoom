@@ -75,6 +75,9 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
     public var libraryTokens: LibraryTokens?
     /// False for greyed-out entries that cannot play.
     public var isAvailable: Bool
+    /// For a song (`.song`): the music video the service links to it, when its answer says. Nil otherwise, and for a
+    /// video, which is its own picture.
+    public var videoVersion: VideoVersion?
 
     public init(
         videoId: String,
@@ -89,7 +92,8 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
         likeStatus: LikeStatus? = nil,
         setVideoId: String? = nil,
         libraryTokens: LibraryTokens? = nil,
-        isAvailable: Bool = true
+        isAvailable: Bool = true,
+        videoVersion: VideoVersion? = nil
     ) {
         self.videoId = videoId
         self.title = title
@@ -104,6 +108,7 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
         self.setVideoId = setVideoId
         self.libraryTokens = libraryTokens
         self.isAvailable = isAvailable
+        self.videoVersion = videoVersion
     }
 
     /// "Artist A, Artist B & Artist C".
@@ -114,6 +119,45 @@ public struct Song: Codable, Hashable, Sendable, Identifiable {
         case 1: return names[0]
         default: return names.dropLast().joined(separator: ", ") + " & " + names[names.count - 1]
         }
+    }
+}
+
+/// A song's music video as the service links them ("Song / Video" in its player), and how the two line up: a music
+/// video often runs longer (an intro, a scene without music), so the same moment of the music sits at different times
+/// in each.
+public struct VideoVersion: Codable, Hashable, Sendable {
+    /// A stretch where the song and the video play the same music.
+    public struct Segment: Codable, Hashable, Sendable {
+        /// Where the stretch starts in the song, and in the video, and how long it lasts, in seconds.
+        public var songStart: TimeInterval
+        public var videoStart: TimeInterval
+        public var duration: TimeInterval
+
+        public init(songStart: TimeInterval, videoStart: TimeInterval, duration: TimeInterval) {
+            self.songStart = songStart
+            self.videoStart = videoStart
+            self.duration = duration
+        }
+    }
+
+    /// The music video's own id.
+    public var videoId: String
+    /// In song order. Empty when the service gave no map and the two last as long as each other (to the second): they
+    /// then run in step from the start. Without a map and with lengths that differ there is no video version.
+    public var segments: [Segment]
+
+    public init(videoId: String, segments: [Segment] = []) {
+        self.videoId = videoId
+        self.segments = segments
+    }
+
+    /// The moment of the video that plays the music heard `songTime` seconds into the song; nil where the video has
+    /// no such moment.
+    public func videoTime(atSongTime songTime: TimeInterval) -> TimeInterval? {
+        guard !segments.isEmpty else { return songTime }
+        guard let segment = segments.first(where: { songTime >= $0.songStart && songTime < $0.songStart + $0.duration })
+        else { return nil }
+        return segment.videoStart + (songTime - segment.songStart)
     }
 }
 

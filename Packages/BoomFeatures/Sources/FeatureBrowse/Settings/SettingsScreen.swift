@@ -3,6 +3,12 @@ import BoomModels
 import BoomPlayer
 import SwiftUI
 
+/// A section of settings the app hands in from outside this package.
+struct SettingsExtra {
+    let title: String
+    let rows: AnyView
+}
+
 /// What the listener is asked to confirm.
 private enum SettingsConfirmation: Identifiable {
     case clearSongs
@@ -19,27 +25,46 @@ struct SettingsScreen: View {
     @State private var expiry: Date?
     @State private var remindersRefused = false
     @State private var hasLog = false
+    /// A section the app adds after Playback (the Mac's notch).
+    var extra: SettingsExtra?
 
     var body: some View {
-        List {
+        sections {
             AccountsSection()
             playbackSection
+            if let extra {
+                Section {
+                    extra.rows
+                } header: {
+                    header(extra.title)
+                }
+                .listRowBackground(BoomColor.surface)
+            }
             downloadsSection
             storageSection
             aboutSection
         }
-        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(BoomColor.background.ignoresSafeArea())
         .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(BoomColor.background, for: .navigationBar)
+        .largeTitle()
+        .navigationBarBackground(BoomColor.background)
         .task {
             expiry = BuildExpiry.expirationDate()
             remindersRefused = await BuildExpiryReminder.isRefused()
             hasLog = FileManager.default.fileExists(atPath: BoomTrace.fileURL.path)
             await services.cache.refresh()
         }
+    }
+
+    /// The iPhone's grouped list; on the Mac, the grouped form System Settings uses.
+    @ViewBuilder
+    private func sections(@ViewBuilder _ content: () -> some View) -> some View {
+        #if os(iOS)
+        List(content: content).listStyle(.insetGrouped)
+        #else
+        Form(content: content).formStyle(.grouped)
+        #endif
     }
 
     /// Whether the listener is being asked about `kind`. Each question is attached to the button that raises it,
@@ -70,9 +95,16 @@ struct SettingsScreen: View {
                         .font(BoomFont.itemSubtitle)
                         .foregroundStyle(
                             services.equalizer.settings.isEnabled ? BoomColor.accent : BoomColor.textSecondary)
+                    #if os(macOS)
+                    // On the Mac the equaliser opens in a window of its own, not as a page.
+                    Image(systemName: "macwindow")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(BoomColor.textTertiary)
+                    #else
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(BoomColor.textTertiary)
+                    #endif
                 }
                 .contentShape(Rectangle())
             }
@@ -121,7 +153,7 @@ struct SettingsScreen: View {
                 }
             }
         }
-        return Menu {
+        let menu = Menu {
             Button {
                 equalizer.setEnabled(false)
             } label: {
@@ -131,13 +163,16 @@ struct SettingsScreen: View {
                 Section("Favourites") { ForEach(favourites) { choice($0) } }
             }
             if !own.isEmpty {
-                Section("Your presets") { ForEach(own) { choice($0) } }
+                Section(DeviceText.title("Your presets")) { ForEach(own) { choice($0) } }
             }
             Section("Presets") { ForEach(builtIn) { choice($0) } }
             Section {
-                Button("Open the equaliser", systemImage: "slider.vertical.3") { navigator.openEqualizer() }
+                Button(DeviceText.title("Open the equaliser"), systemImage: "slider.vertical.3") { navigator.openEqualizer() }
             }
         } label: {
+            #if os(macOS)
+            Text(isOn ? (selected?.name ?? "Custom") : "Off")
+            #else
             HStack {
                 Text("Sound preset")
                     .font(BoomFont.itemTitle)
@@ -152,10 +187,28 @@ struct SettingsScreen: View {
                     .foregroundStyle(BoomColor.textTertiary)
             }
             .contentShape(Rectangle())
+            #endif
+        }
+        #if os(macOS)
+        // The form's own row: the name on the left, a pop-up button with the preset on the right.
+        return LabeledContent {
+            menu
+                .menuStyle(.automatic)
+                .buttonStyle(.automatic)
+                .menuIndicator(.automatic)
+                .fixedSize()
+        } label: {
+            Text("Sound preset")
+                .font(BoomFont.itemTitle)
+                .foregroundStyle(BoomColor.textPrimary)
         }
         .accessibilityIdentifier("settings.preset")
-        .accessibilityLabel("Sound preset")
-        .accessibilityValue(isOn ? (selected?.name ?? "Custom") : "Off")
+        #else
+        return menu
+            .accessibilityIdentifier("settings.preset")
+            .accessibilityLabel("Sound preset")
+            .accessibilityValue(isOn ? (selected?.name ?? "Custom") : "Off")
+        #endif
     }
 
     // MARK: Downloads
@@ -178,7 +231,8 @@ struct SettingsScreen: View {
             Toggle(isOn: Binding(
                 get: { downloads.isMobileDataAllowed }, set: { downloads.isMobileDataAllowed = $0 })
             ) {
-                titleWithNote("Download over mobile data", "Off: downloads wait for Wi-Fi.")
+                titleWithNote(
+                    "Download \(DeviceText.overMeteredNetwork)", "Off: downloads wait for \(DeviceText.freeNetwork).")
             }
             .tint(BoomColor.accent)
             .accessibilityIdentifier("settings.downloadsMobileData")
@@ -203,18 +257,18 @@ struct SettingsScreen: View {
             }
             .font(BoomFont.itemTitle)
             .pickerStyle(.menu)
-            Button("Empty the cache", role: .destructive) { confirmation = .clearSongs }
+            Button(DeviceText.title("Empty the cache"), role: .destructive) { confirmation = .clearSongs }
                 .font(BoomFont.itemTitle)
                 .disabled(cache.songCount == 0 && cache.usedBytes == 0)
                 .confirmationDialog("Empty the song cache?", isPresented: isAsking(.clearSongs), titleVisibility: .visible) {
-                    Button("Empty the cache", role: .destructive) {
+                    Button(DeviceText.title("Empty the cache"), role: .destructive) {
                         Task { await services.cache.clear() }
                     }
                 } message: {
                     Text("Songs start a little slower and need a connection until they are played again.")
                 }
         } header: {
-            header("Automatic song cache")
+            header(DeviceText.title("Automatic song cache"))
         } footer: {
             Text("BoomBoom keeps every song it fetches by itself: the ones you played and the next few in your "
                 + "queue. They then start at once, use no data the next time and play without a connection. "
@@ -262,12 +316,12 @@ struct SettingsScreen: View {
             }
             if hasLog {
                 ShareLink(item: BoomTrace.fileURL) {
-                    Label("Share diagnostic log", systemImage: "square.and.arrow.up")
+                    Label(DeviceText.title("Share diagnostic log"), systemImage: "square.and.arrow.up")
                         .font(BoomFont.itemTitle)
                         .foregroundStyle(BoomColor.textPrimary)
                 }
             } else {
-                Label("Share diagnostic log", systemImage: "square.and.arrow.up")
+                Label(DeviceText.title("Share diagnostic log"), systemImage: "square.and.arrow.up")
                     .font(BoomFont.itemTitle)
                     .foregroundStyle(BoomColor.textTertiary)
             }

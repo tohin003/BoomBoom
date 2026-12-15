@@ -13,14 +13,17 @@ public enum BoomTrace {
     private nonisolated(unsafe) static var handle: FileHandle?
     private nonisolated(unsafe) static var written = 0
 
-    /// On the phone: the app's Documents folder. On a Mac (tests): the temporary folder.
+    /// On the phone: the app's Documents folder. On a Mac: the temporary folder, which every app of the user shares
+    /// (even a test launch with its own home folder), so the name carries the app's identifier and a test build
+    /// never writes into the real app's record.
     public static let fileURL: URL = {
         #if os(iOS)
         let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        #else
-        let folder = FileManager.default.temporaryDirectory
-        #endif
         return folder.appending(path: "boom-trace.log")
+        #else
+        let app = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+        return FileManager.default.temporaryDirectory.appending(path: "boom-trace-\(app).log")
+        #endif
     }()
 
     /// Notes are few (a handful per song), so the text is built where it is noted.

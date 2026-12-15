@@ -2,7 +2,9 @@ import BoomDesign
 import BoomModels
 import BoomPlayer
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// The "Up next" tab: the whole queue, the playing entry marked, drag handles to reorder, swipe to remove.
 struct UpNextView: View {
@@ -22,14 +24,21 @@ struct UpNextView: View {
         }
     }
 
+    #if os(macOS)
+    /// The Mac's Clear is a small button, so the row no longer spaces the two blocks apart by itself.
+    private let headerSpacing: CGFloat = 10
+    #else
+    private let headerSpacing: CGFloat = 2
+    #endif
+
     private func header(_ player: PlayerStore) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: headerSpacing) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Playing from")
                         .font(BoomFont.caption)
                         .foregroundStyle(BoomColor.textTertiary)
-                    Text(player.source?.title ?? "Your queue")
+                    Text(player.source?.title ?? DeviceText.title("Your queue"))
                         .font(BoomFont.itemTitle)
                         .foregroundStyle(BoomColor.textPrimary)
                         .lineLimit(1)
@@ -37,6 +46,13 @@ struct UpNextView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 if !player.upNext.isEmpty {
+                    #if os(macOS)
+                    // A small push button, as in the Mac's own side panels.
+                    Button("Clear") { withAnimation { player.clearUpNext() } }
+                        .controlSize(.small)
+                        .accessibilityLabel("Clear up next")
+                        .help("Clear Up Next")
+                    #else
                     Button("Clear") { withAnimation { player.clearUpNext() } }
                         .font(BoomFont.button)
                         .foregroundStyle(BoomColor.textPrimary)
@@ -45,6 +61,7 @@ struct UpNextView: View {
                         .background(BoomColor.chip, in: Capsule())
                         .frame(minHeight: BoomMetrics.minimumTarget)
                         .accessibilityLabel("Clear up next")
+                    #endif
                 }
             }
             Toggle(isOn: Binding(get: { player.isAutoplayEnabled }, set: { player.isAutoplayEnabled = $0 })) {
@@ -58,6 +75,9 @@ struct UpNextView: View {
                 }
             }
             .tint(BoomColor.accent)
+            #if os(macOS)
+            .toggleStyle(SwitchRowToggleStyle())
+            #endif
             .frame(minHeight: BoomMetrics.minimumTarget)
         }
         .padding(.horizontal, BoomMetrics.margin)
@@ -120,6 +140,7 @@ private struct CurrentBars: View {
     }
 }
 
+#if os(iOS)
 /// The queue as a UIKit list: real drag handles, swipe actions, and smooth with hundreds of entries.
 private struct QueueList: UIViewRepresentable {
     let services: AppServices
@@ -303,3 +324,58 @@ private struct QueueList: UIViewRepresentable {
         }
     }
 }
+#elseif os(macOS)
+/// The queue as a Mac list: drag a row to reorder it, double click (or Return) plays it, a right click offers the
+/// iPhone's menu, Delete removes the selected song. The list makes rows only as they scroll into view.
+private struct QueueList: View {
+    let services: AppServices
+    let entries: [QueueEntry]
+    let currentID: UUID?
+
+    @State private var selection: UUID?
+    @State private var hasScrolled = false
+
+    var body: some View {
+        let player = services.player
+        let currentIndex = entries.firstIndex { $0.id == currentID }
+        ScrollViewReader { proxy in
+            List(selection: $selection) {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    QueueRow(
+                        song: entry.song, isCurrent: entry.id == currentID,
+                        isPast: currentIndex.map { index < $0 } ?? false, player: player)
+                        .listRowInsets(EdgeInsets(top: 4, leading: BoomMetrics.margin, bottom: 4, trailing: BoomMetrics.margin))
+                        .listRowSeparator(.hidden)
+                }
+                .onMove { player.moveQueue(fromOffsets: $0, toOffset: $1) }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .contextMenu(forSelectionType: UUID.self) { ids in
+                if ids.count == 1, let id = ids.first, id != currentID {
+                    Button(DeviceText.title("Play now"), systemImage: "play") { player.jump(to: id) }
+                    Button(DeviceText.title("Play next"), systemImage: "text.line.first.and.arrowtriangle.forward") {
+                        guard let target = player.currentIndex,
+                              let source = player.queue.firstIndex(where: { $0.id == id }) else { return }
+                        player.moveQueue(fromOffsets: IndexSet(integer: source), toOffset: target + 1)
+                    }
+                    Button(DeviceText.title("Remove from queue"), systemImage: "minus.circle", role: .destructive) {
+                        player.removeFromQueue([id])
+                    }
+                }
+            } primaryAction: { ids in
+                if ids.count == 1, let id = ids.first, id != currentID { player.jump(to: id) }
+            }
+            .onDeleteCommand {
+                if let selection, selection != currentID { player.removeFromQueue([selection]) }
+            }
+            // Once, when the playing entry is first among the rows: the list opens on it.
+            .task(id: currentID == nil) {
+                guard let currentID, !hasScrolled else { return }
+                hasScrolled = true
+                proxy.scrollTo(currentID, anchor: .top)
+            }
+        }
+    }
+}
+#endif

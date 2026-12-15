@@ -12,9 +12,38 @@ extension Parse {
         case "musicMultiRowListItemRenderer": return multiRowItem(renderer).map(MusicItem.song)
         case "playlistPanelVideoRenderer": return panelSong(renderer).map(MusicItem.song)
         case "playlistPanelVideoWrapperRenderer":
-            return panelSong(renderer["primaryRenderer", "playlistPanelVideoRenderer"]).map(MusicItem.song)
+            guard var song = panelSong(renderer["primaryRenderer", "playlistPanelVideoRenderer"]) else { return nil }
+            if song.kind == .song { song.videoVersion = videoVersion(ofWrapper: renderer) }
+            return .song(song)
         default: return nil
         }
+    }
+
+    /// A queue row that wraps a song together with its music video (the service's "Song / Video" pair): the video's
+    /// id and the map of where the same music sits in each.
+    static func videoVersion(ofWrapper wrapper: JSON) -> VideoVersion? {
+        let counterpart = wrapper["counterpart", 0]
+        let video = counterpart["counterpartRenderer", "playlistPanelVideoRenderer"]
+        guard let videoId = video["videoId"].text ?? video["navigationEndpoint", "watchEndpoint", "videoId"].text
+        else { return nil }
+        let segments = counterpart["segmentMap", "segment"].array.compactMap { segment -> VideoVersion.Segment? in
+            guard let song = segment["primaryVideoStartTimeMilliseconds"].double,
+                  let video = segment["counterpartVideoStartTimeMilliseconds"].double,
+                  let length = segment["durationMilliseconds"].double,
+                  [song, video, length].allSatisfy(\.isFinite), song >= 0, video >= 0, length > 0
+            else { return nil }
+            return VideoVersion.Segment(songStart: song / 1000, videoStart: video / 1000, duration: length / 1000)
+        }
+        guard segments.isEmpty else {
+            return VideoVersion(videoId: videoId, segments: segments.sorted { $0.songStart < $1.songStart })
+        }
+        // Without a map only the two lengths are known, in whole seconds. The two are taken to run in step only when
+        // they agree to about a second; otherwise where the same music sits in the video is unknown.
+        guard let songLength = duration(wrapper["primaryRenderer", "playlistPanelVideoRenderer", "lengthText"].runsText),
+              let videoLength = duration(video["lengthText"].runsText),
+              abs(songLength - videoLength) <= 1
+        else { return nil }
+        return VideoVersion(videoId: videoId)
     }
 
     // MARK: List rows

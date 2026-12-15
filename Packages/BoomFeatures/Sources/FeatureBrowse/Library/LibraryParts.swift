@@ -87,7 +87,7 @@ struct SignedOutView: View {
                     .foregroundStyle(BoomColor.textSecondary)
                     .multilineTextAlignment(.center)
             }
-            Button("Sign in") { navigator.signIn() }
+            Button(DeviceText.title("Sign in")) { navigator.signIn() }
                 .buttonStyle(FilledPillButtonStyle())
         }
         .padding(32)
@@ -145,6 +145,7 @@ struct PinnedRow: View {
         .accessibilityHint(kind == .newPlaylist ? "Opens a form" : "Opens")
         .padding(.horizontal, inset)
         .frame(minHeight: BoomMetrics.rowCover + 8)
+        .hoverHighlight(inset: max(0, inset - 8))
     }
 
     private var title: String {
@@ -221,7 +222,7 @@ struct OwnPlaylistRow: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 17, weight: .semibold))
-                    .rotationEffect(.degrees(90))
+                    .moreGlyphTurn()
                     .foregroundStyle(BoomColor.textSecondary)
                     .frame(width: BoomMetrics.minimumTarget, height: BoomMetrics.minimumTarget)
                     .contentShape(Rectangle())
@@ -231,6 +232,7 @@ struct OwnPlaylistRow: View {
         }
         .padding(.horizontal, inset)
         .frame(minHeight: BoomMetrics.rowCover + 8)
+        .hoverHighlight(inset: max(0, inset - 8))
         .contextMenu {
             OwnPlaylistMenu(playlist: playlist, onEdit: onEdit, onDelete: onDelete)
         }

@@ -402,6 +402,98 @@ struct PageFixtureTests {
         #expect(queue.songs.allSatisfy { $0.playsText.map { !$0.contains("like") } ?? true })
     }
 
+    /// Which queued things have a video. Its rows are recorded answers (a song, and its music video as the service
+    /// lists it); the service pairs the two in a wrapper row only for signed-in sessions, which cannot be recorded
+    /// here, so that wrapper is built in the shape the service sends (ytmusicapi reads the same), with made-up times.
+    @Test func videoVersions() throws {
+        let queue = try #require(Parse.watchQueue(
+            try fixture("watch_video_version"), requested: WatchEndpoint(videoId: "J7p4bzqLvCw")))
+        #expect(queue.songs.map(\.videoId) == ["J7p4bzqLvCw", "3_g2un5M350", "4NRXx6U8ABQ"])
+        #expect(queue.currentIndex == 0)
+
+        // A song with a music video: the video's id and where the same music sits in each.
+        let song = queue.songs[0]
+        #expect(song.kind == .song)
+        #expect(song.title == "Blinding Lights")
+        let version = try #require(song.videoVersion)
+        #expect(version.videoId == "4NRXx6U8ABQ")
+        #expect(version.segments == [
+            VideoVersion.Segment(songStart: 0, videoStart: 9, duration: 120),
+            VideoVersion.Segment(songStart: 120, videoStart: 140, duration: 80),
+        ])
+        #expect(version.videoTime(atSongTime: 5) == 14)
+        #expect(version.videoTime(atSongTime: 130) == 150)
+        #expect(version.videoTime(atSongTime: 250) == nil)
+
+        // A song the service lists alone has no video; a music video is its own picture.
+        #expect(queue.songs[1].kind == .song)
+        #expect(queue.songs[1].videoVersion == nil)
+        #expect(queue.songs[2].kind == .video)
+        #expect(queue.songs[2].videoVersion == nil)
+    }
+
+    @Test func videoVersionWithoutAMapRunsInStep() {
+        let version = VideoVersion(videoId: "x")
+        #expect(version.videoTime(atSongTime: 42) == 42)
+    }
+
+    /// The saved answer's wrapper row (the song and its music video), with the video's side changed by `change`.
+    private func savedWrapper(_ change: (inout JSON) -> Void) throws -> JSON {
+        var wrapper = try fixture("watch_video_version")[
+            "contents", "singleColumnMusicWatchNextResultsRenderer", "tabbedRenderer", "watchNextTabbedResultsRenderer",
+            "tabs", 0, "tabRenderer", "content", "musicQueueRenderer", "content", "playlistPanelRenderer", "contents", 0,
+            "playlistPanelVideoWrapperRenderer"]
+        var counterpart = wrapper["counterpart", 0]
+        change(&counterpart)
+        wrapper.set("counterpart", [counterpart])
+        return wrapper
+    }
+
+    private func setVideoLength(_ text: String?, in counterpart: inout JSON) {
+        var video = counterpart["counterpartRenderer", "playlistPanelVideoRenderer"]
+        video.set("lengthText", text.map { ["runs": [["text": JSON($0)]]] } ?? nil)
+        counterpart.set("counterpartRenderer", ["playlistPanelVideoRenderer": video])
+    }
+
+    /// Without a map the parser knows only the two lengths, in whole seconds: "3:22" for the song and "4:23" for its
+    /// video in the saved answer. The video is offered only when they agree to about a second; otherwise where the
+    /// same music sits in it is unknown (an intro, a longer cut), and there is no switch.
+    @Test func aVideoVersionWithoutAMapNeedsTheSameLength() throws {
+        #expect(Parse.videoVersion(ofWrapper: try savedWrapper { _ in })?.segments.count == 2)
+        #expect(Parse.videoVersion(ofWrapper: try savedWrapper { $0.set("segmentMap", nil) }) == nil)
+        let sameLength = try savedWrapper { counterpart in
+            counterpart.set("segmentMap", nil)
+            setVideoLength("3:23", in: &counterpart)
+        }
+        #expect(Parse.videoVersion(ofWrapper: sameLength) == VideoVersion(videoId: "4NRXx6U8ABQ"))
+        let noLength = try savedWrapper { counterpart in
+            counterpart.set("segmentMap", nil)
+            setVideoLength(nil, in: &counterpart)
+        }
+        #expect(Parse.videoVersion(ofWrapper: noLength) == nil)
+        // A map whose every stretch is nonsense is no map.
+        let brokenMap = try savedWrapper { counterpart in
+            counterpart.set("segmentMap", ["segment": [["primaryVideoStartTimeMilliseconds": "nan"]]])
+        }
+        #expect(Parse.videoVersion(ofWrapper: brokenMap) == nil)
+    }
+
+    /// A map with nonsense in it keeps only the stretches that make sense.
+    @Test func videoVersionIgnoresBrokenStretches() throws {
+        let wrapper = try JSON(data: Data("""
+            {"counterpart": [{"counterpartRenderer": {"playlistPanelVideoRenderer": {"videoId": "v"}},
+              "segmentMap": {"segment": [
+                {"primaryVideoStartTimeMilliseconds": "nan", "counterpartVideoStartTimeMilliseconds": "0", "durationMilliseconds": "5"},
+                {"primaryVideoStartTimeMilliseconds": "1000", "counterpartVideoStartTimeMilliseconds": "-4", "durationMilliseconds": "5"},
+                {"primaryVideoStartTimeMilliseconds": "2000", "counterpartVideoStartTimeMilliseconds": "3000", "durationMilliseconds": "0"},
+                {"primaryVideoStartTimeMilliseconds": "4000", "counterpartVideoStartTimeMilliseconds": "6000", "durationMilliseconds": "1000"}
+              ]}}]}
+            """.utf8))
+        let version = try #require(Parse.videoVersion(ofWrapper: wrapper))
+        #expect(version == VideoVersion(videoId: "v", segments: [.init(songStart: 4, videoStart: 6, duration: 1)]))
+        #expect(Parse.videoVersion(ofWrapper: try JSON(data: Data("{}".utf8))) == nil)
+    }
+
     /// The lyrics in the test file are placeholder lines (no song's words are kept in the repository); the shape of
     /// the answer is the real one.
     @Test func lyrics() throws {

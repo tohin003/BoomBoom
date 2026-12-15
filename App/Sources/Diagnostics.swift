@@ -1,12 +1,15 @@
 import BoomModels
 import BoomPlayer
+import FeatureBrowse
 import Foundation
 
 /// For checking the engine from the command line, on a simulator or the iPhone:
 ///   -BoomPlay <videoId>   plays that song as soon as the app is up
+///   -BoomPlayList <playlistId>   plays that list (an album's OLAK… id, a playlist's) from its first song
 ///   -BoomTrace 1          prints one line a second about what the player is doing
 ///   -BoomSilent 1         goes through the whole audio chain without making a sound
 ///   -BoomShow player|equalizer   opens that screen a few seconds in (see RootView)
+///   -BoomStart <screen>  opens the app onto that screen (see `launchStart`)
 ///   -BoomEval64 <base64>  evaluates that JavaScript expression in the hidden tab and prints the answer ("BOOM eval"),
 ///                         -BoomEvalAfter <seconds> after launch (12 by default) and again every ten seconds
 ///   -BoomSoundTest 1      with -BoomPlay: plays the same ten seconds of the song under several sound settings and
@@ -21,13 +24,21 @@ final class Diagnostics {
 
     init?(runtime: BoomRuntime) {
         let defaults = UserDefaults.standard
+        // A silent run is silent whatever else is on the command line, before anything can play.
+        if defaults.bool(forKey: "BoomSilent") {
+            runtime.engine.setOutputVolume(0)
+            print("BOOM silent output=\(runtime.engine.outputVolume)")
+        }
         let videoId = defaults.string(forKey: "BoomPlay")
-        guard videoId != nil || defaults.bool(forKey: "BoomTrace") || defaults.string(forKey: "BoomEval64") != nil
+        let playlistId = defaults.string(forKey: "BoomPlayList")
+        guard videoId != nil || playlistId != nil || defaults.bool(forKey: "BoomTrace")
+            || defaults.string(forKey: "BoomEval64") != nil
         else { return nil }
         let player = runtime.services.player
-        if defaults.bool(forKey: "BoomSilent") { runtime.engine.setOutputVolume(0) }
         if let videoId {
             player.play(Song(videoId: videoId, title: "Diagnostics \(videoId)"))
+        } else if let playlistId {
+            player.play(WatchEndpoint(playlistId: playlistId))
         }
         if videoId != nil, defaults.bool(forKey: "BoomSoundTest") { soundTest = Task { await Self.runSoundTest(runtime) } }
         if let encoded = defaults.string(forKey: "BoomEval64"), let data = Data(base64Encoded: encoded),
@@ -133,5 +144,47 @@ final class Diagnostics {
         }
         engine.apply(runtime.services.equalizer.settings)
         print("BOOM sound test done")
+    }
+}
+
+extension Diagnostics {
+    /// Diagnostic launches can open straight onto a screen: -BoomStart explore | library | settings | charts |
+    /// moods | downloads | top | search:<words> | suggest:<words> | album:<id> | artist:<id> | playlist:<id>, and on
+    /// the Mac history.
+    /// Without it, Home.
+    static var launchStart: BrowseStart {
+        guard let spec = UserDefaults.standard.string(forKey: "BoomStart") else { return .tab(.home) }
+        let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
+        let value = parts.count > 1 ? parts[1] : ""
+        switch parts[0] {
+        case "explore": return .tab(.explore)
+        case "library": return .tab(.library)
+        case "settings": return .settings
+        case "charts": return .charts
+        case "moods": return .moods
+        case "downloads": return .downloads
+        case "top": return .topSongs
+        #if os(macOS)
+        case "history": return .history
+        #endif
+        case "search": return .search(value.isEmpty ? nil : value)
+        case "suggest": return .search(value.isEmpty ? nil : value, submitted: false)
+        case "album": return .page(BrowseEndpoint(browseId: value, pageType: .album))
+        case "artist": return .page(BrowseEndpoint(browseId: value, pageType: .artist))
+        case "playlist": return .page(BrowseEndpoint(browseId: value, pageType: .playlist))
+        default: return .tab(.home)
+        }
+    }
+
+    /// How long a diagnostic launch waits before -BoomShow opens its screen: -BoomShowAfter <seconds>, 6 by default.
+    static var showDelay: Duration {
+        .seconds(UserDefaults.standard.double(forKey: "BoomShowAfter").clamped(to: 0...60, or: 6))
+    }
+}
+
+private extension Double {
+    /// The value kept inside `range`, or `fallback` when it is zero (not given).
+    func clamped(to range: ClosedRange<Double>, or fallback: Double) -> Double {
+        self == 0 ? fallback : min(max(self, range.lowerBound), range.upperBound)
     }
 }

@@ -27,7 +27,7 @@ enum DownloadSort: String, CaseIterable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .recent: "Recently added"
+        case .recent: DeviceText.title("Recently added")
         case .title: "Title"
         case .size: "Size"
         }
@@ -105,7 +105,7 @@ enum DownloadsMath {
         case .downloaded:
             return [DownloadSize.text(item.bytes), item.quality ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
         case .waiting:
-            return waitingForWiFi ? "Waiting for Wi-Fi" : "Waiting to download"
+            return waitingForWiFi ? "Waiting for \(DeviceText.freeNetwork)" : "Waiting to download"
         case .downloading(let fraction):
             return "Downloading \(Int((fraction * 100).rounded()))%"
         case .failed(let message):

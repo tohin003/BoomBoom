@@ -12,7 +12,7 @@ public final class BoomRuntime {
     private let broker: StreamBroker
     private let cache: AudioCache
     private let downloads: DownloadLibrary
-    #if canImport(MediaPlayer) && canImport(UIKit)
+    #if canImport(MediaPlayer)
     private let nowPlaying: NowPlayingCenter
     #endif
 
@@ -40,8 +40,11 @@ public final class BoomRuntime {
             downloads: downloadStore,
             listening: ListeningStore(downloads: downloadStore, fileURL: listeningURL),
             playlists: PlaylistIndex(api: api, fileURL: playlistsURL))
-        #if canImport(MediaPlayer) && canImport(UIKit)
+        #if canImport(MediaPlayer)
         nowPlaying = NowPlayingCenter(player: player)
+        #endif
+        #if os(macOS)
+        services.video = VideoStore(engine: engine, player: player)
         #endif
     }
 }

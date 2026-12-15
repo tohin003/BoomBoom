@@ -25,6 +25,9 @@ Quality and accuracy come first. No YouTube or YouTube Music logos, names or art
 | `Packages/BoomFeatures/Sources/FeatureBrowse`, `Gallery/Browse` | The app's frame and the browsing screens; their demo app | browse UI worker |
 | `Packages/BoomFeatures/Sources/FeaturePlayer`, `Gallery/Player` | Mini player, full player, equaliser; their demo app | player UI worker |
 | `App/` | The app target: a thin shell that wires the packages together | lead |
+| `Mac/` | The Mac app target `BoomBoomMac`: its shell (`Mac/Sources`), launch arguments (`MacDiagnostics.swift`), `install.sh` | lead |
+| `Packages/BoomFeatures/Sources/FeatureBrowse/Shell/BrowseWindow.swift`, `FeaturePlayer/Mac*.swift`, `FeaturePlayer/PlayerCommands.swift` | The Mac window, its player bar, side panel, Now Playing and Controls menu | lead |
+| `Packages/BoomMac` | The Mac-only notch light, notch island and menu bar player (`FeatureNotch`), and their demo | lead |
 | `Tools/IconGen`, `App/Resources/Assets.xcassets` | Icon and colour assets | icon worker |
 | `Renewer/`, `scripts/renew.sh` | The Mac menu-bar item that renews the 7-day signing | renewer worker |
 | `project.yml`, every `Package.swift`, `Config/` | Project structure | lead |
@@ -52,6 +55,22 @@ Quality and accuracy come first. No YouTube or YouTube Music logos, names or art
    the songs the service returns for "Up next" (a radio, more of it, autoplay after a list, a queue started from the
    service's own endpoint) keep the service's order, shuffle on or off. Only the listener's own actions change Up next
    after that. The owner asked for this on 7 December 2026.
+
+9. **Test launches of the Mac app never touch the owner's data.** The owner uses the Mac app on this Mac with their
+   own account; test plays once landed in their history. Build test copies under their own app identifier and
+   folder, `xcodebuild ... -derivedDataPath build/dd-<task> BOOM_BUNDLE_ID=io.github.boomboom.<task>`, and launch
+   them with a home folder of their own and no sound:
+   `CFFIXED_USER_HOME="$PWD/build/home-<task>" build/dd-<task>/Build/Products/Debug/BoomBoom.app/Contents/MacOS/BoomBoom -BoomSilent 1 …`
+   (the home folder moves Application Support, WebKit and caches, not preferences: hence the identifier). Before and
+   after, compare `defaults export io.github.tohin003.BoomBoom.mac - | md5` (never print the export) and the
+   modification times in `~/Library/Application Support/BoomBoom/`; if they change, stop and say so. Drive the app
+   with launch arguments, not the pointer or keyboard; capture only its own windows (`screencapture -x -o -l`); keep
+   runs short (the notch light shows on the real screen) and leave nothing running. Never launch a build with the
+   real identifier, such as the one `Mac/install.sh` makes. At the end, `defaults delete io.github.boomboom.<task>.mac`.
+10. **State is explicit.** A lifecycle or mode is one value (an enum, or one optional) that says which state the thing
+   is in, changed in one place that shows the allowed moves: never several booleans, optionals or counters of which
+   only some combinations make sense. Whatever waits on a request names what it is for (the song, the queue), so a
+   late answer cannot touch a newer state. Keep the moves pure and check them with a test or a self-check.
 
 ## Signing
 

@@ -57,40 +57,20 @@ public struct PlaylistEditorSheet: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            List {
-                detailsSection
-                songsSection
-                deleteSection
-            }
-            .scrollContentBackground(.hidden)
-            .background(BoomColor.surface)
-            .navigationTitle("Edit playlist")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(hasChanges ? "Cancel" : "Done") { dismiss() }
-                        .disabled(isBusy)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if status == .saving {
-                        ProgressView()
-                    } else {
-                        Button("Save", action: save)
-                            .fontWeight(.semibold)
-                            .disabled(!hasChanges || trimmedTitle.isEmpty || isBusy)
-                    }
-                }
-            }
-        }
+        frame
+        #if os(iOS)
         .tint(BoomColor.accent)
+        #endif
+        .sheetFrame()
         .interactiveDismissDisabled(isBusy)
+        #if os(iOS)
         .presentationBackground(BoomColor.surface)
+        #endif
         .preferredColorScheme(.dark)
         .confirmationDialog(
             "Delete “\(page.playlist.title)”?", isPresented: $isConfirmingDelete, titleVisibility: .visible
         ) {
-            Button("Delete playlist", role: .destructive, action: delete)
+            Button(DeviceText.title("Delete playlist"), role: .destructive, action: delete)
         } message: {
             Text("The playlist and the order of its songs will be gone. The songs themselves stay on BoomBoom.")
         }
@@ -110,16 +90,80 @@ public struct PlaylistEditorSheet: View {
         }
     }
 
+    #if os(macOS)
+    /// The Mac's sheet: the form, then Delete Playlist at the bottom left, Cancel and Save at the bottom right.
+    private var frame: some View {
+        MacSheetLayout("Edit Playlist") {
+            Form {
+                detailsSection
+                songsSection
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+        } leading: {
+            Button(role: .destructive) {
+                isConfirmingDelete = true
+            } label: {
+                Text("Delete Playlist")
+            }
+            .disabled(isBusy)
+            if status == .deleting { ProgressView().controlSize(.small) }
+        } buttons: {
+            if status == .saving { ProgressView().controlSize(.small) }
+            Button(hasChanges ? "Cancel" : "Done", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isBusy)
+            Button("Save", action: save)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!hasChanges || trimmedTitle.isEmpty || isBusy)
+        }
+    }
+    #else
+    private var frame: some View {
+        NavigationStack {
+            List {
+                detailsSection
+                songsSection
+                deleteSection
+            }
+            .scrollContentBackground(.hidden)
+            .background(BoomColor.surface)
+            .navigationTitle("Edit playlist")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(hasChanges ? "Cancel" : "Done") { dismiss() }
+                        .disabled(isBusy)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if status == .saving {
+                        ProgressView()
+                    } else {
+                        Button("Save", action: save)
+                            .fontWeight(.semibold)
+                            .disabled(!hasChanges || trimmedTitle.isEmpty || isBusy)
+                    }
+                }
+            }
+        }
+    }
+    #endif
+
     // MARK: Sections
 
     private var detailsSection: some View {
         Group {
             Section {
                 TextField("Name", text: $title)
+                #if os(macOS)
+                TextField("Description", text: $details, prompt: Text("Optional"), axis: .vertical)
+                    .lineLimit(1...4)
+                #else
                 TextField("Description (optional)", text: $details, axis: .vertical)
                     .lineLimit(1...4)
+                #endif
                 Picker("Privacy", selection: $privacy) {
-                    Text("Keep as is").tag(PlaylistPrivacy?.none)
+                    Text(DeviceText.title("Keep as is")).tag(PlaylistPrivacy?.none)
                     ForEach(PlaylistPrivacy.allCases, id: \.self) { Text($0.title).tag(PlaylistPrivacy?.some($0)) }
                 }
                 .pickerStyle(.menu)
@@ -162,7 +206,7 @@ public struct PlaylistEditorSheet: View {
                 .textCase(nil)
         } footer: {
             if songs.contains(where: { $0.setVideoId != nil }) {
-                Text("Swipe a song to remove it.")
+                Text("\(DeviceText.rowActionsGesture) a song to remove it.")
             }
         }
     }
@@ -184,7 +228,7 @@ public struct PlaylistEditorSheet: View {
         }
         .opacity(song.isAvailable ? 1 : 0.4)
         .listRowBackground(BoomColor.surfaceRaised)
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+        .rowActions(edge: .trailing, allowsFullSwipe: true) {
             if song.setVideoId != nil {
                 Button("Remove", systemImage: "trash", role: .destructive) { remove(song) }
             }
@@ -318,21 +362,34 @@ struct PlaylistEditorLoader: View {
     }
 
     private func placeholder<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack {
+        #if os(macOS)
+        let frame = MacSheetLayout("Edit Playlist") {
+            ScrollView { content() }
+        } buttons: {
+            Button("Done", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+        }
+        #else
+        let frame = NavigationStack {
             ScrollView { content() }
                 .background(BoomColor.surface)
                 .navigationTitle("Edit playlist")
-                .navigationBarTitleDisplayMode(.inline)
+                .inlineTitle()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") { dismiss() }
                     }
                 }
         }
-        .tint(BoomColor.accent)
-        .presentationBackground(BoomColor.surface)
-        .preferredColorScheme(.dark)
-        .task(id: retryCount) { await fetch() }
+        #endif
+        return frame
+            #if os(iOS)
+            .tint(BoomColor.accent)
+            #endif
+            .sheetFrame()
+            .presentationBackground(BoomColor.surface)
+            .preferredColorScheme(.dark)
+            .task(id: retryCount) { await fetch() }
     }
 
     private func fetch() async {

@@ -14,7 +14,7 @@ public struct OutlinePillButtonStyle: ButtonStyle {
             .font(isCompact ? BoomFont.caption.weight(.semibold) : BoomFont.button)
             .foregroundStyle(BoomColor.textPrimary)
             .padding(.horizontal, isCompact ? 12 : 18)
-            .frame(minHeight: isCompact ? 30 : 36)
+            .frame(minHeight: isCompact ? BoomMetrics.compactPillHeight : BoomMetrics.pillHeight)
             .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
             .background(configuration.isPressed ? BoomColor.surfaceRaised : .clear, in: Capsule())
             .frame(minHeight: BoomMetrics.minimumTarget)
@@ -31,7 +31,7 @@ public struct FilledPillButtonStyle: ButtonStyle {
             .font(BoomFont.button)
             .foregroundStyle(Color.black)
             .padding(.horizontal, 18)
-            .frame(minHeight: 36)
+            .frame(minHeight: BoomMetrics.pillHeight)
             .background(Color.white.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
             .frame(minHeight: BoomMetrics.minimumTarget)
             .contentShape(Rectangle())
@@ -47,7 +47,7 @@ public struct TonalPillButtonStyle: ButtonStyle {
             .font(BoomFont.button)
             .foregroundStyle(BoomColor.textPrimary)
             .padding(.horizontal, 18)
-            .frame(minHeight: 36)
+            .frame(minHeight: BoomMetrics.pillHeight)
             .background(Color.white.opacity(configuration.isPressed ? 0.25 : 0.15), in: Capsule())
             .frame(minHeight: BoomMetrics.minimumTarget)
             .contentShape(Rectangle())
@@ -103,9 +103,9 @@ public struct CircleIconButton: View {
     public var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: .medium))
                 .foregroundStyle(isActive ? BoomColor.accent : BoomColor.textPrimary)
-                .frame(width: 44, height: 44)
+                .frame(width: BoomMetrics.iconButton, height: BoomMetrics.iconButton)
                 .background(Color.white.opacity(0.1), in: Circle())
                 .contentShape(Circle())
         }

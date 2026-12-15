@@ -1,8 +1,10 @@
 // BoomBoom icon generator. Run from the repository root:  swift Tools/IconGen/main.swift
 // Draws three candidate icons, a contact sheet, and installs the chosen one into the asset catalog.
+// With `mac` (swift Tools/IconGen/main.swift mac) it writes only the Mac app's catalog, Mac/Resources.
 import AppKit
 import CoreGraphics
 import ImageIO
+import SwiftUI
 import UniformTypeIdentifiers
 
 // Candidate installed into the asset catalog (1 to 5).
@@ -344,6 +346,75 @@ func sheet() {
         }
     }
     writePNG(sc.makeImage()!, candDir + "/sheet.png")
+}
+
+// MARK: Mac
+
+/// The chosen artwork as a macOS icon, `px` pixels square: inside Apple's rounded square (824 of 1024, continuous
+/// corners of 185.4) with the standard margins and the soft shadow under it, transparent around.
+func macIcon(px: Int) -> CGImage {
+    let s = CGFloat(px) / 1024
+    let ctx = alphaContext(px)
+    let body = CGRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
+    let shape = RoundedRectangle(cornerRadius: 185.4 * s, style: .continuous).path(in: body).cgPath
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -10 * s), blur: 20 * s, color: col(0x000000, 0.35))
+    ctx.addPath(shape); ctx.setFillColor(col(0x0B0B0B)); ctx.fillPath()
+    ctx.restoreGState()
+    ctx.saveGState()
+    ctx.addPath(shape); ctx.clip()
+    ctx.draw(candidate(chosenCandidate), in: body)
+    ctx.restoreGState()
+    // The thin light rim along the top that the system's own icons have.
+    ctx.saveGState()
+    ctx.addPath(shape); ctx.clip()
+    ctx.addPath(shape); ctx.setLineWidth(3 * s); ctx.replacePathWithStrokedPath(); ctx.clip()
+    ctx.drawLinearGradient(grad([(0xFFFFFF, 0.22, 0), (0xFFFFFF, 0.04, 0.5), (0xFFFFFF, 0, 1)]),
+                           start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.minY), options: [])
+    ctx.restoreGState()
+    return ctx.makeImage()!
+}
+
+/// Downsizes the full-size icon: drawing the artwork itself at 16 pixels would lose its curves.
+func scaled(_ image: CGImage, px: Int) -> CGImage {
+    let ctx = alphaContext(px)
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: px, height: px))
+    return ctx.makeImage()!
+}
+
+func writeFile(_ s: String, _ path: String) {
+    try? fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    try! s.write(toFile: path, atomically: true, encoding: .utf8)
+}
+
+if CommandLine.arguments.dropFirst().contains("mac") {
+    let macCatalog = root + "/Mac/Resources/Assets.xcassets"
+    let info = #""info" : { "author" : "xcode", "version" : 1 }"#
+    writeFile("{ \(info) }\n", macCatalog + "/Contents.json")
+    let full = macIcon(px: 1024)
+    var entries: [String] = []
+    for size in [16, 32, 128, 256, 512] {
+        for scale in [1, 2] {
+            let name = scale == 1 ? "icon_\(size)x\(size).png" : "icon_\(size)x\(size)@2x.png"
+            let px = size * scale
+            writePNG(px == 1024 ? full : scaled(full, px: px), macCatalog + "/AppIcon.appiconset/" + name)
+            entries.append(#"    { "filename" : "\#(name)", "idiom" : "mac", "scale" : "\#(scale)x", "size" : "\#(size)x\#(size)" }"#)
+        }
+    }
+    writeFile("{\n  \"images\" : [\n" + entries.joined(separator: ",\n") + "\n  ],\n  \(info)\n}\n",
+              macCatalog + "/AppIcon.appiconset/Contents.json")
+    writeFile("""
+    {
+      "colors" : [
+        { "color" : { "color-space" : "srgb", "components" : { "alpha" : "1.000", "blue" : "0.039", "green" : "0.839", "red" : "1.000" } },
+          "idiom" : "universal" }
+      ],
+      \(info)
+    }
+
+    """, macCatalog + "/AccentColor.colorset/Contents.json")
+    print("done")
+    exit(0)
 }
 
 // MARK: Output

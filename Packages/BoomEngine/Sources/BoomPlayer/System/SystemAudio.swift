@@ -1,5 +1,8 @@
 import AVFoundation
 import Foundation
+#if os(macOS)
+import CoreAudio
+#endif
 
 /// The app's standing with the system as a music player: it may play in the background and with the ring switch
 /// off, it steps aside for calls and alarms, and it stops when headphones are pulled out.
@@ -67,6 +70,13 @@ final class SystemAudio {
         let session = AVAudioSession.sharedInstance()
         guard let port = session.currentRoute.outputs.first else { return nil }
         return "\(port.portName) · \(String(format: "%g kHz", session.sampleRate / 1000))"
+        #elseif os(macOS)
+        guard let device = Self.defaultOutputDevice,
+              let name = Self.property(kAudioObjectPropertyName, of: device, as: Unmanaged<CFString>?.none)??
+                .takeRetainedValue()
+        else { return nil }
+        let rate = Self.property(kAudioDevicePropertyNominalSampleRate, of: device, as: Float64(0)) ?? 0
+        return "\(name as String) · \(String(format: "%g kHz", rate / 1000))"
         #else
         return nil
         #endif
@@ -76,10 +86,31 @@ final class SystemAudio {
     var hardwareSampleRate: Double {
         #if os(iOS)
         return AVAudioSession.sharedInstance().sampleRate
+        #elseif os(macOS)
+        return Self.defaultOutputDevice.flatMap { Self.property(kAudioDevicePropertyNominalSampleRate, of: $0, as: Float64(0)) } ?? 0
         #else
         return 0
         #endif
     }
+
+    #if os(macOS)
+    /// The device the system sends sound to, which is where the audio engine plays.
+    private static var defaultOutputDevice: AudioObjectID? {
+        let device = property(
+            kAudioHardwarePropertyDefaultOutputDevice, of: AudioObjectID(kAudioObjectSystemObject), as: kAudioObjectUnknown)
+        return device == kAudioObjectUnknown ? nil : device
+    }
+
+    /// One of a CoreAudio object's global properties, read as the type of `initial`. Nil where the system does not say.
+    private static func property<T>(_ selector: AudioObjectPropertySelector, of object: AudioObjectID, as initial: T) -> T? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value = initial
+        var size = UInt32(MemoryLayout<T>.size)
+        let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) }
+        return status == noErr ? value : nil
+    }
+    #endif
 
     /// Tells the system the app is about to play. Cheap to call again.
     func activate() {

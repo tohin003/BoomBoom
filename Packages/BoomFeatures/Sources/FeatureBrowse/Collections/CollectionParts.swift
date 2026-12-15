@@ -16,14 +16,18 @@ struct CollectionBackdrop: View {
     let artwork: Artwork
     let tracker: ScrollTracker
     var height: CGFloat = 470
+    @State private var width: CGFloat = 0
 
     var body: some View {
         // The cover is drawn small (sharing the header cover's download) and blown up: a blur hides the pixels.
         ArtworkView(artwork, width: 240, cornerRadius: 0)
             .blur(radius: 26, opaque: true)
-            .scaleEffect(2.6)
+            .scaleEffect(scale)
             .frame(maxWidth: .infinity)
             .frame(height: height)
+            #if os(macOS)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            #endif
             .clipped()
             .opacity(0.6)
             .overlay {
@@ -40,6 +44,15 @@ struct CollectionBackdrop: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
+
+    /// Wide enough to reach both edges: a Mac window is far wider than the phone the 2.6 was chosen for.
+    private var scale: CGFloat {
+        #if os(macOS)
+        max(2.6, width / 240 * 1.1)
+        #else
+        2.6
+        #endif
+    }
 }
 
 /// The large centred cover, title and lines at the top of an album or playlist.
@@ -52,6 +65,9 @@ struct CollectionHeader<Lines: View, Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
+        #if os(macOS)
+        wide
+        #else
         VStack(spacing: 0) {
             ArtworkView(artwork, width: 240, cornerRadius: BoomMetrics.cardRadius)
                 .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
@@ -82,7 +98,45 @@ struct CollectionHeader<Lines: View, Actions: View>: View {
         .padding(.horizontal, BoomMetrics.margin)
         .padding(.top, 8)
         .padding(.bottom, 16)
+        #endif
     }
+
+    #if os(macOS)
+    /// A Mac window is wide: the cover beside the title, the lines and the actions, as in the Music app.
+    private var wide: some View {
+        HStack(alignment: .bottom, spacing: 28) {
+            ArtworkView(artwork, width: 232, cornerRadius: BoomMetrics.cardRadius)
+                .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title)
+                        .font(.system(.largeTitle, weight: .bold))
+                        .foregroundStyle(BoomColor.textPrimary)
+                        .lineLimit(3)
+                        .accessibilityAddTraits(.isHeader)
+                    if isExplicit { ExplicitBadge() }
+                }
+                .padding(.bottom, 6)
+                VStack(alignment: .leading, spacing: 4) {
+                    lines()
+                }
+                .font(BoomFont.itemSubtitle)
+                .foregroundStyle(BoomColor.textSecondary)
+                if let description, !description.isEmpty {
+                    ExpandableText(description, collapsedLines: 2)
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .padding(.top, 10)
+                }
+                actions()
+                    .padding(.top, description?.isEmpty == false ? 4 : 16)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, BoomMetrics.margin)
+        .padding(.top, 20)
+        .padding(.bottom, 20)
+    }
+    #endif
 }
 
 /// The row of buttons under a header: two round buttons, the big yellow Play, two more round buttons.
@@ -92,6 +146,16 @@ struct CollectionActions<Leading: View, Trailing: View>: View {
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
+        #if os(macOS)
+        // Under the title, from the leading edge: Play first, then the rest.
+        HStack(spacing: 14) {
+            AccentPlayButton(size: 40, action: play)
+                .padding(.trailing, 4)
+            leading()
+            trailing()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #else
         HStack(spacing: 0) {
             HStack(spacing: 14) { leading() }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -100,6 +164,7 @@ struct CollectionActions<Leading: View, Trailing: View>: View {
             HStack(spacing: 14) { trailing() }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        #endif
     }
 }
 
@@ -112,9 +177,9 @@ struct CircleMenuButton: View {
             ItemMenu(item)
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: .semibold))
                 .foregroundStyle(BoomColor.textPrimary)
-                .frame(width: 44, height: 44)
+                .frame(width: BoomMetrics.iconButton, height: BoomMetrics.iconButton)
                 .background(Color.white.opacity(0.1), in: Circle())
                 .contentShape(Circle())
         }
@@ -130,9 +195,9 @@ struct CircleShareButton: View {
         if let url = item.shareURL {
             ShareLink(item: url, subject: Text(item.title)) {
                 Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: BoomMetrics.iconButton * 17 / 44, weight: .medium))
                     .foregroundStyle(BoomColor.textPrimary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: BoomMetrics.iconButton, height: BoomMetrics.iconButton)
                     .background(Color.white.opacity(0.1), in: Circle())
                     .contentShape(Circle())
             }

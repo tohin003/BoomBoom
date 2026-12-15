@@ -2,7 +2,8 @@ import BoomDesign
 import BoomPlayer
 import SwiftUI
 
-/// The equaliser and amplifier. The app shows it as a sheet. Every change applies to the sound at once.
+/// The equaliser and amplifier. The iPhone shows it as a sheet, the Mac in a window of its own. Every change applies
+/// to the sound at once.
 ///
 /// The header (Done, Reset, the master switch, "Original") stays put; the graph, faders and sections scroll under it.
 /// Only the meter views read the store's live levels, so the rest redraws only when a setting changes.
@@ -12,8 +13,15 @@ public struct EqualizerScreen: View {
     /// The band a finger is on, if any: lights its point on the graph and stops the sheet from being pulled down.
     @State private var activeBand: Int?
     @State private var isConfirmingReset = false
+    #if os(macOS)
+    @Environment(\.isOnScreen) private var isOnScreen
+    #endif
+    private let showsDone: Bool
 
-    public init() {}
+    /// - Parameter showsDone: The sheet's Done button. A window closes with its own close button: pass false there.
+    public init(showsDone: Bool = true) {
+        self.showsDone = showsDone
+    }
 
     public var body: some View {
         let equalizer = services.equalizer
@@ -21,7 +29,7 @@ public struct EqualizerScreen: View {
         VStack(spacing: 0) {
             SoundHeader(
                 isEnabled: settings.isEnabled, isComparing: equalizer.isComparing, equalizer: equalizer,
-                onDone: { dismiss() },
+                onDone: showsDone ? { dismiss() } : nil,
                 onReset: {
                     if Self.hasChanges(settings) {
                         isConfirmingReset = true
@@ -39,19 +47,21 @@ public struct EqualizerScreen: View {
                     SoundPresets(
                         presets: equalizer.presets, favoriteIDs: equalizer.favoritePresetIDs,
                         selectedID: equalizer.selectedPresetID, equalizer: equalizer)
-                    SoundToneSection(bass: settings.bass, treble: settings.treble, isEnabled: settings.isEnabled, equalizer: equalizer)
-                    SoundAmplifierSection(
-                        boost: settings.boost, preamp: settings.preamp, headroom: settings.headroom,
-                        isEnabled: settings.isEnabled, isLimiterOn: settings.isLimiterEnabled,
-                        isAutoHeadroomOn: settings.isAutoHeadroomEnabled,
-                        isNormalising: settings.isLoudnessNormalizationEnabled, equalizer: equalizer)
-                    SoundEnhanceSection(deepBass: settings.deepBass, air: settings.air, isEnabled: settings.isEnabled, equalizer: equalizer)
-                    SoundStereoSection(
-                        width: settings.width, balance: settings.balance, crossfeed: settings.crossfeed,
-                        isSpatial: settings.isSpatialEnabled, isHeadTracking: settings.isHeadTrackingEnabled,
-                        isHeadTrackingAvailable: equalizer.isHeadTrackingAvailable,
-                        isEnabled: settings.isEnabled, equalizer: equalizer)
-                    SoundOutputSection(meter: equalizer.meter)
+                    SoundSectionsLayout {
+                        SoundToneSection(bass: settings.bass, treble: settings.treble, isEnabled: settings.isEnabled, equalizer: equalizer)
+                        SoundAmplifierSection(
+                            boost: settings.boost, preamp: settings.preamp, headroom: settings.headroom,
+                            isEnabled: settings.isEnabled, isLimiterOn: settings.isLimiterEnabled,
+                            isAutoHeadroomOn: settings.isAutoHeadroomEnabled,
+                            isNormalising: settings.isLoudnessNormalizationEnabled, equalizer: equalizer)
+                        SoundEnhanceSection(deepBass: settings.deepBass, air: settings.air, isEnabled: settings.isEnabled, equalizer: equalizer)
+                        SoundStereoSection(
+                            width: settings.width, balance: settings.balance, crossfeed: settings.crossfeed,
+                            isSpatial: settings.isSpatialEnabled, isHeadTracking: settings.isHeadTrackingEnabled,
+                            isHeadTrackingAvailable: equalizer.isHeadTrackingAvailable,
+                            isEnabled: settings.isEnabled, equalizer: equalizer)
+                        SoundOutputSection(meter: equalizer.meter)
+                    }
                 }
                 .padding(.horizontal, BoomMetrics.margin)
                 .padding(.bottom, 40)
@@ -63,7 +73,7 @@ public struct EqualizerScreen: View {
         .environment(\.colorScheme, .dark)
         .interactiveDismissDisabled(activeBand != nil)
         .confirmationDialog("Reset the sound?", isPresented: $isConfirmingReset, titleVisibility: .visible) {
-            Button("Reset everything", role: .destructive) {
+            Button(DeviceText.title("Reset everything"), role: .destructive) {
                 withAnimation(.snappy(duration: 0.35)) { equalizer.reset() }
             }
             .accessibilityIdentifier("sound.reset.confirm")
@@ -71,11 +81,24 @@ public struct EqualizerScreen: View {
         } message: {
             Text("Bands, tone, amplifier, enhance, stereo and Spatial go back to their defaults. The master switch and loudness normalising stay as they are.")
         }
+        #if os(macOS)
+        // The meters run while the window can be seen (its scene `watchesOnScreen`): not while it is closed,
+        // minimised, covered whole, on another Space or hidden with the app. The task ends, and lets go of the
+        // meter, as soon as that changes or the screen goes.
+        .task(id: isOnScreen) {
+            guard isOnScreen else { return }
+            equalizer.startMetering()
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+            equalizer.stopMetering()
+        }
+        .onDisappear { equalizer.setComparing(false) }
+        #else
         .onAppear { equalizer.startMetering() }
         .onDisappear {
             equalizer.setComparing(false)
             equalizer.stopMetering()
         }
+        #endif
     }
 
     private func graph(_ equalizer: EqualizerStore, settings: SoundSettings) -> some View {
@@ -100,12 +123,32 @@ public struct EqualizerScreen: View {
     }
 }
 
+/// The sections under the presets: one column on the iPhone (a Group, so they stack in the screen's own column as
+/// before), and side by side in a Mac window wide enough for two.
+private struct SoundSectionsLayout<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(macOS)
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 340), spacing: 24, alignment: .top)], alignment: .leading,
+            spacing: 28
+        ) {
+            content
+        }
+        #else
+        Group { content }
+        #endif
+    }
+}
+
 /// Done, the title and Reset; under them the master switch and the press-and-hold "Original" button.
 private struct SoundHeader: View {
     let isEnabled: Bool
     let isComparing: Bool
     let equalizer: EqualizerStore
-    let onDone: () -> Void
+    /// Nil hides Done (the Mac's window).
+    let onDone: (() -> Void)?
     let onReset: () -> Void
 
     var body: some View {
@@ -116,11 +159,13 @@ private struct SoundHeader: View {
                     .foregroundStyle(BoomColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
                 HStack {
-                    Button("Done", action: onDone)
-                        .font(.system(.body, weight: .semibold))
-                        .foregroundStyle(BoomColor.accent)
-                        .frame(minWidth: BoomMetrics.minimumTarget, minHeight: BoomMetrics.minimumTarget)
-                        .accessibilityIdentifier("sound.done")
+                    if let onDone {
+                        Button("Done", action: onDone)
+                            .font(.system(.body, weight: .semibold))
+                            .foregroundStyle(BoomColor.accent)
+                            .frame(minWidth: BoomMetrics.minimumTarget, minHeight: BoomMetrics.minimumTarget)
+                            .accessibilityIdentifier("sound.done")
+                    }
                     Spacer()
                     Button(action: onReset) {
                         Label("Reset", systemImage: "arrow.counterclockwise")

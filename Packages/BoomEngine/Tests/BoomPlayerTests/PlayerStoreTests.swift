@@ -6,22 +6,28 @@ import Testing
 @testable import BoomPlayer
 
 /// A data source with just enough behaviour for the queue: every song's radio is five numbered followers.
-private final class StubAPI: MusicAPI, @unchecked Sendable {
+final class StubAPI: MusicAPI, @unchecked Sendable {
     /// How many songs follow in a radio, and come with each request for more.
     var radioLength = 5
     var moreLength = 3
+    /// The video versions the radio's own copy of a song carries (rows elsewhere do not).
+    var videoVersions: [String: VideoVersion] = [:]
 
     func watchQueue(_ endpoint: WatchEndpoint) async throws -> WatchQueue {
         let seed = endpoint.videoId ?? endpoint.playlistId ?? "x"
-        let first = Song(videoId: seed, title: "Song \(seed)", duration: 200)
+        var first = Song(videoId: seed, title: "Song \(seed)", duration: 200)
+        first.videoVersion = videoVersions[seed]
         let rest = (1...radioLength).map { Song(videoId: "\(seed)-r\($0)", title: "Radio \($0)", duration: 180) }
         return WatchQueue(songs: [first] + rest, currentIndex: 0, continuation: "more-\(seed)",
                           lyricsBrowseId: "lyrics-\(seed)", relatedBrowseId: "related-\(seed)")
     }
     /// How many of the next requests for more of a radio fail, as on a lost connection.
     var continuationFailures = 0
+    /// How long each request for more of a radio takes, as on a connection that hangs.
+    var continuationDelay: Duration = .zero
 
     func watchQueueContinuation(_ token: String) async throws -> SongsContinuation {
+        if continuationDelay > .zero { try? await Task.sleep(for: continuationDelay) }
         if continuationFailures > 0 {
             continuationFailures -= 1
             throw MusicAPIError.network("no connection")
@@ -106,6 +112,23 @@ private func songs(_ count: Int) -> [Song] {
         #expect(store.queue.map(\.song.videoId) == ["abc", "abc-r1", "abc-r2", "abc-r3", "abc-r4", "abc-r5"])
         #expect(store.source?.kind == .radio)
         #expect(try await store.lyrics()?.lines.first?.text == "lyrics-abc")
+    }
+
+    @Test func aTappedSongGainsItsVideoVersionWhenItsRadioArrives() async throws {
+        let api = StubAPI()
+        let version = VideoVersion(videoId: "abc-video", segments: [])
+        api.videoVersions["abc"] = version
+        let store = PlayerStore(
+            api: api, engine: fastEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        // A row in search or on Home carries no video version.
+        store.play(Song(videoId: "abc", title: "Abc", duration: 200))
+        let entry = store.currentEntryID
+        #expect(await eventually { store.queue.count == 6 })
+        #expect(store.current?.videoVersion == version)
+        // The same entry, still first and still playing: only what is known about the song grew.
+        #expect(store.currentEntryID == entry)
+        #expect(store.queue.first?.id == entry)
+        #expect(store.queue.map(\.song.videoId) == ["abc", "abc-r1", "abc-r2", "abc-r3", "abc-r4", "abc-r5"])
     }
 
     @Test func playingAListStartsAtTheChosenSong() async throws {
@@ -261,6 +284,53 @@ private func songs(_ count: Int) -> [Song] {
         }
     }
 
+    /// The player's own volume starts at 1 and stays inside 0...1, whatever it is given.
+    @Test func volumeStaysBetweenSilentAndFull() {
+        let (store, defaults) = makeStoreKeepingDefaults()
+        #expect(store.volume == 1)
+        store.volume = 1.5
+        #expect(store.volume == 1)
+        store.volume = -0.2
+        #expect(store.volume == 0)
+        #expect(defaults.float(forKey: "player.volume") == 0)
+        store.volume = .nan
+        #expect(store.volume == 1)
+    }
+
+    /// Unmuting returns to the last level above zero, whichever control muted and whichever unmutes, and also after
+    /// the level was stepped down to nothing.
+    @Test func unmutingReturnsToTheLastAudibleLevel() {
+        let (store, _) = makeStoreKeepingDefaults()
+        store.volume = 0.8
+        store.toggleMute()
+        #expect(store.volume == 0)
+        store.toggleMute()
+        #expect(store.volume == 0.8)
+        store.volume = 0.1
+        store.volume = 0
+        store.toggleMute()
+        #expect(store.volume == 0.1)
+    }
+
+    @Test func volumeSurvivesARestart() {
+        let (store, defaults) = makeStoreKeepingDefaults()
+        store.volume = 0.4
+        let restarted = PlayerStore(api: StubAPI(), engine: fastEngine(), defaults: defaults)
+        #expect(restarted.volume == 0.4)
+    }
+
+    /// The engine hears the volume once at launch (the kept one) and again on every change, already in range.
+    @Test func volumeReachesTheEngine() {
+        let (first, defaults) = makeStoreKeepingDefaults()
+        first.volume = 0.4
+        let engine = ManualEngine()
+        let store = PlayerStore(api: StubAPI(), engine: engine, defaults: defaults)
+        #expect(engine.volumes == [0.4])
+        store.volume = 0.25
+        store.volume = 2
+        #expect(engine.volumes == [0.4, 0.25, 1])
+    }
+
     /// A phone that saved the plain loop icon ("all") keeps it, now meaning this song forever; one that saved the
     /// loop with a 1 ("one") keeps that, now meaning once more.
     @Test func theSavedSettingKeepsItsIcon() async throws {
@@ -374,6 +444,21 @@ private func songs(_ count: Int) -> [Song] {
         #expect(store.isShuffled)
         #expect(await eventually { store.queue.count == 31 })
         #expect(store.queue.map(\.song.videoId) == ["only"] + (1...30).map { "only-r\($0)" })
+    }
+
+    /// A radio's request for more that hangs does not hold up the next queue: when an album played after it ends,
+    /// autoplay still carries on.
+    @Test func aHangingRequestForMoreDoesNotStopTheNextQueuesAutoplay() async throws {
+        let api = StubAPI()
+        api.continuationDelay = .seconds(10)
+        let store = PlayerStore(api: api, engine: fastEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        store.play(Song(videoId: "abc", title: "Abc", duration: 200))
+        #expect(await eventually { store.queue.count == 6 })
+        // Three from the end: the radio asks for more, and that request hangs.
+        store.jump(to: store.queue[3].id)
+        store.play(songs: [Song(videoId: "only", title: "Only", duration: 0.2)], startAt: 0,
+                   source: QueueSource(kind: .album, label: "Album", title: "A"))
+        #expect(await eventually { store.current?.videoId == "only-r1" })
     }
 
     /// A song added by hand keeps its place when shuffle goes off, ahead of songs that arrived later.
@@ -813,6 +898,8 @@ private final class ManualEngine: PlaybackEngine {
     private var isPlaying = false
     /// What the player asked of the engine, in order: "load a", "prepare b", "prepare nil".
     var calls: [String] = []
+    /// Every volume the player set, in order.
+    var volumes: [Float] = []
 
     func load(_ song: Song, autoplay: Bool, startAt: TimeInterval) {
         calls.append("load \(song.videoId)")
@@ -832,6 +919,7 @@ private final class ManualEngine: PlaybackEngine {
     }
     func seek(to seconds: TimeInterval) { position = seconds }
     func stop() {}
+    func setVolume(_ volume: Float) { volumes.append(volume) }
 
     /// Plays on for `seconds`, half a second at a time.
     func advance(_ seconds: TimeInterval) {

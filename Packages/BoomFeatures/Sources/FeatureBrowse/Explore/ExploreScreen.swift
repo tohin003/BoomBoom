@@ -13,12 +13,12 @@ struct ExploreScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    VStack(spacing: 10) {
+                    Self.tileLayout {
                         ExploreTile(
-                            title: "New releases", systemImage: "sparkles",
+                            title: DeviceText.title("New releases"), systemImage: "sparkles",
                             route: .page(BrowseEndpoint(browseId: "FEmusic_new_releases")))
                         ExploreTile(title: "Charts", systemImage: "chart.line.uptrend.xyaxis", route: .charts)
-                        ExploreTile(title: "Moods & genres", systemImage: "face.smiling", route: .moods)
+                        ExploreTile(title: DeviceText.title("Moods & genres"), systemImage: "face.smiling", route: .moods)
                     }
                     .padding(.horizontal, BoomMetrics.margin)
                     .padding(.top, 4)
@@ -32,12 +32,23 @@ struct ExploreScreen: View {
                 withAnimation { proxy.scrollTo("top", anchor: .top) }
             }
         }
+        #if os(iOS)
         .safeAreaInset(edge: .top, spacing: 0) {
             TopBar(title: "Explore").background(BoomColor.background)
         }
+        #endif
         .background(BoomColor.background.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
+        .hidesNavigationBar()
         .task { model.loadIfNeeded(api: services.api) }
+    }
+
+    /// The three entries: stacked on the iPhone, side by side across a Mac window.
+    private static var tileLayout: AnyLayout {
+        #if os(macOS)
+        AnyLayout(HStackLayout(spacing: 10))
+        #else
+        AnyLayout(VStackLayout(spacing: 10))
+        #endif
     }
 
     @ViewBuilder
@@ -87,6 +98,7 @@ private struct ExploreTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(CardPressStyle())
+        .hoverHighlight()
     }
 }
 
@@ -106,13 +118,17 @@ struct MoodsScreen: View {
     @State private var model = MoodsModel()
     @State private var isTitleShown = false
 
+    #if os(macOS)
+    private let columns = [GridItem(.adaptive(minimum: 220), spacing: 10)]
+    #else
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+    #endif
 
     var body: some View {
         LoadStateView(state: model.state, retry: { model.retry(api: services.api) }) { groups in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    Text("Moods & genres")
+                    Text(DeviceText.title("Moods & genres"))
                         .font(BoomFont.pageTitle)
                         .foregroundStyle(BoomColor.textPrimary)
                         .padding(.horizontal, BoomMetrics.margin)
@@ -135,7 +151,7 @@ struct MoodsScreen: View {
             .refreshable { await model.refresh(api: services.api) }
             .onScrolledPast(40) { isTitleShown = $0 }
         }
-        .collapsingTitle("Moods & genres", isShown: isTitleShown)
+        .collapsingTitle(DeviceText.title("Moods & genres"), isShown: isTitleShown)
         .task { model.loadIfNeeded(api: services.api) }
     }
 }

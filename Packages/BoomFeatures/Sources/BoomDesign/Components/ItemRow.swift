@@ -28,6 +28,7 @@ public struct ItemRow: View {
     @Environment(\.boomNavigator) private var navigator
     @Environment(\.boomRowInset) private var inset
     @State private var likeOverride: LikeStatus?
+    @State private var isHovered = false
 
     /// - Parameters:
     ///   - leading: Cover, chart rank, or album track number.
@@ -56,6 +57,12 @@ public struct ItemRow: View {
     }
 
     private var isAvailable: Bool { song?.isAvailable ?? true }
+
+    /// On the Mac, while the pointer is over a song's row: its cover (or number) shows the play glyph, as a click
+    /// plays it. Never on the iPhone, where nothing hovers.
+    private var showsPlayHint: Bool {
+        isHovered && song != nil && isAvailable
+    }
 
     public var body: some View {
         let isCurrent = isCurrent
@@ -112,6 +119,10 @@ public struct ItemRow: View {
         }
         .padding(.horizontal, inset)
         .frame(minHeight: BoomMetrics.rowCover + 8)
+        .hoverHighlight(inset: max(0, inset - 8))
+        #if os(macOS)
+        .onHover { isHovered = $0 }
+        #endif
         .opacity(isAvailable ? 1 : 0.4)
         .itemContextMenu(item, likeOverride: $likeOverride)
     }
@@ -132,6 +143,8 @@ public struct ItemRow: View {
                 if isCurrent {
                     NowPlayingBars(isAnimating: services.player.isPlayingOrAboutTo, color: BoomColor.accent)
                         .frame(width: 16, height: 14)
+                } else if showsPlayHint {
+                    PlayHintGlyph(color: BoomColor.textPrimary)
                 } else {
                     Text("\(number)")
                         .font(BoomFont.itemSubtitle.monospacedDigit())
@@ -152,6 +165,12 @@ public struct ItemRow: View {
                         Color.black.opacity(0.45)
                         NowPlayingBars(isAnimating: services.player.isPlayingOrAboutTo)
                             .frame(width: 18, height: 16)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: BoomMetrics.coverRadius))
+                } else if showsPlayHint {
+                    ZStack {
+                        Color.black.opacity(0.45)
+                        PlayHintGlyph(color: .white)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: BoomMetrics.coverRadius))
                 }
@@ -235,33 +254,19 @@ public struct ExplicitBadge: View {
     }
 }
 
-/// Three bars that bounce while playing and rest when paused.
-public struct NowPlayingBars: View {
-    private let isAnimating: Bool
+/// The play glyph a Mac row shows over its cover while the pointer is over it.
+public struct PlayHintGlyph: View {
     private let color: Color
 
-    public init(isAnimating: Bool, color: Color = .white) {
-        self.isAnimating = isAnimating
+    public init(color: Color = .white) {
         self.color = color
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isAnimating)) { timeline in
-            let time = timeline.date.timeIntervalSinceReferenceDate
-            GeometryReader { proxy in
-                HStack(alignment: .bottom, spacing: proxy.size.width * 0.18) {
-                    ForEach(0..<3, id: \.self) { index in
-                        let phase = time * (5.2 + Double(index) * 1.7) + Double(index) * 1.3
-                        let level = isAnimating ? 0.3 + 0.7 * abs(sin(phase)) : [0.45, 0.8, 0.6][index]
-                        Capsule()
-                            .fill(color)
-                            .frame(height: proxy.size.height * level)
-                    }
-                }
-                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-            }
-        }
-        .accessibilityLabel(isAnimating ? "Now playing" : "Paused")
+        Image(systemName: "play.fill")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(color)
+            .accessibilityHidden(true)
     }
 }
 

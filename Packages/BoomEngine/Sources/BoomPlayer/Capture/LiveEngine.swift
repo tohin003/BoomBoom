@@ -32,6 +32,9 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
     private let broker: StreamBroker
     private let pipeline = PlaybackPipeline()
     private let output: AudioOutput
+    /// The listener's volume, and the level a diagnostic run sets (0 for a silent run).
+    private var listenerVolume: Float = 1
+    private var runLevel: Float = 1
     private let system: SystemAudio
     private var current: Loaded?
     private var next: Loaded?
@@ -205,6 +208,20 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
         return duration > 0 ? min(heard, duration) : heard
     }
 
+    /// Seconds into the current song as it leaves the speakers now: what the pipeline has read, less what is still
+    /// on its way through the equaliser and the output device. A moving picture follows this, not `position`.
+    public var heardPosition: TimeInterval {
+        guard current != nil else { return 0 }
+        let delay = output.outputLatency + Double(output.processingLatency) / PlaybackPipeline.sampleRate
+        return max(0, position - delay)
+    }
+
+    /// The picture wanted on screen (nil: none) and where in its video the listener is, so that it is fetched from
+    /// there on, after the audio the listener is about to hear.
+    public func showPicture(_ track: PictureTrack?, at seconds: TimeInterval) {
+        broker.setPicture(track, at: seconds)
+    }
+
     public var duration: TimeInterval {
         guard let current else { return 0 }
         return current.track.buffer.duration ?? current.song.duration ?? 0
@@ -217,10 +234,20 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
     /// The format of the song being heard.
     public var currentFormat: AudioOffer? { current?.track.format }
 
-    /// For diagnostic runs: plays through the whole chain with the output turned down to nothing.
+    /// For diagnostic runs: plays through the whole chain with the output turned down to nothing. Apart from the
+    /// listener's volume: the output plays at the two multiplied, so no volume change undoes a silent run.
     public func setOutputVolume(_ volume: Float) {
-        output.setOutputVolume(volume)
+        runLevel = volume
+        output.setOutputVolume(listenerVolume * runLevel)
     }
+
+    public func setVolume(_ volume: Float) {
+        listenerVolume = volume
+        output.setOutputVolume(listenerVolume * runLevel)
+    }
+
+    /// The level the mixer sends to the device now: the listener's volume times a test run's level.
+    public var outputVolume: Float { output.outputVolume }
 
     /// The device the sound goes to and the rate it runs at, and whether the stream had to be converted to it.
     public var outputDescription: String? {
@@ -237,8 +264,9 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
         let buffer = current.track.buffer
         var parts = [codec]
         if buffer.packetDuration > 0, buffer.heldPacketCount > 50 {
-            let seconds = Double(buffer.heldPacketCount * buffer.packetDuration) / Double(info.timescale)
-            parts.append("\(Int((Double(buffer.heldBytes) * 8 / seconds / 1000).rounded())) kbps")
+            // In doubles and printed as one: the numbers may come from a file, and the clock reads this on every tick.
+            let seconds = Double(buffer.heldPacketCount) * Double(buffer.packetDuration) / Double(info.timescale)
+            parts.append(String(format: "%.0f kbps", Double(buffer.heldBytes) * 8 / seconds / 1000))
         } else if let offer = current.track.format, offer.bitrate > 0 {
             parts.append("\(offer.bitrate / 1000) kbps")
         }

@@ -30,8 +30,9 @@ struct DownloadsScreen: View {
             if store.items.isEmpty {
                 MessageView(
                     "No downloads yet",
-                    message: "Choose Download in a song's menu, or tap the download button beside Play on an album or "
-                        + "playlist. Downloads stay on this phone until you remove them, and play without a connection.",
+                    message: "Choose Download in a song's menu, or \(DeviceText.tap) the download button beside Play on an "
+                        + "album or playlist. Downloads stay on this \(DeviceText.device) until you remove them, and play "
+                        + "without a connection.",
                     systemImage: "arrow.down.circle"
                 )
                 .plainListRow()
@@ -61,8 +62,8 @@ struct DownloadsScreen: View {
         .environment(\.defaultMinListRowHeight, 0)
         .background(BoomColor.background.ignoresSafeArea())
         .navigationTitle("Downloads")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbarBackground(BoomColor.background, for: .navigationBar)
+        .largeTitle()
+        .navigationBarBackground(BoomColor.background)
         .navigationBarBackButtonHidden(mode.isSelecting)
         .toolbar { toolbar }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -76,10 +77,10 @@ struct DownloadsScreen: View {
             if isEmpty { mode = .browsing }
         }
         .alert("Remove every download?", isPresented: isAsking(.removeAllAgain)) {
-            Button("Remove all", role: .destructive) { services.removeAllDownloads() }
-            Button("Keep them", role: .cancel) {}
+            Button(DeviceText.title("Remove all"), role: .destructive) { services.removeAllDownloads() }
+            Button(DeviceText.title("Keep them"), role: .cancel) {}
         } message: {
-            Text("All \(DownloadsMath.songs(store.items.count)) leave this phone, freeing "
+            Text("All \(DownloadsMath.songs(store.items.count)) leave this \(DeviceText.device), freeing "
                 + "\(DownloadSize.text(store.totalBytes)). Getting them back means downloading them again.")
         }
     }
@@ -98,7 +99,7 @@ struct DownloadsScreen: View {
                 Text(DownloadSize.text(store.totalBytes))
                     .font(.system(size: 34, weight: .bold).monospacedDigit())
                     .foregroundStyle(BoomColor.accent)
-                Text("on this phone")
+                Text("on this \(DeviceText.device)")
                     .font(BoomFont.itemSubtitle)
                     .foregroundStyle(BoomColor.textSecondary)
             }
@@ -212,7 +213,7 @@ struct DownloadsScreen: View {
             DownloadSongRow(item: item, mode: rowMode(item.id) { play(item, from: playable) })
                 .padding(.horizontal, BoomMetrics.margin)
                 .plainListRow()
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                .rowActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) {
                         services.listening.removeDownloads([item.id])
                     } label: {
@@ -262,7 +263,7 @@ struct DownloadsScreen: View {
             .padding(.horizontal, BoomMetrics.margin)
             .plainListRow()
             // Not on a full swipe: a whole album or playlist goes only on a deliberate tap.
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            .rowActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(role: .destructive) {
                     services.removeDownloadedCollection(collection.id)
                 } label: {
@@ -296,19 +297,19 @@ struct DownloadsScreen: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if mode.isSelecting {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .barLeading) {
                 let all = selectableIDs
                 let isAll = !all.isEmpty && picked == all
                 Button(isAll ? "Deselect all" : "Select all") { mode = .selecting(isAll ? [] : all) }
                     .accessibilityIdentifier("downloads.selectAll")
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .barTrailing) {
                 Button("Done") { mode = .browsing }
                     .fontWeight(.semibold)
                     .accessibilityIdentifier("downloads.done")
             }
         } else if !store.items.isEmpty {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .barTrailing) {
                 Button("Select") { mode = .selecting([]) }
                     .accessibilityIdentifier("downloads.select")
             }
@@ -330,7 +331,8 @@ struct DownloadsScreen: View {
                 Text(count == 0 ? "Pick what to remove" : "\(count) \(noun) selected")
                     .font(BoomFont.itemTitle)
                     .foregroundStyle(BoomColor.textPrimary)
-                Text(count == 0 ? "Tap rows to select them" : "Frees \(DownloadSize.text(freedBySelection))")
+                Text(count == 0
+                    ? "\(DeviceText.tap.capitalized) rows to select them" : "Frees \(DownloadSize.text(freedBySelection))")
                     .font(BoomFont.itemSubtitle.monospacedDigit())
                     .foregroundStyle(BoomColor.textSecondary)
                     .accessibilityIdentifier("downloads.frees")
@@ -382,14 +384,14 @@ struct DownloadsScreen: View {
         Button(role: .destructive) {
             question = .removeAll
         } label: {
-            Text("Remove all downloads").foregroundStyle(BoomColor.destructive)
+            Text(DeviceText.title("Remove all downloads")).foregroundStyle(BoomColor.destructive)
         }
             .buttonStyle(OutlinePillButtonStyle())
             .accessibilityIdentifier("downloads.removeAll")
             .confirmationDialog(
                 "Remove all downloads?", isPresented: isAsking(.removeAll), titleVisibility: .visible
             ) {
-                Button("Remove all", role: .destructive) {
+                Button(DeviceText.title("Remove all"), role: .destructive) {
                     // Asked once more, in its own alert, once this one has gone.
                     Task {
                         try? await Task.sleep(for: .milliseconds(400))
@@ -397,7 +399,7 @@ struct DownloadsScreen: View {
                     }
                 }
             } message: {
-                Text("Every downloaded song, album and playlist leaves this phone.")
+                Text("Every downloaded song, album and playlist leaves this \(DeviceText.device).")
             }
     }
 }

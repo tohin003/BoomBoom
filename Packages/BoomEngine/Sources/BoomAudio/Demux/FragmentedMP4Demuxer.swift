@@ -94,31 +94,6 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
         return events
     }
 
-    // MARK: Boxes
-
-    /// Visits each child box of `parent` with its type and a cursor over its body.
-    private func forEachBox(
-        _ parent: inout ByteCursor, _ visit: (String, inout ByteCursor) throws -> Void
-    ) throws {
-        while parent.remaining >= 8 {
-            let size = Int(try parent.u32())
-            let type = try parent.fourCC()
-            var headerLength = 8
-            var total = size
-            if size == 1 {
-                total = Int(clamping: try parent.u64())
-                headerLength = 16
-            } else if size == 0 {
-                total = parent.remaining + 8
-            }
-            guard total >= headerLength, total - headerLength <= parent.remaining else {
-                throw DemuxError.corrupt("box '\(type)' overruns its parent")
-            }
-            var body = try parent.sub(total - headerLength)
-            try visit(type, &body)
-        }
-    }
-
     // MARK: The header (moov)
 
     private struct SampleEntry {
@@ -142,7 +117,7 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
         var extendsDefaults: [UInt32: (duration: UInt32, size: UInt32)] = [:]
         var movieTimescale: UInt32 = 0
         var movieDuration: UInt64 = 0
-        try forEachBox(&moov) { type, body in
+        try moov.forEachBox { type, body in
             switch type {
             case "mvhd":
                 let version = try body.u8()
@@ -154,7 +129,7 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
                 let header = try parseTrack(&body)
                 if audio == nil, header.isAudio, header.entry != nil { audio = header }
             case "mvex":
-                try forEachBox(&body) { type, trex in
+                try body.forEachBox { type, trex in
                     if type == "mehd" {
                         // A fragmented movie states its whole length here; mvhd's is then zero.
                         let version = try trex.u8()
@@ -177,11 +152,12 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
         guard let audio, let entry = audio.entry, audio.timescale > 0 else {
             throw DemuxError.unsupported("no playable audio track in the header")
         }
-        trackID = audio.id
+        // A real lead-in is the encoder's start-up, a fraction of a second: a minute or more means the bytes are wrong.
+        guard audio.leadIn < Int64(audio.timescale) * 60 else {
+            throw DemuxError.corrupt("an edit that skips \(audio.leadIn) units")
+        }
         let defaults = extendsDefaults[audio.id]
-        defaultDuration = defaults.flatMap { $0.duration > 0 ? $0.duration : nil }
-        defaultSize = defaults.flatMap { $0.size > 0 ? $0.size : nil }
-        return AudioTrackInfo(
+        let info = AudioTrackInfo(
             codec: entry.codec,
             timescale: audio.timescale,
             sampleRate: entry.sampleRate > 0 ? entry.sampleRate : Double(audio.timescale),
@@ -189,15 +165,22 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
             magicCookie: entry.magicCookie,
             audioSpecificConfig: entry.audioSpecificConfig,
             leadIn: audio.leadIn,
-            defaultPacketDuration: defaultDuration.map(Int.init),
+            defaultPacketDuration: defaults.flatMap { $0.duration > 0 ? Int($0.duration) : nil },
             duration: movieTimescale > 0 && movieDuration > 0 && movieDuration != UInt64(UInt32.max)
                 ? Double(movieDuration) / Double(movieTimescale) : nil
         )
+        guard info.isWithinLimits else {
+            throw DemuxError.corrupt("a track of \(info.channels) channels at \(info.sampleRate) Hz")
+        }
+        trackID = audio.id
+        defaultDuration = defaults.flatMap { $0.duration > 0 ? $0.duration : nil }
+        defaultSize = defaults.flatMap { $0.size > 0 ? $0.size : nil }
+        return info
     }
 
     private func parseTrack(_ trak: inout ByteCursor) throws -> TrackHeader {
         var header = TrackHeader()
-        try forEachBox(&trak) { type, body in
+        try trak.forEachBox { type, body in
             switch type {
             case "tkhd":
                 let version = try body.u8()
@@ -205,7 +188,7 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
                 try body.skip(version == 1 ? 16 : 8)
                 header.id = try body.u32()
             case "edts":
-                try forEachBox(&body) { type, list in
+                try body.forEachBox { type, list in
                     guard type == "elst" else { return }
                     let version = try list.u8()
                     try list.skip(3)
@@ -228,7 +211,7 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
                     }
                 }
             case "mdia":
-                try forEachBox(&body) { type, media in
+                try body.forEachBox { type, media in
                     switch type {
                     case "mdhd":
                         let version = try media.u8()
@@ -239,9 +222,9 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
                         try media.skip(8)
                         header.isAudio = try media.fourCC() == "soun"
                     case "minf":
-                        try forEachBox(&media) { type, info in
+                        try media.forEachBox { type, info in
                             guard type == "stbl" else { return }
-                            try forEachBox(&info) { type, table in
+                            try info.forEachBox { type, table in
                                 guard type == "stsd" else { return }
                                 header.entry = try parseSampleDescriptions(&table)
                             }
@@ -260,7 +243,7 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
     private func parseSampleDescriptions(_ stsd: inout ByteCursor) throws -> SampleEntry? {
         try stsd.skip(8)
         var entry: SampleEntry?
-        try forEachBox(&stsd) { type, body in
+        try stsd.forEachBox { type, body in
             guard entry == nil else { return }
             switch type {
             case "mp4a", "Opus":
@@ -306,12 +289,12 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
                     codec: .opus, channels: Int(head[9]), sampleRate: 48_000, magicCookie: head,
                     audioSpecificConfig: Data())
             case "wave":
-                try forEachBox(&box, visit)
+                try box.forEachBox(visit)
             default:
                 break
             }
         }
-        try forEachBox(&body, visit)
+        try body.forEachBox(visit)
         guard let entry else { throw DemuxError.unsupported("'\(type)' audio without codec setup") }
         return entry
     }
@@ -397,7 +380,7 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
     private func parseFragment(_ moof: inout ByteCursor, moofStart: Int64) throws -> Fragment? {
         guard let trackID else { throw DemuxError.missingHeader }
         var result: Fragment?
-        try forEachBox(&moof) { type, traf in
+        try moof.forEachBox { type, traf in
             guard type == "traf", result == nil else { return }
             var id: UInt32 = 0
             var duration = defaultDuration
@@ -405,7 +388,7 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
             var baseDecodeTime: Int64 = 0
             var hasAbsoluteBase = false
             var runs: [Run] = []
-            try forEachBox(&traf) { type, body in
+            try traf.forEachBox { type, body in
                 switch type {
                 case "tfhd":
                     let flags = try body.u32() & 0xFF_FFFF
@@ -421,7 +404,11 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
                 case "tfdt":
                     let version = try body.u8()
                     try body.skip(3)
-                    baseDecodeTime = version == 1 ? Int64(clamping: try body.u64()) : Int64(try body.u32())
+                    let base = version == 1 ? try body.u64() : UInt64(try body.u32())
+                    guard base <= UInt64(latestMediaTime) else {
+                        throw DemuxError.corrupt("a fragment that starts at \(base)")
+                    }
+                    baseDecodeTime = Int64(base)
                 case "trun":
                     let flags = try body.u32() & 0xFF_FFFF
                     let count = Int(try body.u32())
@@ -480,6 +467,7 @@ public final class FragmentedMP4Demuxer: AudioDemuxer {
                 }
                 position += sample.size
                 time += Int64(duration)
+                guard time <= latestMediaTime else { throw DemuxError.corrupt("a fragment that runs on past \(time)") }
             }
         }
         return packets

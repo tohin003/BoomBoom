@@ -22,6 +22,9 @@ struct IconButton: View {
         }
         .buttonStyle(PressScaleStyle())
         .accessibilityLabel(label)
+        #if os(macOS)
+        .help(label)
+        #endif
     }
 }
 
@@ -37,13 +40,15 @@ struct PressScaleStyle: ButtonStyle {
     }
 }
 
-/// A turning arc, drawn around a play button while the song loads or buffers.
+/// A turning arc, drawn around a play button while the song loads or buffers. Still while the window cannot be seen.
 struct SpinnerRing: View {
     var color: Color = BoomColor.accent
     var lineWidth: CGFloat = 3
 
+    @Environment(\.isOnScreen) private var isOnScreen
+
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: nil, paused: !isOnScreen)) { context in
             let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
             Circle()
                 .trim(from: 0, to: 0.28)
@@ -54,13 +59,15 @@ struct SpinnerRing: View {
     }
 }
 
-/// Three bouncing bars marking the entry that is playing. Still while paused.
+/// Three bouncing bars marking the entry that is playing. Still while paused, and while the window cannot be seen.
 struct PlayingBars: View {
     var isPlaying: Bool
     var color: Color = BoomColor.accent
 
+    @Environment(\.isOnScreen) private var isOnScreen
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying || !isOnScreen)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             Canvas { graphics, size in
                 let barWidth = size.width / 5
@@ -78,7 +85,8 @@ struct PlayingBars: View {
     }
 }
 
-/// One line of text that scrolls sideways when it does not fit, then rests, then scrolls again.
+/// One line of text that scrolls sideways when it does not fit, then rests, then scrolls again. It rests while the
+/// window cannot be seen.
 struct MarqueeText: View {
     let text: String
     var font: Font = BoomFont.itemTitle
@@ -91,6 +99,7 @@ struct MarqueeText: View {
     @State private var boxWidth: CGFloat = 0
     @State private var phase: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOnScreen) private var isOnScreen
 
     private let gap: CGFloat = 40
     private var overflows: Bool { textWidth > boxWidth + 1 && boxWidth > 0 }
@@ -123,7 +132,7 @@ struct MarqueeText: View {
             }
             .accessibilityElement()
             .accessibilityLabel(text)
-            .task(id: "\(text)|\(overflows)|\(reduceMotion)") { await run() }
+            .task(id: "\(text)|\(overflows)|\(reduceMotion)|\(isOnScreen)") { await run() }
     }
 
     private var label: some View {
@@ -144,7 +153,7 @@ struct MarqueeText: View {
 
     private func run() async {
         resetPhase()
-        guard overflows, !reduceMotion else { return }
+        guard overflows, !reduceMotion, isOnScreen else { return }
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(2.5))
             guard !Task.isCancelled else { return }
@@ -199,13 +208,13 @@ struct SleepTimerMenuItems: View {
 
     var body: some View {
         ForEach([5, 10, 15, 30, 45, 60], id: \.self) { minutes in
-            Button("\(minutes) minutes") {
+            Button(DeviceText.title("\(minutes) minutes")) {
                 player.setSleepTimer(.at(Date().addingTimeInterval(TimeInterval(minutes * 60))))
             }
         }
-        Button("End of song") { player.setSleepTimer(.endOfSong) }
+        Button(DeviceText.title("End of song")) { player.setSleepTimer(.endOfSong) }
         if player.sleepTimer != nil {
-            Button("Turn off timer", role: .destructive) { player.setSleepTimer(nil) }
+            Button(DeviceText.title("Turn off timer"), role: .destructive) { player.setSleepTimer(nil) }
         }
     }
 }

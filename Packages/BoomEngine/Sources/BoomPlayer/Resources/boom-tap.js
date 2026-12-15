@@ -1,8 +1,10 @@
 // BoomBoom's script inside the hidden YouTube Music tab. It runs at document start, in the page's own world, and:
 //   1. removes the ad instructions from the player's answers, so no ad is ever fetched or played;
 //   2. keeps the page silent (the app plays the audio itself);
-//   3. narrows the formats to the best audio (never a low-bitrate fallback) and the smallest picture;
-//   4. copies the audio the player appends to the browser's media pipeline to the app, for the song the app asked for;
+//   3. narrows the formats to the best audio (never a low-bitrate fallback) and the smallest picture, or, when the
+//      app asks for a song's picture (the Mac's video mode), one H.264 picture of a size the app names;
+//   4. copies the audio (and that picture) the player appends to the browser's media pipeline to the app, for the
+//      song the app asked for;
 //   5. takes commands from the app: load a song, move the fetch position, stop.
 // It relies on web standards (Media Source Extensions, fetch) and on one long-lived player call (loadVideoById),
 // not on the page's internals.
@@ -23,7 +25,9 @@
   };
 
   const boom = (window.__boom = {});
-  // The song the app wants now: { token, videoId }. Audio is passed on only for this song.
+  // The song the app wants now: { token, videoId, audio, picture, keptPicture }. `audio` says whether its audio is
+  // wanted, `picture` the tallest picture to pass on (0: none), and `keptPicture` whether an H.264 picture was kept
+  // for it from the player's answer. Media is passed on only for this song.
   let job = null;
   // The video the player's latest answer was about.
   let answeredVideoId = null;
@@ -112,14 +116,32 @@
     const best = pool.reduce((a, b) => ((a.bitrate || 0) >= (b.bitrate || 0) ? a : b));
 
     let kept = video;
-    if (settings.video === 'none') {
-      kept = [];
-    } else if (settings.video === 'lowest' && video.length) {
-      const playable = narrow(video, (format) => canDecode(String(format.mimeType)));
-      kept = [playable.reduce((a, b) => ((a.bitrate || 1e12) <= (b.bitrate || 1e12) ? a : b))];
+    // The app wants this song's picture: the tallest H.264 picture up to the size asked for (the app decodes H.264
+    // itself), or the smallest H.264 one when none is that small. Without H.264 the picture is not offered.
+    const details = answer.videoDetails || {};
+    let picture;
+    if (job && job.picture > 0 && details.videoId === job.videoId) {
+      const h264 = video.filter((format) => /avc1/i.test(String(format.mimeType)) && canDecode(String(format.mimeType)));
+      const fits = h264.filter((format) => (format.height || 0) <= job.picture);
+      const taller = (a, b) => ((a.height || 0) > (b.height || 0) || ((a.height || 0) === (b.height || 0) && (a.bitrate || 0) > (b.bitrate || 0)) ? a : b);
+      const smaller = (a, b) => ((a.height || 1e6) <= (b.height || 1e6) ? a : b);
+      const chosenPicture = fits.length ? fits.reduce(taller) : h264.length ? h264.reduce(smaller) : null;
+      picture = chosenPicture
+        ? { itag: chosenPicture.itag, mime: String(chosenPicture.mimeType), width: chosenPicture.width || 0, height: chosenPicture.height || 0, bitrate: chosenPicture.bitrate || 0 }
+        : null;
+      if (chosenPicture) kept = [chosenPicture];
+      job.keptPicture = !!chosenPicture;
+    }
+    if (picture === undefined || picture === null) {
+      if (settings.video === 'none') {
+        kept = [];
+      } else if (settings.video === 'lowest' && video.length) {
+        const playable = narrow(video, (format) => canDecode(String(format.mimeType)));
+        kept = [playable.reduce((a, b) => ((a.bitrate || 1e12) <= (b.bitrate || 1e12) ? a : b))];
+      }
     }
     streaming.adaptiveFormats = kept.concat([best]);
-    return { itag: best.itag, mime: String(best.mimeType), bitrate: best.bitrate || 0, quality: best.audioQuality || null, video: kept.length ? kept[0].itag : null };
+    return { itag: best.itag, mime: String(best.mimeType), bitrate: best.bitrate || 0, quality: best.audioQuality || null, video: kept.length ? kept[0].itag : null, picture };
   }
 
   // ---- The player's answers -------------------------------------------------------------------------------------
@@ -134,11 +156,14 @@
         .map((format) => ({ itag: format.itag, mime: String(format.mimeType), bitrate: format.bitrate, quality: format.audioQuality }));
       const config = answer.playerConfig && answer.playerConfig.audioConfig;
       if (details.videoId) answeredVideoId = details.videoId;
+      const isJob = !!(job && job.videoId === details.videoId);
       post({
-        t: 'player', token: job && job.videoId === details.videoId ? job.token : null,
+        t: 'player', token: isJob ? job.token : null,
         videoId: details.videoId || null, status: playability.status || null, reason: playability.reason || null,
         seconds: num(Number(details.lengthSeconds)), isLive: !!details.isLive, loudnessDb: config ? num(config.loudnessDb) : null,
         audio, chosen: chosen || null,
+        // Whether the app asked for this song's picture, and the one kept for it (null: none it can show).
+        wantsPicture: isJob && job.picture > 0, picture: (chosen && chosen.picture) || null,
       });
     } catch (error) { report('player answer', error); }
   }
@@ -248,7 +273,10 @@
     record.heldBytes = 0;
   }
   function wanted(record) {
-    return record.isAudio && job && record.videoId === job.videoId;
+    if (!job || record.videoId !== job.videoId) return false;
+    // A picture only in the H.264 format kept for the job: never the smallest picture the page falls back on when
+    // none was offered, and nothing once the app has given the picture up.
+    return record.isAudio ? job.audio : job.keptPicture && /avc1/i.test(record.mime);
   }
   function hookMediaSource(Constructor) {
     if (!Constructor || Constructor.prototype.__boomHooked) return;
@@ -316,13 +344,17 @@
           record.appends = (record.appends || 0) + 1;
           record.bytes = (record.bytes || 0) + (data ? data.byteLength || 0 : 0);
         }
-        if (record && record.isAudio) {
+        // Claimed buffers (the job's audio, and its picture when asked for) are passed on. Audio nobody claimed is
+        // held back a while; a picture nobody asked for is never copied.
+        const claimed = record && record.token && job && record.token === job.token;
+        const holds = record && record.isAudio && !record.token && !(job && job.videoId === record.videoId && !job.audio);
+        if (claimed || (holds && record.heldBytes + (data ? data.byteLength || 0 : 0) <= HELD_LIMIT)) {
           const bytes = data instanceof ArrayBuffer
             ? new Uint8Array(data)
             : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-          if (record.token && job && record.token === job.token) {
+          if (claimed) {
             passOn(record, bytes);
-          } else if (!record.token && record.heldBytes + bytes.length <= HELD_LIMIT) {
+          } else {
             // The app may claim this song a moment from now (a page that opened straight onto it).
             record.held.push(bytes.slice());
             record.heldBytes += bytes.length;
@@ -335,10 +367,12 @@
     bufferPrototype.abort = function () {
       try {
         const record = recordOf.get(this);
-        if (record && record.isAudio) {
-          if (record.token) post({ t: 'restart', token: record.token, id: record.id });
+        if (record && record.token) {
+          post({ t: 'restart', token: record.token, id: record.id });
+        } else if (record && record.isAudio && record.held.length > 1) {
           // Held pieces before a restart are a cut-off segment, except a complete stream header.
-          else if (record.held.length > 1) { record.held = record.held.slice(0, 1); record.heldBytes = record.held[0].length; }
+          record.held = record.held.slice(0, 1);
+          record.heldBytes = record.held[0].length;
         }
       } catch (error) { report('abort', error); }
       return nativeAbort.apply(this, arguments);
@@ -354,10 +388,16 @@
   };
   const video = () => document.querySelector('video');
 
+  /// What a job wants of its song: its audio (unless `audio` is false) and its picture up to `picture` pixels tall.
+  const makeJob = (token, videoId, wants) => ({
+    token, videoId, audio: !(wants && wants.audio === false), picture: (wants && Number(wants.picture)) || 0,
+    keptPicture: false,
+  });
+
   /// Starts fetching a song. Returns 'ok', or 'no-player' when the page has no player yet (the app then opens the
   /// song's page instead and calls `adopt`).
-  boom.load = function (token, videoId) {
-    job = { token, videoId };
+  boom.load = function (token, videoId, wants) {
+    job = makeJob(token, videoId, wants);
     // Audio held back for a song nobody claimed is of no use now.
     for (const record of records) {
       if (!record.token) { record.held = []; record.heldBytes = 0; }
@@ -369,8 +409,12 @@
   };
 
   /// Claims a song the page is already loading (it was opened straight onto that song).
-  boom.adopt = function (token, videoId) {
-    job = { token, videoId };
+  boom.adopt = function (token, videoId, wants) {
+    // The app adopts on the page's hello and again once its player is ready: an H.264 picture kept from the
+    // player's answer in between stays kept while the same job still wants a picture.
+    const kept = !!(job && job.token === token && job.keptPicture);
+    job = makeJob(token, videoId, wants);
+    job.keptPicture = kept && job.picture > 0;
     for (const record of records) {
       if (!record.token && wanted(record)) claim(record);
     }
@@ -394,21 +438,34 @@
     // How the page's player is doing, for the app's trace when audio stops arriving.
     const api = player();
     let audioEnd = null;
+    let pictureEnd = null;
     for (const record of records) {
       if (record.token !== token) continue;
       try {
         const ranges = record.buffer.buffered;
         for (let i = 0; i < ranges.length; i++) {
-          if (ranges.start(i) <= element.currentTime + 0.5 && ranges.end(i) >= element.currentTime) audioEnd = ranges.end(i);
+          if (ranges.start(i) <= element.currentTime + 0.5 && ranges.end(i) >= element.currentTime) {
+            if (record.isAudio) audioEnd = ranges.end(i); else pictureEnd = ranges.end(i);
+          }
         }
       } catch (error) { /* the buffer was removed */ }
     }
     return {
       at: num(element.currentTime), duration: num(element.duration), ready: element.readyState,
-      network: element.networkState, paused: element.paused, audioEnd: num(audioEnd),
+      network: element.networkState, paused: element.paused, audioEnd: num(audioEnd), pictureEnd: num(pictureEnd),
       mediaError: element.error ? element.error.code : null,
       playerState: api && api.getPlayerState ? num(api.getPlayerState()) : null,
     };
+  };
+
+  /// The app gave up the job's picture: nothing more of it is passed on. Its audio carries on as it is.
+  boom.dropPicture = function (token) {
+    if (!job || job.token !== token) return;
+    job.picture = 0;
+    job.keptPicture = false;
+    for (const record of records) {
+      if (record.token === token && !record.isAudio) record.token = null;
+    }
   };
 
   /// Stops fetching for a song.

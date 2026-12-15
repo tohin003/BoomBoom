@@ -1,5 +1,9 @@
 import SwiftUI
+#if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 // The sound screen's controls sit inside a scroll view inside a sheet, where three things want the same finger: the
 // control, the scroll view and the sheet's pull-to-dismiss. SwiftUI gestures cannot say who wins reliably there, so
@@ -18,6 +22,7 @@ enum FingerEvent {
     case tapped(CGPoint)
 }
 
+#if os(iOS)
 /// One finger, tracked for a sound control.
 final class FingerRecognizer: UIGestureRecognizer {
     enum Mode {
@@ -191,6 +196,70 @@ enum SoundHaptics {
     /// A stroke crossed into the next band; a button was pressed.
     static func tick() { selection.selectionChanged() }
 }
+
+#elseif os(macOS)
+/// The Mac's pointer on the same controls: the press is the finger coming down, the drag its moves, the release its
+/// lifting. A mouse drag never scrolls, so both modes own the pointer from the press; a double click is the double tap.
+struct TouchSurface: NSViewRepresentable {
+    enum Mode {
+        case immediate
+        case horizontal
+    }
+
+    let mode: Mode
+    var onDoubleTap: (@MainActor () -> Void)?
+    let onEvent: @MainActor (FingerEvent) -> Void
+
+    func makeNSView(context: Context) -> PointerView {
+        let view = PointerView()
+        updateNSView(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ view: PointerView, context: Context) {
+        view.onEvent = onEvent
+        view.onDoubleTap = onDoubleTap
+    }
+
+    final class PointerView: NSView {
+        var onEvent: @MainActor (FingerEvent) -> Void = { _ in }
+        var onDoubleTap: (@MainActor () -> Void)?
+        private var isDown = false
+
+        override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func isAccessibilityElement() -> Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2, let onDoubleTap { onDoubleTap() }
+            isDown = true
+            onEvent(.began(point(of: event)))
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard isDown else { return }
+            onEvent(.moved(point(of: event)))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard isDown else { return }
+            isDown = false
+            onEvent(.ended(point(of: event)))
+        }
+
+        private func point(of event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+    }
+}
+
+/// The Mac has no haptics for these controls.
+@MainActor
+enum SoundHaptics {
+    static func prepare() {}
+    static func detent() {}
+    static func limit() {}
+    static func tick() {}
+}
+#endif
 
 /// Seconds since boot, the clock touches are timed on.
 @MainActor

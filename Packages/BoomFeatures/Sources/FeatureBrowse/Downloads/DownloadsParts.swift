@@ -154,7 +154,8 @@ struct DownloadCollectionRow: View {
         let store = services.downloads
         switch CollectionDownloadLook.of(collection.id, store: store, collector: DownloadCollector.shared) {
         case .arriving(let done, let total):
-            return store.isWaitingForWiFi ? "\(done) of \(total) · waiting for Wi-Fi" : "\(done) of \(total) downloaded"
+            return store.isWaitingForWiFi
+                ? "\(done) of \(total) · waiting for \(DeviceText.freeNetwork)" : "\(done) of \(total) downloaded"
         case .partlyFailed(let done, let total):
             return "\(done) of \(total) · \(total - done) couldn't be downloaded"
         case .downloaded, .notDownloaded, .collecting:
@@ -259,7 +260,7 @@ struct PageErrorView: View {
             ErrorView(message, retry: retry)
             if !services.downloads.downloaded.isEmpty {
                 NavigationLink(value: BrowseRoute.downloads) {
-                    Label("Play your downloads", systemImage: "arrow.down.circle.fill")
+                    Label(DeviceText.title("Play your downloads"), systemImage: "arrow.down.circle.fill")
                 }
                 .buttonStyle(FilledPillButtonStyle())
                 .accessibilityIdentifier("error.downloads")
@@ -279,20 +280,22 @@ struct WiFiWaitingBanner: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Waiting for Wi-Fi", systemImage: "wifi")
+            Label("Waiting for \(DeviceText.freeNetwork)", systemImage: "wifi")
                 .font(BoomFont.itemTitle)
                 .foregroundStyle(BoomColor.textPrimary)
-            Text("The phone is on mobile data, and downloads use Wi-Fi only. They start again as soon as you are on "
-                + "Wi-Fi.")
+            Text("The \(DeviceText.device) is \(DeviceText.onMeteredNetwork), and downloads use "
+                + "\(DeviceText.freeNetwork) only. They start again as soon as you are on \(DeviceText.freeNetwork).")
                 .font(BoomFont.itemSubtitle)
                 .foregroundStyle(BoomColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if offersMobileData {
-                Button("Use mobile data") { isAsking = true }
+                Button(DeviceText.title("Use \(DeviceText.meteredNetwork)")) { isAsking = true }
                     .buttonStyle(OutlinePillButtonStyle(isCompact: true))
                     .accessibilityIdentifier("downloads.mobileData")
-                    .confirmationDialog("Download over mobile data?", isPresented: $isAsking, titleVisibility: .visible) {
-                        Button("Use mobile data") { services.downloads.isMobileDataAllowed = true }
+                    .confirmationDialog(
+                        "Download \(DeviceText.overMeteredNetwork)?", isPresented: $isAsking, titleVisibility: .visible
+                    ) {
+                        Button(DeviceText.title("Use \(DeviceText.meteredNetwork)")) { services.downloads.isMobileDataAllowed = true }
                     } message: {
                         Text("A song is about 4 to 10 MB. This stays on until you turn it off in Settings.")
                     }

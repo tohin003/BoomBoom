@@ -68,8 +68,6 @@ public final class PlayerStore: PlaybackEngineDelegate {
     /// The listener's rating of the current song.
     public var likeStatus: LikeStatus { current?.likeStatus ?? .indifferent }
     public private(set) var sleepTimer: SleepTimer?
-    /// True while the queue for a new song or radio is being fetched.
-    public private(set) var isLoadingQueue = false
     /// The audio format being heard: "Opus · 141 kbps · 48 kHz". Nil until known.
     public private(set) var audioFormat: String?
     /// Where the sound is going: "AirPods Pro · 48 kHz · not resampled". Nil until something plays.
@@ -81,7 +79,28 @@ public final class PlayerStore: PlaybackEngineDelegate {
             prepareNext()
         }
     }
+    /// The player's own loudness, 0...1, on top of the system's (the Mac's volume slider). Kept across launches.
+    /// Nothing sets it on the iPhone, where it stays 1.
+    public var volume: Float {
+        didSet {
+            let clamped = Self.clamped(volume)
+            // Under @Observable, setting it here runs this observer again, with the value in range.
+            guard clamped == volume else { volume = clamped; return }
+            defaults.set(volume, forKey: Keys.volume)
+            engine.setVolume(volume)
+            if volume > 0 { unmutedVolume = volume }
+        }
+    }
+    /// The level `toggleMute` brings back: the last volume above zero, one for every volume control.
+    @ObservationIgnored private var unmutedVolume: Float = 0.6
     public let clock = PlaybackClock()
+
+    /// Silences the player, or brings back the last level it had above zero.
+    public func toggleMute() {
+        volume = volume > 0 ? 0 : max(unmutedVolume, 0.05)
+    }
+
+    private static func clamped(_ volume: Float) -> Float { volume.isNaN ? 1 : min(max(volume, 0), 1) }
 
     public var currentIndex: Int? {
         guard let currentEntryID else { return nil }
@@ -123,7 +142,9 @@ public final class PlayerStore: PlaybackEngineDelegate {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
-    @ObservationIgnored private var isFetchingMore = false
+    /// The queue (its `generation`) a request for more is out for; nil while none is. A request for an earlier queue
+    /// does not hold up this one.
+    @ObservationIgnored private var fetchingMoreFor: Int?
     @ObservationIgnored private var extras: [String: (lyrics: String?, related: String?)] = [:]
     /// Called after anything a Lock Screen would show has changed (song, playing or paused, a jump in time).
     @ObservationIgnored public var onChange: (@MainActor (PlayerStore) -> Void)?
@@ -139,6 +160,7 @@ public final class PlayerStore: PlaybackEngineDelegate {
         static let repeatMode = "player.repeatMode"
         static let shuffle = "player.shuffle"
         static let autoplay = "player.autoplay"
+        static let volume = "player.volume"
     }
 
     public init(api: any MusicAPI, engine: any PlaybackEngine, defaults: UserDefaults = .standard) {
@@ -148,7 +170,11 @@ public final class PlayerStore: PlaybackEngineDelegate {
         repeatMode = defaults.string(forKey: Keys.repeatMode).flatMap(RepeatMode.init(rawValue:)) ?? .off
         if defaults.bool(forKey: Keys.shuffle) { shuffle = .on(orderBefore: []) }
         isAutoplayEnabled = defaults.object(forKey: Keys.autoplay) as? Bool ?? true
+        let saved = defaults.object(forKey: Keys.volume) == nil ? 1 : defaults.float(forKey: Keys.volume)
+        volume = Self.clamped(saved)
+        if volume > 0 { unmutedVolume = volume }
         engine.delegate = self
+        engine.setVolume(volume)
     }
 
     // MARK: Starting playback
@@ -160,14 +186,19 @@ public final class PlayerStore: PlaybackEngineDelegate {
             [entry], current: entry.id,
             source: QueueSource(kind: .radio, label: "Radio", title: song.title))
         let request = generation
-        isLoadingQueue = true
         Task {
-            defer { if request == generation { isLoadingQueue = false } }
             guard let radio = try? await api.watchQueue(WatchEndpoint(videoId: song.videoId)),
                   request == generation else { return }
             rememberExtras(for: song.videoId, from: radio)
             // The radio starts with the song itself; everything after it goes up next.
-            let start = radio.songs.firstIndex { $0.videoId == song.videoId }.map { $0 + 1 } ?? 0
+            let own = radio.songs.firstIndex { $0.videoId == song.videoId }
+            // The radio's copy knows the song's video version, which the tapped row does not: the entry takes it,
+            // in place.
+            if let own, let version = radio.songs[own].videoVersion,
+               let index = queue.firstIndex(where: { $0.id == entry.id }) {
+                queue[index].song.videoVersion = version
+            }
+            let start = own.map { $0 + 1 } ?? 0
             appendArrivals(radio.songs[min(start, radio.songs.count)...].filter(\.isAvailable))
             continuation = radio.continuation
             prepareNext()
@@ -188,10 +219,8 @@ public final class PlayerStore: PlaybackEngineDelegate {
     public func play(_ endpoint: WatchEndpoint, source: QueueSource? = nil, shuffled: Bool? = nil) {
         generation += 1
         let request = generation
-        isLoadingQueue = true
         if queue.isEmpty { status = .loading }
         Task {
-            defer { if request == generation { isLoadingQueue = false } }
             do {
                 let result = try await api.watchQueue(endpoint)
                 guard request == generation else { return }
@@ -205,7 +234,6 @@ public final class PlayerStore: PlaybackEngineDelegate {
                     ? result.songs[result.currentIndex].videoId : songs[0].videoId
                 let start = entries.first { $0.song.videoId == wanted } ?? entries[0]
                 if let videoId = endpoint.videoId { rememberExtras(for: videoId, from: result) }
-                generation -= 1
                 replaceQueue(entries, current: start.id, source: source, shuffled: shuffled, keepsOrder: true)
                 continuation = result.continuation
             } catch {
@@ -611,14 +639,14 @@ public final class PlayerStore: PlaybackEngineDelegate {
 
     /// Loads more of the radio. At the end of a plain list, starts a radio from its last song when autoplay is on.
     private func fetchMore(thenAdvance: Bool) {
-        guard !isFetchingMore, let last = queue.last else { return }
+        guard fetchingMoreFor != generation, let last = queue.last else { return }
         let token = continuation
         guard token != nil || (isAutoplayEnabled && thenAdvance) else { return }
-        isFetchingMore = true
         let request = generation
+        fetchingMoreFor = request
         let known = Set(queue.map(\.song.videoId))
         Task {
-            defer { isFetchingMore = false }
+            defer { if fetchingMoreFor == request { fetchingMoreFor = nil } }
             var songs: [Song] = []
             var nextToken: String?
             if let token {

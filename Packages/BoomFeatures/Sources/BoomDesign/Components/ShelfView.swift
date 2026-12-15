@@ -40,6 +40,7 @@ public struct ShelfView: View {
             }
             content
         }
+        .loadsArtworkWhenNear()
     }
 
     private var moreAction: (() -> Void)? {
@@ -104,7 +105,7 @@ public struct ShelfView: View {
             }
         }
         if let rowLimit, shelf.items.count > rowLimit || shelf.more != nil, let moreAction {
-            Button("Show all", action: moreAction)
+            Button(DeviceText.title("Show all"), action: moreAction)
                 .buttonStyle(OutlinePillButtonStyle())
                 .padding(.horizontal, BoomMetrics.margin)
         }
@@ -177,6 +178,7 @@ struct ShelfCarousel: View {
         .contentMargins(.horizontal, BoomMetrics.margin, for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
+        .pagedByArrows()
     }
 }
 
@@ -200,7 +202,7 @@ struct ShelfColumns: View {
                                 .padding(.trailing, 14)
                         }
                     }
-                    .containerRelativeFrame(.horizontal) { width, _ in (width * 0.88).rounded() }
+                    .containerRelativeFrame(.horizontal) { width, _ in Self.columnWidth(in: width) }
                 }
             }
             .scrollTargetLayout()
@@ -208,6 +210,17 @@ struct ShelfColumns: View {
         .contentMargins(.horizontal, BoomMetrics.margin, for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
+        .pagedByArrows()
+    }
+
+    /// Nearly the screen's width on the iPhone, so the next column peeks in; on the Mac as many whole columns of
+    /// about a row's width as the window holds, so none is cut at its edge.
+    private static func columnWidth(in width: CGFloat) -> CGFloat {
+        #if os(macOS)
+        (width / CGFloat(max(1, Int(width / 300)))).rounded(.down)
+        #else
+        (width * 0.88).rounded()
+        #endif
     }
 }
 
@@ -219,11 +232,15 @@ struct ShelfGrid: View {
 
     var body: some View {
         let spacing: CGFloat = 12
+        #if os(macOS)
+        let layout = GridLayout(width: width, spacing: spacing)
+        let cover = layout.cover
+        let columns = layout.columns
+        #else
         let cover = max(80, ((width - BoomMetrics.margin * 2 - spacing) / 2).rounded(.down))
-        LazyVGrid(
-            columns: [GridItem(.fixed(cover), spacing: spacing, alignment: .top), GridItem(.fixed(cover))],
-            alignment: .leading, spacing: 20
-        ) {
+        let columns = [GridItem(.fixed(cover), spacing: spacing, alignment: .top), GridItem(.fixed(cover))]
+        #endif
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
             ForEach(items) { item in
                 ItemCard(item, width: item.isVideo ? cover * 9 / 16 : cover, context: context)
             }
@@ -282,30 +299,30 @@ public struct TopResultCard: View {
                 switch item {
                 case .artist:
                     Button { actions.play(item, shuffled: true) } label: {
-                        Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
+                        Label("Shuffle", systemImage: "shuffle").sharesCardWidth()
                     }
                     .buttonStyle(FilledPillButtonStyle())
                     Button { actions.startRadio(item) } label: {
-                        Label("Radio", systemImage: "dot.radiowaves.left.and.right").frame(maxWidth: .infinity)
+                        Label("Radio", systemImage: "dot.radiowaves.left.and.right").sharesCardWidth()
                     }
                     .buttonStyle(TonalPillButtonStyle())
                 case .song:
                     Button { actions.play(item) } label: {
-                        Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        Label("Play", systemImage: "play.fill").sharesCardWidth()
                     }
                     .buttonStyle(FilledPillButtonStyle())
                     Button { actions.enqueue(item, next: true) } label: {
-                        Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward")
-                            .frame(maxWidth: .infinity)
+                        Label(DeviceText.title("Play next"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                            .sharesCardWidth()
                     }
                     .buttonStyle(TonalPillButtonStyle())
                 case .album, .playlist:
                     Button { actions.play(item) } label: {
-                        Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        Label("Play", systemImage: "play.fill").sharesCardWidth()
                     }
                     .buttonStyle(FilledPillButtonStyle())
                     Button { actions.play(item, shuffled: true) } label: {
-                        Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
+                        Label("Shuffle", systemImage: "shuffle").sharesCardWidth()
                     }
                     .buttonStyle(TonalPillButtonStyle())
                 }
@@ -315,6 +332,22 @@ public struct TopResultCard: View {
         .padding(14)
         .background(BoomColor.surface, in: RoundedRectangle(cornerRadius: BoomMetrics.cardRadius))
         .itemContextMenu(item, likeOverride: $likeOverride)
+        #if os(macOS)
+        // A card of its own size at the window's left, as the Mac's Music shows its top result.
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #endif
+    }
+}
+
+private extension View {
+    /// The top result's buttons share the card's width on the iPhone; on the Mac each is as wide as its label.
+    func sharesCardWidth() -> some View {
+        #if os(macOS)
+        self
+        #else
+        frame(maxWidth: .infinity)
+        #endif
     }
 }
 
@@ -351,3 +384,86 @@ extension EnvironmentValues {
     /// The side padding of `ItemRow`s. Containers that pad themselves set it to 0.
     @Entry public var boomRowInset: CGFloat = BoomMetrics.margin
 }
+
+#if os(macOS)
+/// Cards across a Mac window: as many of at least the carousel's size as fit, sharing the width.
+public struct GridLayout {
+    public let cover: CGFloat
+    public let columns: [GridItem]
+
+    public init(width: CGFloat, spacing: CGFloat) {
+        let room = width - BoomMetrics.margin * 2
+        let count = max(2, Int((room + spacing) / (BoomMetrics.cardCover + spacing)))
+        cover = max(80, ((room - spacing * CGFloat(count - 1)) / CGFloat(count)).rounded(.down))
+        columns = Array(repeating: GridItem(.fixed(cover), spacing: spacing, alignment: .top), count: count)
+    }
+}
+#endif
+
+extension View {
+    /// On the Mac, round arrows at a shelf's two ends while the pointer is over it, a page each way: a mouse wheel
+    /// does not scroll sideways. Nothing on the iPhone.
+    func pagedByArrows() -> some View {
+        #if os(macOS)
+        modifier(ArrowPaging())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct ArrowPaging: ViewModifier {
+    /// Where the shelf stands: how far it has scrolled, how far it can, and how much shows at once.
+    private struct Extent: Equatable {
+        var offset: CGFloat = 0
+        var minimum: CGFloat = 0
+        var maximum: CGFloat = 0
+        var page: CGFloat = 0
+    }
+
+    @State private var position = ScrollPosition(edge: .leading)
+    @State private var extent = Extent()
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Extent.self) { geometry in
+                Extent(
+                    offset: geometry.contentOffset.x, minimum: -geometry.contentInsets.leading,
+                    maximum: geometry.contentSize.width + geometry.contentInsets.trailing - geometry.containerSize.width,
+                    page: geometry.containerSize.width * 0.8)
+            } action: { _, new in
+                extent = new
+            }
+            .onHover { isHovered = $0 }
+            .overlay(alignment: .leading) {
+                if isHovered, extent.offset > extent.minimum + 1 {
+                    arrow("chevron.left", label: "Back") { max(extent.minimum, extent.offset - extent.page) }
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if isHovered, extent.offset < extent.maximum - 1 {
+                    arrow("chevron.right", label: "Forward") { min(extent.maximum, extent.offset + extent.page) }
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: isHovered)
+    }
+
+    private func arrow(_ symbol: String, label: String, to target: @escaping () -> CGFloat) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.35)) { position.scrollTo(x: target()) }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .bold))
+                .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .padding(.horizontal, 6)
+        .accessibilityLabel(label)
+        .transition(.opacity)
+    }
+}
+#endif

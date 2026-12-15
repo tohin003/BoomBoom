@@ -39,6 +39,10 @@ public enum BrowseStart: Hashable, Sendable {
     case downloads
     /// The "My Top 100" screen, pushed onto Library.
     case topSongs
+    #if os(macOS)
+    /// The Mac sidebar's History.
+    case history
+    #endif
 }
 
 /// The app's frame: Home, Explore and Library, each with its own navigation stack, a flat tab bar, and the
@@ -107,12 +111,14 @@ public struct BrowseShell<PlayerBar: View>: View {
         } message: { notice in
             Text(notice.message)
         }
+        #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             isKeyboardUp = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             isKeyboardUp = false
         }
+        #endif
     }
 
     private var navigator: BoomNavigator {
@@ -167,6 +173,9 @@ final class ShellRouter {
         case .settings: startPath = [.settings]
         case .downloads: tab = .library; startPath = [.downloads]
         case .topSongs: tab = .library; startPath = [.topSongs]
+        #if os(macOS)
+        case .history: tab = .library
+        #endif
         }
         selected = tab
         visited = [tab]

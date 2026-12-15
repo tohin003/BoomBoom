@@ -52,9 +52,11 @@ struct CollapsingTitle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .navigationTitle(isShown ? title : "")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(BoomColor.background, for: .navigationBar)
+            .inlineTitle()
+            .navigationBarBackground(BoomColor.background)
+            #if os(iOS)
             .toolbarBackgroundVisibility(isShown ? .visible : .hidden, for: .navigationBar)
+            #endif
             .animation(.easeInOut(duration: 0.2), value: isShown)
     }
 }
@@ -62,6 +64,18 @@ struct CollapsingTitle: ViewModifier {
 extension View {
     func collapsingTitle(_ title: String, isShown: Bool) -> some View {
         modifier(CollapsingTitle(title: title, isShown: isShown))
+    }
+
+    /// The title of a page that opens with its own heading. The Mac names a page once, so there the title moves into
+    /// the toolbar only when the heading has scrolled away (`collapsingTitle`); the iPhone keeps it in the bar.
+    func headingTitle(_ title: String, isShown: Bool) -> some View {
+        #if os(macOS)
+        collapsingTitle(title, isShown: isShown)
+        #else
+        navigationTitle(title)
+            .inlineTitle()
+            .navigationBarBackground(BoomColor.background)
+        #endif
     }
 
     /// Calls `action` with whether the scroll view has moved past `threshold` points.

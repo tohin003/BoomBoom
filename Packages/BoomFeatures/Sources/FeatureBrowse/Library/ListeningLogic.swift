@@ -13,7 +13,7 @@ enum ListeningShelves {
     static let topTitle = "My Top 100"
 
     /// Where a tap on these songs says they came from. No endpoint: nothing on a server stands behind them.
-    static let mostListenedSource = QueueSource(kind: .library, label: "Library", title: "Most listened")
+    static let mostListenedSource = QueueSource(kind: .library, label: "Library", title: DeviceText.title("Most listened"))
     static let topSource = QueueSource(kind: .library, label: "Playlist", title: topTitle)
 
     /// The latest songs played, newest first. Nil when nothing has been counted.
@@ -23,7 +23,7 @@ enum ListeningShelves {
 
     /// The first of the top list. Nil when it is empty.
     static func mostListened(_ top: [Listen]) -> Shelf? {
-        shelf("boom.mostlistened", "Most listened", top.prefix(mostListenedLimit))
+        shelf("boom.mostlistened", DeviceText.title("Most listened"), top.prefix(mostListenedLimit))
     }
 
     private static func shelf(_ id: String, _ title: String, _ listens: some Sequence<Listen>) -> Shelf? {
@@ -53,13 +53,15 @@ struct TopProgress: Equatable {
     /// The Library row's second line.
     func rowLine(keeps: Bool) -> String {
         if total == 0 { return "Fills up as you listen" }
-        return keeps ? "\(downloaded) of \(total) on this phone" : "\(total) songs · not kept on this phone"
+        return keeps
+            ? "\(downloaded) of \(total) on this \(DeviceText.device)"
+            : "\(total) songs · not kept on this \(DeviceText.device)"
     }
 
     /// The Top 100 screen's progress line, or nil when there is nothing to report.
     func progressLine(keeps: Bool) -> String? {
         guard total > 0 else { return nil }
-        guard keeps || downloaded > 0 else { return "Not kept on this phone" }
+        guard keeps || downloaded > 0 else { return "Not kept on this \(DeviceText.device)" }
         return "\(downloaded) of \(total) downloaded · \(DownloadSize.text(bytes))"
     }
 }

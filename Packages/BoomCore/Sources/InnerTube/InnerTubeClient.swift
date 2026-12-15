@@ -14,6 +14,21 @@ public final class InnerTubeClient: MusicAPI {
     public init(sessionProvider: any InnerTubeSessionProviding, urlSession: URLSession = .shared) {
         self.sessionProvider = sessionProvider
         self.urlSession = urlSession
+        // The first call of a launch would otherwise wait for the connection itself (about 0.2 s): it is opened now,
+        // while the app makes its window. Only on the app's shared session; tests bring their own.
+        if urlSession === URLSession.shared, let request = Self.warmUpRequest() {
+            urlSession.dataTask(with: request).resume()
+        }
+    }
+
+    /// The request that opens the connection: presented like every other call (as desktop Safari, not as this app
+    /// and its build), and without cookies.
+    static func warmUpRequest() -> URLRequest? {
+        guard let url = URL(string: "https://music.youtube.com/generate_204") else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpShouldHandleCookies = false
+        request.setValue(InnerTubeSession.desktopSafariUserAgent, forHTTPHeaderField: "User-Agent")
+        return request
     }
 
     // MARK: Search

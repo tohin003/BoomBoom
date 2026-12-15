@@ -27,7 +27,7 @@ struct AccountsSection: View {
                     Label(message, systemImage: "exclamationmark.triangle")
                         .font(BoomFont.itemSubtitle)
                         .foregroundStyle(BoomColor.textPrimary)
-                    Button("Try again") { session.retryBackend() }
+                    Button(DeviceText.title("Try again")) { session.retryBackend() }
                         .buttonStyle(OutlinePillButtonStyle(isCompact: true))
                 }
                 .padding(.vertical, 4)
@@ -47,7 +47,8 @@ struct AccountsSection: View {
                 .textCase(nil)
         } footer: {
             if session.accounts.count > 1 {
-                Text("Each account keeps its own library, likes and history. Tap one to switch.")
+                Text(
+                    "Each account keeps its own library, likes and history. \(DeviceText.tap.capitalized) one to switch.")
             }
         }
         .listRowBackground(BoomColor.surface)
@@ -99,9 +100,9 @@ struct AccountsSection: View {
 
             Menu {
                 if !entry.isActive {
-                    Button("Switch to this account", systemImage: "arrow.left.arrow.right") { switchTo(entry) }
+                    Button(DeviceText.title("Switch to this account"), systemImage: "arrow.left.arrow.right") { switchTo(entry) }
                 }
-                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                Button(DeviceText.title("Sign out"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
                     confirmation = .signOut(accountID: entry.id)
                 }
             } label: {
@@ -115,25 +116,25 @@ struct AccountsSection: View {
             .accessibilityLabel("Account options")
             .accessibilityIdentifier("settings.account.menu")
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        .rowActions(edge: .trailing, allowsFullSwipe: false) {
             // No destructive role: that would take the row away before the listener has confirmed.
-            Button("Sign out") { confirmation = .signOut(accountID: entry.id) }
+            Button(DeviceText.title("Sign out")) { confirmation = .signOut(accountID: entry.id) }
                 .tint(BoomColor.destructive)
         }
         .confirmationDialog(
             entry.account.map { "Sign out of \($0.name)?" } ?? "Sign out of this account?",
             isPresented: isAsking(.signOut(accountID: entry.id)), titleVisibility: .visible
         ) {
-            Button("Sign out", role: .destructive) {
+            Button(DeviceText.title("Sign out"), role: .destructive) {
                 Task { await services.session.signOut(accountID: entry.id) }
             }
         } message: {
-            Text(signOutMessage(for: entry))
+            Text(Self.signOutMessage(for: entry, session: services.session))
         }
     }
 
-    private func signOutMessage(for entry: SessionAccount) -> String {
-        let others = services.session.accounts.count > 1
+    static func signOutMessage(for entry: SessionAccount, session: SessionStore) -> String {
+        let others = session.accounts.count > 1
         if entry.isActive, others { return "Its library, likes and history are hidden, and BoomBoom switches to your other account." }
         if entry.isActive { return "Your library, likes and history will be hidden until you sign in again." }
         return "It is removed from BoomBoom until you add it again."
@@ -173,7 +174,7 @@ struct AccountsSection: View {
                     .foregroundStyle(BoomColor.accent)
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Add another account")
+                    Text(DeviceText.title("Add another account"))
                         .font(BoomFont.itemTitle)
                         .foregroundStyle(BoomColor.accent)
                     Text("\(session.accounts.count) of \(session.accountLimit) accounts used")
@@ -199,7 +200,7 @@ struct AccountsSection: View {
                     .foregroundStyle(BoomColor.textSecondary)
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Sign in")
+                    Text(DeviceText.title("Sign in"))
                         .font(BoomFont.itemTitle)
                         .foregroundStyle(BoomColor.accent)
                     Text("To see your library, likes and playlists")

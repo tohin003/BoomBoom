@@ -151,37 +151,9 @@ private struct PlayerTopBar: View {
 }
 
 private struct PlayerMoreMenu: View {
-    @Environment(AppServices.self) private var services
-    @Environment(OverlayModel.self) private var model
-    @Environment(\.boomNavigator) private var navigator
-
     var body: some View {
-        let player = services.player
         Menu {
-            if let song = player.current {
-                Button("Start radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: song) }
-                Button("Save to playlist", systemImage: "text.badge.plus") { navigator.addToPlaylist([song]) }
-                downloadButton(song)
-                if let albumID = song.album?.id {
-                    Button("Go to album", systemImage: "square.stack") {
-                        leave(to: BrowseEndpoint(browseId: albumID, pageType: .album))
-                    }
-                }
-                if let artistID = song.firstLinkedArtist?.id {
-                    Button("Go to artist", systemImage: "person") {
-                        leave(to: BrowseEndpoint(browseId: artistID, pageType: .artist))
-                    }
-                }
-                if let url = song.shareURL {
-                    ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-                }
-            }
-            Menu {
-                SleepTimerMenuItems(player: player)
-            } label: {
-                Label("Sleep timer", systemImage: "moon.zzz")
-            }
-            Button("Equaliser", systemImage: "slider.vertical.3") { navigator.openEqualizer() }
+            PlayerMoreMenuItems()
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 20, weight: .semibold))
@@ -191,6 +163,49 @@ private struct PlayerMoreMenu: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("More")
+        #if os(macOS)
+        // The Mac draws a menu as a bordered pop-up button with a chevron; here it is just its glyph, as on the iPhone.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        #endif
+    }
+}
+
+/// The player's "more" menu: radio, playlists, download, album, artist, share, sleep timer, equaliser. The Mac's bar
+/// and Now Playing draw their own button around the same items.
+struct PlayerMoreMenuItems: View {
+    @Environment(AppServices.self) private var services
+    /// The iPhone's full player, closed before going to a page. The Mac's window closes its own player instead.
+    @Environment(OverlayModel.self) private var model: OverlayModel?
+    @Environment(\.boomNavigator) private var navigator
+
+    var body: some View {
+        let player = services.player
+        if let song = player.current {
+            Button("Start radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: song) }
+            Button("Save to playlist", systemImage: "text.badge.plus") { navigator.addToPlaylist([song]) }
+            downloadButton(song)
+            if let albumID = song.album?.id {
+                Button("Go to album", systemImage: "square.stack") {
+                    leave(to: BrowseEndpoint(browseId: albumID, pageType: .album))
+                }
+            }
+            if let artistID = song.firstLinkedArtist?.id {
+                Button("Go to artist", systemImage: "person") {
+                    leave(to: BrowseEndpoint(browseId: artistID, pageType: .artist))
+                }
+            }
+            if let url = song.shareURL {
+                ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+            }
+        }
+        Menu {
+            SleepTimerMenuItems(player: player)
+        } label: {
+            Label("Sleep timer", systemImage: "moon.zzz")
+        }
+        Button("Equaliser", systemImage: "slider.vertical.3") { navigator.openEqualizer() }
     }
 
     /// "Download", or "Remove download" once the song is kept or on its way.
@@ -208,16 +223,17 @@ private struct PlayerMoreMenu: View {
     }
 
     private func leave(to endpoint: BrowseEndpoint) {
-        model.dismiss()
+        model?.dismiss()
         navigator.open(endpoint)
     }
 }
 
 // MARK: Title and rating
 
-private struct TitleBlock: View {
+struct TitleBlock: View {
     @Environment(AppServices.self) private var services
-    @Environment(OverlayModel.self) private var model
+    /// Absent on the Mac, whose window closes its own player when a page opens.
+    @Environment(OverlayModel.self) private var model: OverlayModel?
     @Environment(\.boomNavigator) private var navigator
 
     var body: some View {
@@ -247,7 +263,7 @@ private struct TitleBlock: View {
             .lineLimit(1)
         if let song, let artistID = song.firstLinkedArtist?.id {
             Button {
-                model.dismiss()
+                model?.dismiss()
                 navigator.open(BrowseEndpoint(browseId: artistID, pageType: .artist))
             } label: { text }
                 .buttonStyle(.plain)
@@ -283,7 +299,7 @@ private struct TitleBlock: View {
 
 // MARK: Controls
 
-private struct TransportRow: View {
+struct TransportRow: View {
     @Environment(AppServices.self) private var services
 
     var body: some View {
@@ -320,7 +336,7 @@ private struct TransportRow: View {
     }
 }
 
-private struct BigPlayButton: View {
+struct BigPlayButton: View {
     let player: PlayerStore
 
     var body: some View {
@@ -356,7 +372,7 @@ private struct BigPlayButton: View {
     }
 }
 
-private struct FailureNotice: View {
+struct FailureNotice: View {
     @Environment(AppServices.self) private var services
 
     var body: some View {
@@ -397,10 +413,12 @@ private struct SecondaryRow: View {
                 size: 19, tint: eqOn ? BoomColor.accent : BoomColor.textSecondary
             ) { navigator.openEqualizer() }
             Spacer()
+            #if os(iOS)
             RoutePickerButton()
                 .frame(width: BoomMetrics.minimumTarget, height: BoomMetrics.minimumTarget)
                 .accessibilityLabel("AirPlay and Bluetooth")
             Spacer()
+            #endif
             SleepTimerButton(player: player)
         }
     }
@@ -433,6 +451,12 @@ private struct SleepTimerButton: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel(isSet ? "Sleep timer on" : "Sleep timer")
+        #if os(macOS)
+        // The Mac draws a menu as a bordered pop-up button with a chevron; here it is just its glyph, as on the iPhone.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        #endif
     }
 }
 

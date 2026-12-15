@@ -23,6 +23,25 @@ public struct AudioOffer: Sendable, Equatable, Codable {
     }
 }
 
+/// The one picture format the script kept for a song whose picture the app asked for (the Mac's video mode).
+struct PictureOffer: Sendable, Equatable {
+    var itag: Int
+    var mimeType: String
+    var width: Int
+    var height: Int
+    var bitrate: Int
+}
+
+/// What a player's answer says about the picture.
+enum PictureAnswer: Sendable, Equatable {
+    /// The app did not ask for this song's picture.
+    case notAsked
+    /// It asked, and this is the format kept for it.
+    case kept(PictureOffer)
+    /// It asked, and the answer has no picture the app can show (none in H.264).
+    case notOffered
+}
+
 /// What the script in the hidden tab tells the app (see `Resources/boom-tap.js`).
 enum TapEvent: Sendable, Equatable {
     /// The script is in place in a freshly loaded page.
@@ -30,11 +49,12 @@ enum TapEvent: Sendable, Equatable {
     /// The page's player is there to take commands.
     case ready
     /// The player's answer about a song. `token` is set when it is the song the app asked for.
-    /// `chosen` is the one audio format the script left for the player to use (the best on offer).
+    /// `chosen` is the one audio format the script left for the player to use (the best on offer). When the app asked
+    /// for the song's picture, `picture` is the one picture format kept for it, nil when there is none it can show.
     case player(
         token: String?, videoId: String?, status: String?, reason: String?, seconds: Double?, isLive: Bool,
-        loudnessDb: Double?, audio: [AudioOffer], chosen: AudioOffer?)
-    /// The player opened an audio buffer for the app's song.
+        loudnessDb: Double?, audio: [AudioOffer], chosen: AudioOffer?, picture: PictureAnswer)
+    /// The player opened a buffer (audio, or the picture when asked for) for the app's song.
     case buffer(token: String, id: Int, mimeType: String)
     /// Bytes the player appended to that buffer.
     case append(token: String, id: Int, data: Data)
@@ -66,10 +86,24 @@ enum TapEvent: Sendable, Equatable {
                 else { return nil }
                 return AudioOffer(itag: itag, mimeType: mime, bitrate: (offer["bitrate"] as? NSNumber)?.intValue ?? 0)
             }
+            let picture: PictureAnswer
+            if body["wantsPicture"] as? Bool == true {
+                let offer = body["picture"] as? [String: Any]
+                if let offer, let itag = (offer["itag"] as? NSNumber)?.intValue, let mime = offer["mime"] as? String {
+                    picture = .kept(PictureOffer(
+                        itag: itag, mimeType: mime, width: (offer["width"] as? NSNumber)?.intValue ?? 0,
+                        height: (offer["height"] as? NSNumber)?.intValue ?? 0,
+                        bitrate: (offer["bitrate"] as? NSNumber)?.intValue ?? 0))
+                } else {
+                    picture = .notOffered
+                }
+            } else {
+                picture = .notAsked
+            }
             self = .player(
                 token: string("token"), videoId: string("videoId"), status: string("status"),
                 reason: string("reason"), seconds: double("seconds"), isLive: body["isLive"] as? Bool ?? false,
-                loudnessDb: double("loudnessDb"), audio: offers, chosen: chosen)
+                loudnessDb: double("loudnessDb"), audio: offers, chosen: chosen, picture: picture)
         case "buffer":
             guard let token = string("token"), let id = int("id"), let mime = string("mime") else { return nil }
             self = .buffer(token: token, id: id, mimeType: mime)

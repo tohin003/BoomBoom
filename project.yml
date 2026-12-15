@@ -29,6 +29,8 @@ packages:
     path: Packages/BoomEngine
   BoomFeatures:
     path: Packages/BoomFeatures
+  BoomMac:
+    path: Packages/BoomMac
 
 targets:
   BoomBoom:
@@ -68,6 +70,55 @@ targets:
         product: FeatureBrowse
       - package: BoomFeatures
         product: FeaturePlayer
+    scheme:
+      gatherCoverageData: false
+
+  # The Mac app: the same packages in a Mac window. Signed to run on this Mac only (ad hoc: no team and no
+  # profile, so it never expires) and not sandboxed (the hidden tab needs the network and a data store of its own).
+  BoomBoomMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Mac
+        excludes:
+          - Info.plist
+      - App/Sources/AppModel.swift
+      - App/Sources/Diagnostics.swift
+      - App/Sources/SaveToPlaylistSheet.swift
+      - App/Sources/SignInSheet.swift
+    settings:
+      base:
+        PRODUCT_NAME: BoomBoom
+        PRODUCT_BUNDLE_IDENTIFIER: $(BOOM_BUNDLE_ID).mac
+        INFOPLIST_FILE: Mac/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
+        SWIFT_STRICT_CONCURRENCY: complete
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    dependencies:
+      - package: BoomCore
+        product: BoomModels
+      - package: BoomCore
+        product: InnerTube
+      - package: BoomEngine
+        product: BoomPlayer
+      - package: BoomFeatures
+        product: BoomDesign
+      - package: BoomFeatures
+        product: FeatureBrowse
+      - package: BoomFeatures
+        product: FeaturePlayer
+      - package: BoomMac
+        product: FeatureNotch
     scheme:
       gatherCoverageData: false
 

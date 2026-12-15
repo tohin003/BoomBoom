@@ -8,11 +8,12 @@ import SwiftUI
 @MainActor
 @Observable
 final class PlayerExtras {
-    /// One tab's fetch and the song (video id) it is for. Changed only in `load`.
-    enum Load<Value> {
+    /// One tab's fetch and the song (video id) it is for. Changed only in `load` and `leave`.
+    enum Load<Value: Sendable> {
         case idle
-        /// `ticket` tells this request from a later one for the same tab, which replaces it.
-        case loading(song: String?, ticket: Int)
+        /// The one request for `song`, shared by every view showing that tab (the Mac's side panel and Now Playing
+        /// both show the lyrics); `views` counts those still waiting for it.
+        case loading(song: String?, request: Task<Value, Error>, views: Int)
         case loaded(song: String?, Value)
         case failed(song: String?)
 
@@ -35,38 +36,66 @@ final class PlayerExtras {
 
     private var lyricsLoad: Load<Lyrics?> = .idle
     private var relatedLoad: Load<[Shelf]> = .idle
-    @ObservationIgnored private var tickets = 0
 
     func lyrics(for song: String?) -> Shown<Lyrics?> { lyricsLoad.shown(for: song) }
     func related(for song: String?) -> Shown<[Shelf]> { relatedLoad.shown(for: song) }
 
     /// Fetches the current song's lyrics unless they are already here. Also the "Try again" action.
     func loadLyrics(_ player: PlayerStore) async {
-        await load(\.lyricsLoad, song: player.current?.videoId) { try await player.lyrics() }
+        await loadLyrics(song: player.current?.videoId) { try await player.lyrics() }
+    }
+
+    /// The same with any fetch, for `PlayerSelfCheck`.
+    func loadLyrics(song: String?, fetch: @escaping @MainActor () async throws -> Lyrics?) async {
+        await load(\.lyricsLoad, song: song, fetch: fetch)
     }
 
     func loadRelated(_ player: PlayerStore) async {
         await load(\.relatedLoad, song: player.current?.videoId) { try await player.related() }
     }
 
-    private func load<Value>(
+    private func load<Value: Sendable>(
         _ slot: ReferenceWritableKeyPath<PlayerExtras, Load<Value>>, song: String?,
-        fetch: () async throws -> Value
+        fetch: @escaping @MainActor () async throws -> Value
     ) async {
-        if case .loaded(let owner, _) = self[keyPath: slot], owner == song { return }
-        tickets += 1
-        let ticket = tickets
-        self[keyPath: slot] = .loading(song: song, ticket: ticket)
-        let outcome: Load<Value>
-        do {
-            outcome = .loaded(song: song, try await fetch())
-        } catch {
-            // Given up because the tab closed or the song changed, not failed: the next look fetches again.
-            outcome = Task.isCancelled || error is CancellationError ? .idle : .failed(song: song)
+        let request: Task<Value, Error>
+        switch self[keyPath: slot] {
+        case .loaded(let owner, _) where owner == song:
+            return
+        case .loading(let owner, let running, let views) where owner == song && !running.isCancelled:
+            // Another view asked for this song already: wait for the same answer.
+            request = running
+            self[keyPath: slot] = .loading(song: song, request: running, views: views + 1)
+        case let other:
+            // A request for an earlier song is called off; a failed or called-off one is asked again.
+            if case .loading(_, let running, _) = other { running.cancel() }
+            request = Task { try await fetch() }
+            self[keyPath: slot] = .loading(song: song, request: request, views: 1)
         }
-        // Only the latest request may land, so a slow answer (or failure) for an earlier song or try is dropped.
-        guard case .loading(_, ticket) = self[keyPath: slot] else { return }
-        self[keyPath: slot] = outcome
+        let leave = { @MainActor in self.leave(slot, request) }
+        let result = await withTaskCancellationHandler {
+            await request.result
+        } onCancel: {
+            Task { await leave() }
+        }
+        // Only the request in the slot may land, so a slow answer (or failure) for an earlier song or try is dropped.
+        guard case .loading(_, request, _) = self[keyPath: slot] else { return }
+        switch result {
+        case .success(let value):
+            self[keyPath: slot] = .loaded(song: song, value)
+        case .failure(let error):
+            // Given up because every view left, not failed: the next look fetches again.
+            self[keyPath: slot] = request.isCancelled || error is CancellationError ? .idle : .failed(song: song)
+        }
+    }
+
+    /// A view stopped waiting (its tab closed, or its song changed). The last one to go calls the request off.
+    private func leave<Value: Sendable>(
+        _ slot: ReferenceWritableKeyPath<PlayerExtras, Load<Value>>, _ request: Task<Value, Error>
+    ) {
+        guard case .loading(let song, request, let views) = self[keyPath: slot] else { return }
+        if views == 1 { request.cancel() }
+        self[keyPath: slot] = .loading(song: song, request: request, views: views - 1)
     }
 }
 
@@ -232,7 +261,7 @@ struct PanelMessage: View {
                 .foregroundStyle(BoomColor.textSecondary)
                 .multilineTextAlignment(.center)
             if let retry {
-                Button("Try again", action: retry)
+                Button(DeviceText.title("Try again"), action: retry)
                     .font(BoomFont.button)
                     .foregroundStyle(BoomColor.background)
                     .padding(.horizontal, 18)

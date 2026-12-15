@@ -47,6 +47,18 @@ public struct AudioTrackInfo: Sendable, Equatable {
         self.defaultPacketDuration = defaultPacketDuration
         self.duration = duration
     }
+
+    /// True when every number is one a real stream can state. The parsers hold the network to these limits and a
+    /// kept file is read back by them; past them the player's arithmetic does not hold.
+    var isWithinLimits: Bool {
+        (1...Int(UInt32.max)).contains(timescale)
+            && sampleRate.isFinite && sampleRate > 0
+            // Opus counts channels in one byte; 0 is AAC leaving the layout to its setup record.
+            && (0...255).contains(channels)
+            // The encoder's lead-in is a fraction of a second, never a minute.
+            && leadIn >= 0 && leadIn < Int64(timescale) * 60
+            && defaultPacketDuration.map { (1...Int(UInt32.max)).contains($0) } ?? true
+    }
 }
 
 /// One compressed audio packet and where it sits on the stream's timeline.

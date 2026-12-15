@@ -106,12 +106,18 @@ public final class PacketDecoder {
     private static func streamDescription(for track: AudioTrackInfo) throws -> AudioStreamBasicDescription {
         switch track.codec {
         case .opus:
+            // A track's numbers are not trusted to fit: an Opus packet lasts 120 ms at most, and its header counts
+            // channels in one byte.
+            let frames = track.defaultPacketDuration ?? 960
+            guard (1...5760).contains(frames), (0...255).contains(track.channels) else {
+                throw DecodeError.unsupported("Opus with \(frames) frames a packet and \(track.channels) channels")
+            }
             return AudioStreamBasicDescription(
                 mSampleRate: 48_000,
                 mFormatID: kAudioFormatOpus,
                 mFormatFlags: 0,
                 mBytesPerPacket: 0,
-                mFramesPerPacket: UInt32(track.defaultPacketDuration ?? 960),
+                mFramesPerPacket: UInt32(frames),
                 mBytesPerFrame: 0,
                 mChannelsPerFrame: UInt32(max(1, track.channels)),
                 mBitsPerChannel: 0,
@@ -119,8 +125,8 @@ public final class PacketDecoder {
         case .aac:
             // Ask the system what the setup record describes: it knows the layers of HE-AAC and their rates.
             if let described = aacDescription(cookie: track.magicCookie) { return described }
-            guard track.sampleRate > 0, track.channels > 0 else {
-                throw DecodeError.unsupported("AAC without a sample rate")
+            guard track.sampleRate.isFinite, track.sampleRate > 0, (1...255).contains(track.channels) else {
+                throw DecodeError.unsupported("AAC at \(track.sampleRate) Hz with \(track.channels) channels")
             }
             return AudioStreamBasicDescription(
                 mSampleRate: track.sampleRate,

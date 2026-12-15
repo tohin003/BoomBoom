@@ -148,6 +148,9 @@ struct SoundSlider: View {
 
     @State private var touch = SliderTouch.idle
     @State private var trackWidth: CGFloat = 1
+    #if os(macOS)
+    @FocusState private var isFocused: Bool
+    #endif
 
     /// A finger on the slider. Changed only through `move(to:)`.
     enum SliderTouch: Equatable {
@@ -203,6 +206,22 @@ struct SoundSlider: View {
             control.apply(quantised(value + step), to: equalizer)
         }
         .accessibilityAction(named: "Reset") { control.apply(control.origin, to: equalizer) }
+        #if os(macOS)
+        // The Mac's keyboard: a click (or Tab, with keyboard navigation on) focuses it; the arrows move it a VoiceOver step.
+        .focusable()
+        .focused($isFocused)
+        // The app's own focus mark instead of the system's blue rectangle.
+        .focusEffectDisabled()
+        .overlay {
+            if isFocused { SoundFocusRing(cornerRadius: 10).padding(-4) }
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .downArrow, .upArrow]) { press in
+            let up = press.key == .rightArrow || press.key == .upArrow
+            let now = control.value(in: equalizer.settings)
+            control.apply(quantised(now + (up ? control.accessibilityStep : -control.accessibilityStep)), to: equalizer)
+            return .handled
+        }
+        #endif
     }
 
     private var scaleLabels: some View {
@@ -237,6 +256,9 @@ struct SoundSlider: View {
         switch (event, touch) {
         case (.began(let point), _):
             SoundHaptics.prepare()
+            #if os(macOS)
+            isFocused = true
+            #endif
             move(to: .dragging(startX: point.x, startValue: control.value(in: equalizer.settings)))
         case (.moved(let point), .dragging(let startX, let startValue)):
             let span = control.range.upperBound - control.range.lowerBound
@@ -334,3 +356,18 @@ private struct SliderTrack: View {
         .accessibilityHidden(true)
     }
 }
+
+#if os(macOS)
+/// Where the Mac's keyboard is on the sound screen: a soft ring in the accent, in place of the system's blue one.
+struct SoundFocusRing: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(BoomColor.accent.opacity(0.75), lineWidth: 2)
+            .background(BoomColor.accent.opacity(0.06), in: .rect(cornerRadius: cornerRadius, style: .continuous))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+#endif

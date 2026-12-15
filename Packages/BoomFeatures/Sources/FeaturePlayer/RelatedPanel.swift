@@ -76,7 +76,15 @@ private struct RelatedShelf: View {
                 }
                 .scrollIndicators(.hidden)
             case .columns:
+                #if os(macOS)
+                // The Mac's side panel is narrow, so these rows run down it instead of paging sideways.
+                VStack(spacing: 0) {
+                    ForEach(shelf.items) { item in RelatedRow(item: item) }
+                }
+                .padding(.horizontal, BoomMetrics.margin)
+                #else
                 RelatedColumns(items: shelf.items)
+                #endif
             case .list, .ranked, .topResult:
                 VStack(spacing: 0) {
                     ForEach(shelf.items) { item in RelatedRow(item: item) }
@@ -114,7 +122,8 @@ private struct RelatedColumns: View {
 private struct ItemAction: ViewModifier {
     let item: MusicItem
     @Environment(AppServices.self) private var services
-    @Environment(OverlayModel.self) private var model
+    /// Absent on the Mac, whose window closes its own player when a page opens.
+    @Environment(OverlayModel.self) private var model: OverlayModel?
     @Environment(\.boomNavigator) private var navigator
 
     func body(content: Content) -> some View {
@@ -124,7 +133,7 @@ private struct ItemAction: ViewModifier {
                 services.player.play(song)
             default:
                 guard let endpoint = BrowseEndpoint(item) else { return }
-                model.dismiss()
+                model?.dismiss()
                 navigator.open(endpoint)
             }
         } label: {

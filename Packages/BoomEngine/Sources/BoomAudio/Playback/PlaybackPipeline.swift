@@ -199,8 +199,9 @@ public final class PlaybackPipeline: @unchecked Sendable {
     }
 
     public func seek(to seconds: TimeInterval) {
-        // `position` answers with the target at once, so a scrubber never sees the old place after letting go.
-        let target = max(0, seconds)
+        // `position` answers with the target at once, so a scrubber never sees the old place after letting go. A
+        // moment no song has (not a number, or past the longest) is not turned into frames.
+        let target = seconds.isNaN ? 0 : min(max(0, seconds), TrackBuffer.longestLength)
         timeline.withLock { timeline in
             timeline.ring = nil
             timeline.held = target
@@ -209,8 +210,7 @@ public final class PlaybackPipeline: @unchecked Sendable {
             guard !self.decks.isEmpty else { return }
             // A jump keeps the listener's intent: playing carries on from the new place, paused stays paused.
             // After the end, the jump leaves it paused; `play()` starts it.
-            self.rebuild(
-                at: max(0, seconds), then: self.output == .waiting || self.output == .sounding ? .waiting : .held)
+            self.rebuild(at: target, then: self.output == .waiting || self.output == .sounding ? .waiting : .held)
         }
     }
 
@@ -443,16 +443,18 @@ public final class PlaybackPipeline: @unchecked Sendable {
 
         // In the decoder's output, the moment `start` sits after the encoder's lead-in.
         let rate = decoder.outputFormat.sampleRate
+        // Frames a count can hold, whatever the stream's numbers say: a song is far shorter than 10^15 frames.
+        func frames(_ value: Double) -> Int { value.isNaN ? 0 : Int(min(max(value.rounded(), 0), 1e15)) }
         let leadIn = Double(info.leadIn) / Double(info.timescale) * rate
-        let target = Int((start * rate + leadIn).rounded())
+        let target = frames(start * rate + leadIn)
         // The packet length is the stream's own (learnt from its first packets), not the codec's usual one: Opus
         // packets are 20 ms as a rule, but a stream may use 40 or 60.
-        let packetFrames = max(1, Int((Double(deck.item.buffer.packetDuration) / Double(info.timescale) * rate).rounded()))
+        let packetFrames = max(1, frames(Double(deck.item.buffer.packetDuration) / Double(info.timescale) * rate))
         let wantedPacket = target / packetFrames
         let firstPacket = max(0, wantedPacket - decoder.prerollPackets)
         let ratio = Self.sampleRate / rate
         deck.nextPacket = firstPacket
-        deck.discard = Int((Double(target - firstPacket * packetFrames) * ratio).rounded())
+        deck.discard = frames(Double(target - firstPacket * packetFrames) * ratio)
         deck.startOffset = Int64((start * Self.sampleRate).rounded())
         decoder.reset()
         deck.resampler?.reset()

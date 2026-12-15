@@ -5,6 +5,9 @@ import SwiftUI
 
 /// The "Lyrics" tab: plain lyrics as large text, or timed lyrics that follow the song.
 struct LyricsPanel: View {
+    /// The Mac's Now Playing draws the lyrics large, beside the cover.
+    var isLarge = false
+
     @Environment(AppServices.self) private var services
     @Environment(PlayerExtras.self) private var extras
 
@@ -25,9 +28,9 @@ struct LyricsPanel: View {
                 if lyrics.lines.isEmpty {
                     PanelMessage(systemImage: "text.quote", text: "No lyrics for this song")
                 } else if lyrics.isTimed {
-                    TimedLyrics(lyrics: lyrics, player: player)
+                    TimedLyrics(lyrics: lyrics, player: player, isLarge: isLarge)
                 } else {
-                    PlainLyrics(lyrics: lyrics)
+                    PlainLyrics(lyrics: lyrics, isLarge: isLarge)
                 }
             }
         }
@@ -37,13 +40,14 @@ struct LyricsPanel: View {
 
 private struct PlainLyrics: View {
     let lyrics: Lyrics
+    let isLarge: Bool
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text(lyrics.lines.map(\.text).joined(separator: "\n"))
-                    .font(.system(.title3, weight: .semibold))
-                    .lineSpacing(8)
+                    .font(isLarge ? .system(size: 26, weight: .bold) : .system(.title3, weight: .semibold))
+                    .lineSpacing(isLarge ? 12 : 8)
                     .foregroundStyle(BoomColor.textPrimary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -75,7 +79,9 @@ private struct SourceLine: View {
 private struct TimedLyrics: View {
     let lyrics: Lyrics
     let player: PlayerStore
+    let isLarge: Bool
 
+    @Environment(\.isOnScreen) private var isOnScreen
     @State private var activeLine: Int?
     @State private var follow = Follow.following
 
@@ -86,11 +92,13 @@ private struct TimedLyrics: View {
         case scrolledByHand
         /// The listener stopped scrolling at `since`; following starts again a few seconds later.
         case resting(since: Date)
+        /// The window cannot be seen, so the line is not followed. Once it can, the list goes straight to the line.
+        case unseen
 
         /// Whether a new line should be scrolled to now.
         func allowsScroll(now: Date) -> Bool {
             switch self {
-            case .following: true
+            case .following, .unseen: true
             case .scrolledByHand: false
             case .resting(let since): now.timeIntervalSince(since) > 3
             }
@@ -100,7 +108,7 @@ private struct TimedLyrics: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: isLarge ? 26 : 18) {
                     ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                         lineView(index: index, line: line)
                             .id(index)
@@ -123,13 +131,27 @@ private struct TimedLyrics: View {
             }
             .background {
                 // Watches the clock in its own small view so the lyrics redraw only when the line changes.
-                LineTracker(lyrics: lyrics, clock: player.clock, activeLine: $activeLine)
+                LineTracker(lyrics: lyrics, clock: player.clock, isOnScreen: isOnScreen, activeLine: $activeLine)
             }
             .onChange(of: activeLine) { _, line in
                 guard let line, follow.allowsScroll(now: .now) else { return }
+                let returning = follow == .unseen
                 follow = .following
-                withAnimation(.spring(duration: 0.55, bounce: 0)) {
+                if returning {
                     proxy.scrollTo(line, anchor: UnitPoint(x: 0.5, y: 0.3))
+                } else {
+                    withAnimation(.spring(duration: 0.55, bounce: 0)) {
+                        proxy.scrollTo(line, anchor: UnitPoint(x: 0.5, y: 0.3))
+                    }
+                }
+            }
+            .onChange(of: isOnScreen, initial: true) { _, seen in
+                if !seen {
+                    follow = .unseen
+                } else if follow == .unseen,
+                          activeLine == LineTracker.line(at: player.clock.position, in: lyrics.lines) {
+                    // Back on the line it left: nothing to go to.
+                    follow = .following
                 }
             }
             .onAppear {
@@ -149,7 +171,7 @@ private struct TimedLyrics: View {
             }
         } label: {
             Text(line.text.isEmpty ? "♪" : line.text)
-                .font(.system(.title2, weight: .bold))
+                .font(isLarge ? .system(size: 32, weight: .bold) : .system(.title2, weight: .bold))
                 .foregroundStyle(
                     isActive ? BoomColor.textPrimary : (isPast ? BoomColor.textTertiary : Color.white.opacity(0.38)))
                 .scaleEffect(isActive ? 1.0 : 0.96, anchor: .leading)
@@ -163,14 +185,16 @@ private struct TimedLyrics: View {
     }
 }
 
-/// Finds the line the clock is in. Draws nothing.
+/// Finds the line the clock is in. Draws nothing. While the window cannot be seen it does not read the clock, and
+/// the line stays.
 private struct LineTracker: View {
     let lyrics: Lyrics
     let clock: PlaybackClock
+    let isOnScreen: Bool
     @Binding var activeLine: Int?
 
     var body: some View {
-        let line = Self.line(at: clock.position, in: lyrics.lines)
+        let line = isOnScreen ? Self.line(at: clock.position, in: lyrics.lines) : activeLine
         Color.clear
             .onChange(of: line, initial: true) { _, line in activeLine = line }
     }

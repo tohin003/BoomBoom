@@ -48,60 +48,89 @@ public struct NewPlaylistSheet: View {
     private var isCreating: Bool { status == .creating }
 
     public var body: some View {
+        #if os(macOS)
+        MacSheetLayout("New Playlist") {
+            Form { fields }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+        } buttons: {
+            if isCreating { ProgressView().controlSize(.small) }
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(isCreating)
+            Button("Create", action: create)
+                .keyboardShortcut(.defaultAction)
+                .disabled(trimmedTitle.isEmpty || isCreating)
+        }
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .interactiveDismissDisabled(isCreating)
+        .onAppear { isTitleFocused = true }
+        #else
         NavigationStack {
-            List {
-                Section {
-                    TextField("Name", text: $title)
-                        .focused($isTitleFocused)
-                        .submitLabel(.next)
-                    TextField("Description (optional)", text: $details, axis: .vertical)
-                        .lineLimit(1...4)
-                }
-                .listRowBackground(BoomColor.surfaceRaised)
-                Section {
-                    Picker("Privacy", selection: $privacy) {
-                        ForEach(PlaylistPrivacy.allCases, id: \.self) { Text($0.title).tag($0) }
+            List { fields }
+                .scrollContentBackground(.hidden)
+                .background(BoomColor.surface)
+                .navigationTitle("New playlist")
+                .inlineTitle()
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                            .disabled(isCreating)
                     }
-                    .pickerStyle(.menu)
-                } footer: {
-                    Text(privacy.explanation)
-                }
-                .listRowBackground(BoomColor.surfaceRaised)
-                if case .failed(let message) = status {
-                    Section {
-                        Label(message, systemImage: "exclamationmark.triangle")
-                            .font(BoomFont.itemSubtitle)
-                            .foregroundStyle(BoomColor.destructive)
-                    }
-                    .listRowBackground(BoomColor.surfaceRaised)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(BoomColor.surface)
-            .navigationTitle("New playlist")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .disabled(isCreating)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isCreating {
-                        ProgressView()
-                    } else {
-                        Button("Create", action: create)
-                            .fontWeight(.semibold)
-                            .disabled(trimmedTitle.isEmpty)
+                    ToolbarItem(placement: .confirmationAction) {
+                        if isCreating {
+                            ProgressView()
+                        } else {
+                            Button("Create", action: create)
+                                .fontWeight(.semibold)
+                                .disabled(trimmedTitle.isEmpty)
+                        }
                     }
                 }
-            }
         }
         .tint(BoomColor.accent)
+        .sheetFrame()
         .interactiveDismissDisabled(isCreating)
         .presentationDetents([.medium, .large])
         .presentationBackground(BoomColor.surface)
         .preferredColorScheme(.dark)
         .onAppear { isTitleFocused = true }
+        #endif
+    }
+
+    /// The name, the description, who can see it, and why the last try failed.
+    @ViewBuilder private var fields: some View {
+        Section {
+            TextField("Name", text: $title)
+                .focused($isTitleFocused)
+                .submitLabel(.next)
+            #if os(macOS)
+            TextField("Description", text: $details, prompt: Text("Optional"), axis: .vertical)
+                .lineLimit(1...4)
+            #else
+            TextField("Description (optional)", text: $details, axis: .vertical)
+                .lineLimit(1...4)
+            #endif
+        }
+        .listRowBackground(BoomColor.surfaceRaised)
+        Section {
+            Picker("Privacy", selection: $privacy) {
+                ForEach(PlaylistPrivacy.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+        } footer: {
+            Text(privacy.explanation)
+        }
+        .listRowBackground(BoomColor.surfaceRaised)
+        if case .failed(let message) = status {
+            Section {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(BoomFont.itemSubtitle)
+                    .foregroundStyle(BoomColor.destructive)
+            }
+            .listRowBackground(BoomColor.surfaceRaised)
+        }
     }
 
     private func create() {

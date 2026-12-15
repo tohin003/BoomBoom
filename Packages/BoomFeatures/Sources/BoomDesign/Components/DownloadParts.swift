@@ -201,14 +201,14 @@ public final class DownloadCollector {
                 entry.id = id
                 guard unique.contains(where: \.isAvailable) else {
                     self.notice = Notice(
-                        title: "Nothing to download", message: "None of the songs of “\(entry.title)” can be played.")
+                        title: DeviceText.title("Nothing to download"), message: "None of the songs of “\(entry.title)” can be played.")
                     return
                 }
                 store.download(Array(unique.prefix(Self.songLimit)), as: entry)
                 if isCapped {
                     self.capped.insert(id)
                     self.notice = Notice(
-                        title: "Only the first \(Self.songLimit) songs",
+                        title: DeviceText.title("Only the first \(Self.songLimit) songs"),
                         message: "“\(entry.title)” is longer than \(Self.songLimit) songs. Its first "
                             + "\(Self.songLimit) are being downloaded.")
                 }
@@ -217,7 +217,7 @@ public final class DownloadCollector {
                 self.finish(id)
                 guard !(error is CancellationError) else { return }
                 self.notice = Notice(
-                    title: "Couldn't download this \(kind == .album ? "album" : "playlist")",
+                    title: DeviceText.title("Couldn't download this \(kind == .album ? "album" : "playlist")"),
                     message: Self.message(for: error))
             }
         }

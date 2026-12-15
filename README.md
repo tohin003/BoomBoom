@@ -54,6 +54,9 @@ BOOM_LIVE=1 swift test --package-path Packages/BoomEngine --filter LiveCaptureTe
 swift test --package-path Packages/BoomCore
 BOOM_LIVE=1 swift test --package-path Packages/BoomCore
 
+# The screens' self-checks (search timing, library, the player's tabs, the Mac window's sidebar), on the Mac
+swift test --package-path Packages/BoomFeatures
+
 # The app, for a simulator
 xcodegen generate
 xcodebuild -project BoomBoom.xcodeproj -scheme BoomBoom -destination 'platform=iOS Simulator,name=iPhone 17' build
@@ -85,6 +88,45 @@ Renewer/install.sh
 `renew.sh --from-tree` copies the working tree to a snapshot in `~/Library/Application Support/BoomBoomRenewer/` and
 builds and installs from there; the menu-bar item later rebuilds that same snapshot, so half-finished edits never
 reach the phone. See `Renewer/README.md`.
+
+## The Mac app
+
+The same packages in a native Mac window (target `BoomBoomMac`, folder `Mac/`, macOS 26), laid out like the Music
+app: a sidebar with search and the library, one stack of pages, a player bar floating over their foot, a side panel
+for Up Next, Lyrics and Related, a full-window Now Playing, a Controls menu (Space, ⌘→, ⌘←, ⌘↑, ⌘↓, ⌥⌘E), the
+equaliser in a window of its own, and Settings (⌘,). Closing the window leaves the music playing; the Dock icon
+brings it back, and the Dock icon's menu has the song with Play/Pause, Next and Previous. On a MacBook with a notch,
+a soft light around the notch follows the beat and the cover's colours, and a click on the notch drops a small player
+out of it (`Packages/BoomMac`, settings under Notch in Settings). A player sits in the menu bar too.
+
+It is signed ad hoc for the Mac it is built on, so it never expires and needs no Apple ID, and it is not sandboxed.
+It keeps its data in `~/Library/Application Support/BoomBoom/` and its settings under the app identifier from
+`Config/Local.xcconfig` with `.mac` added.
+
+```sh
+# Build and install into /Applications (a copy running from there is asked to quit first)
+Mac/install.sh
+
+# Build only, to try something
+xcodebuild -project BoomBoom.xcodeproj -scheme BoomBoomMac -destination 'platform=macOS' build
+```
+
+Launch arguments, given to the app's executable (`BoomBoom.app/Contents/MacOS/BoomBoom`): the iPhone's `-BoomPlay`,
+`-BoomPlayList`, `-BoomTrace`, `-BoomSilent`, `-BoomStart` and `-BoomShow` (which on the Mac also takes `upnext`,
+`lyrics`, `related`, `settings`, `about`, `newplaylist`, `editplaylist` and `save`, and `-BoomStart` also
+`history`), and the Mac's own, which drive the app without
+the pointer or the keyboard: `-BoomWindowSize <W>x<H>|max`, `-BoomResize <W>x<H>@<seconds>,...`, `-BoomWindowIDs 1`
+(window numbers for `screencapture -l`), `-BoomHideAfter`, `-BoomReopenAfter`, `-BoomKeys`, `-BoomType`,
+`-BoomMenus 1`, `-BoomControls <item>@<seconds>,...`, `-BoomNotch 1`, `-BoomIsland <open>@<close>`,
+`-BoomNotchClick <notch|outside|escape|pause>@<seconds>,...`, `-BoomMenuBar <open>@<close>`, `-BoomDockMenu`,
+`-BoomOpenPage`, `-BoomClose <window|nowplaying>@<seconds>`, `-BoomStalls 1` (how slowly the main thread answers,
+each second), `-BoomVideoAssumeVisible 1` (a covered window counts as seen), `-BoomHandsOff 1` (clicks go through
+the app's windows), `-BoomVideoCounterpart <songId>=<videoId>[@<songStart>:<videoStart>:<length>,...]` (a made-up
+linked video), `-BoomVideoSteps <step>@<seconds>,...` (a scripted run of full Now Playing's video), and for pictures
+from inside the app (windows on another Space, sheets)
+`-BoomDraw <folder>@<seconds>,...`, `-BoomScroll <fraction>@<seconds>,...` and `-BoomPreviewHistory <seconds>`.
+`Mac/Sources/MacDiagnostics.swift` says what each does. Test launches never use the real app's
+identifier or data: `AGENTS.md` says how.
 
 ## Things to know
 

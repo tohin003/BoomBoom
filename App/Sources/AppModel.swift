@@ -2,7 +2,9 @@ import BoomModels
 import BoomPlayer
 import InnerTube
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// Everything that lives as long as the app does: the hidden YouTube Music tab, the data client that borrows its
 /// sign-in, and the player.
@@ -21,22 +23,39 @@ final class AppModel {
         let api = InnerTubeClient(sessionProvider: BrowserSessionProvider(browser: browser))
         self.browser = browser
         // Application Support, as the downloads' own list; unlike the downloads it is backed up.
+        #if os(iOS)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #else
+        // The Mac app is not sandboxed: Application Support is shared by every app, so it keeps a folder of its own.
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "BoomBoom", directoryHint: .isDirectory)
+        #endif
         runtime = BoomRuntime(
             api: api, browser: browser, listeningURL: support.appending(path: "Listening.json"),
             playlistsURL: support.appending(path: "Playlists.json"))
     }
 
+    #if os(iOS)
     /// Called once the app's window exists: the hidden tab only runs properly inside a window.
     func start(in window: UIWindow) {
         browser.attach(to: window)
+        start()
+    }
+    #endif
+
+    /// Loads the hidden tab and starts the work that lasts as long as the app, once. The tab's web view must be in a
+    /// window first: on the iPhone the app's own, on the Mac a window of its own that nobody sees.
+    func start() {
         guard !didStart else { return }
         didStart = true
         browser.start()
         diagnostics = Diagnostics(runtime: runtime)
         seedListening()
         indexPlaylists()
+        #if os(iOS)
+        // The 7-day signing is the iPhone's: the Mac app is signed ad hoc and never expires.
         Task { await BuildExpiryReminder.sync() }
+        #endif
     }
 
     /// On the first day the top list starts from the account's history: each time the listener is signed in and

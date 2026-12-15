@@ -163,6 +163,20 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         webView.load(URLRequest(url: url))
     }
 
+    #if os(macOS)
+    /// For measuring what the tab costs on Mac test runs: the ids of WebKit's helper processes serving it, as far as
+    /// WebKit tells (its own diagnostic properties, read only when they exist).
+    private var helperProcesses: String {
+        let names = ["_webProcessIdentifier", "_gpuProcessIdentifier", "_networkProcessIdentifier"]
+        let owners: [NSObject] = [webView, webView.configuration.websiteDataStore]
+        return names.compactMap { name in
+            guard let owner = owners.first(where: { $0.responds(to: NSSelectorFromString(name)) }),
+                  let pid = owner.value(forKey: name) as? Int32, pid > 0 else { return nil }
+            return "\(name)=\(pid)"
+        }.joined(separator: " ")
+    }
+    #endif
+
     /// The one place the tab's phase changes. `always` announces it even when the phase stays the same: a new web
     /// view starts in `.loading` too, and the capture broker must hear that the page under its fetch is gone.
     private func move(to next: TabPhase, always: Bool = false) {
@@ -173,6 +187,9 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         case .loading: BoomTrace.note("tab loading")
         case .loaded(_, let hasPlayer):
             BoomTrace.note("tab loaded \(self.webView.url?.path() ?? "-") player=\(hasPlayer) signedIn=\(self.isSignedIn)")
+            #if os(macOS)
+            if UserDefaults.standard.bool(forKey: "BoomTrace") { print("BOOM webkit " + helperProcesses) }
+            #endif
         case .switchingPage: BoomTrace.note("tab opening a song's page")
         case .failed(let message): BoomTrace.note("tab failed: \(message)")
         }
@@ -513,6 +530,9 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 260), configuration: configuration)
         view.customUserAgent = userAgent
         muteAudio(of: view)
+        #if os(macOS)
+        keepVisible(view)
+        #endif
         view.isInspectable = true
         return view
     }
@@ -631,7 +651,25 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         setFeature("HiddenPageDOMTimerThrottlingAutoIncreases", false, on: preferences)
         setFeature("DOMTimersThrottlingEnabled", false, on: preferences)
         setFeature("HiddenPageCSSAnimationSuspensionEnabled", true, on: preferences)
+        #if os(macOS)
+        // On the Mac the page's process is slowed down, then suspended, while its view is not on screen: with the
+        // app's windows closed or hidden, and the page muted, it would look idle. It is the one fetching the music.
+        setFeature("PageVisibilityBasedProcessSuppressionEnabled", false, on: preferences)
+        setFeature("BackgroundWebContentRunningBoardThrottlingEnabled", false, on: preferences)
+        #endif
     }
+
+    #if os(macOS)
+    /// The Mac app keeps the tab in a window nobody sees (fully transparent, behind everything). Without this,
+    /// WebKit would take that window for covered and treat the page as hidden.
+    private static func keepVisible(_ webView: WKWebView) {
+        let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        guard webView.responds(to: selector) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        let setter = unsafeBitCast(webView.method(for: selector), to: Setter.self)
+        setter(webView, selector, false)
+    }
+    #endif
 
     /// Mutes the whole page from outside it, whatever its script does: a second lock next to the one in
     /// `boom-tap.js`. A page that sounded would not only be heard, it would take the phone's audio from the app.

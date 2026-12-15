@@ -129,7 +129,7 @@ struct SoundPresets: View {
             Button {
                 open(.new)
             } label: {
-                Label("Save preset", systemImage: "plus.circle.fill")
+                Label(DeviceText.title("Save preset"), systemImage: "plus.circle.fill")
                     .font(BoomFont.button)
                     .foregroundStyle(BoomColor.accent)
                     .lineLimit(1)
@@ -239,7 +239,7 @@ struct SoundPresets: View {
             }
             if !preset.isBuiltIn {
                 Button("Rename", systemImage: "pencil") { open(.rename(id: preset.id)) }
-                Button("Update with the current sound", systemImage: "square.and.arrow.down") {
+                Button(DeviceText.title("Update with the current sound"), systemImage: "square.and.arrow.down") {
                     equalizer.overwritePreset(id: preset.id)
                 }
                 Button("Delete", systemImage: "trash", role: .destructive) {
@@ -491,7 +491,7 @@ struct SoundStereoSection: View {
                 CardDivider()
                 SoundSwitch(
                     title: "Spatial",
-                    detail: "For headphones: the two sides sound like a pair of loudspeakers in front of you, each reaching both ears as in a room. On the phone's own speaker it only changes the tone.",
+                    detail: "For headphones: the two sides sound like a pair of loudspeakers in front of you, each reaching both ears as in a room. On the \(DeviceText.device)'s own speaker it only changes the tone.",
                     identifier: "sound.spatial", isOn: isSpatial
                 ) { isOn in
                     // Like the sliders: turning it on means wanting to hear it.

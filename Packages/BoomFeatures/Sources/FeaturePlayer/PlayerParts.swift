@@ -167,14 +167,21 @@ private struct CoverImage: View {
 // MARK: Scrubber
 
 /// The song's position: thin track, buffered part, played part in accent. Dragging previews the time and seeks on
-/// release only. The only part of the page that redraws as time runs.
+/// release only. The only part of the page that redraws as time runs, and only while its window can be seen.
 struct Scrubber: View {
     let player: PlayerStore
+    /// The Mac's player bar: the times either side of a thin track whose thumb shows under the pointer.
+    var isInline = false
 
+    @Environment(\.isOnScreen) private var isOnScreen
+    /// The clock as it read when the window stopped being seen, shown without reading the clock again; nil while the
+    /// window can be seen and the scrubber follows the clock.
+    @State private var frozen: ClockReading?
     @State private var width: CGFloat = 1
     @State private var scrub = Scrub.idle
     @GestureState private var isTouching = false
     @State private var showsRemaining = false
+    @State private var isHovering = false
 
     /// The thumb's situation. Each case names the queue entry it was for: once another song is playing it no longer
     /// applies, so it is neither shown nor sought.
@@ -191,77 +198,34 @@ struct Scrubber: View {
     private static let landingTimeout: Duration = .seconds(1.5)
 
     var body: some View {
-        let clock = player.clock
+        let clock = frozen ?? ClockReading(player.clock)
         let duration = clock.duration
         let held = heldFraction
         let fraction = held ?? clock.progress
         let isDragging = isDraggingThisSong
-        VStack(spacing: 0) {
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.18))
-                Capsule().fill(Color.white.opacity(0.3))
-                    .scaleEffect(x: max(clock.bufferedFraction, fraction, 0.001), y: 1, anchor: .leading)
-                Capsule().fill(BoomColor.accent)
-                    .scaleEffect(x: max(fraction, 0.001), y: 1, anchor: .leading)
-            }
-            .frame(height: isDragging ? 5 : 3)
-            .overlay(alignment: .leading) {
-                Circle()
-                    .fill(BoomColor.accent)
-                    .frame(width: isDragging ? 20 : 12, height: isDragging ? 20 : 12)
-                    .shadow(color: .black.opacity(0.3), radius: 3)
-                    .offset(x: fraction * width - (isDragging ? 10 : 6))
-            }
-            .frame(height: 32)
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = max($0, 1) }
-            .overlay(alignment: .topLeading) {
-                if isDragging {
-                    Text(boomTime(fraction * duration))
-                        .font(BoomFont.time.weight(.semibold))
-                        .foregroundStyle(BoomColor.onAccent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(BoomColor.accent, in: Capsule())
-                        .fixedSize()
-                        .offset(x: min(max(fraction * width - 24, 0), width - 48), y: -22)
-                        .transition(.opacity)
+        Group {
+            if isInline {
+                HStack(spacing: 8) {
+                    elapsed(held.map { $0 * duration } ?? clock.position, isDragging: isDragging)
+                        .frame(minWidth: 36, alignment: .trailing)
+                    track(clock: clock, duration: duration, fraction: fraction, isDragging: isDragging)
+                    length(duration: duration, fraction: fraction)
+                        .frame(minWidth: 36, alignment: .leading)
+                }
+                .font(BoomFont.time)
+            } else {
+                VStack(spacing: 0) {
+                    track(clock: clock, duration: duration, fraction: fraction, isDragging: isDragging)
+                    HStack {
+                        elapsed(held.map { $0 * duration } ?? clock.position, isDragging: isDragging)
+                        Spacer()
+                        length(duration: duration, fraction: fraction)
+                    }
+                    .font(BoomFont.time)
                 }
             }
-            .contentShape(Rectangle().inset(by: -8))
-            .gesture(scrubGesture(duration: duration))
-            // The track is the adjustable element; the length button beside the times stays its own control.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Position")
-            .accessibilityValue("\(boomTime(clock.position)) of \(boomTime(duration))")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: player.seek(to: clock.position + 10)
-                case .decrement: player.seek(to: clock.position - 10)
-                @unknown default: break
-                }
-            }
-            .onDragCancel(isTouching: isTouching) {
-                if case .dragging = scrub { scrub = .idle }
-            }
-            .animation(.snappy(duration: 0.2), value: isDragging)
-
-            HStack {
-                Text(boomTime(held.map { $0 * duration } ?? clock.position))
-                    .foregroundStyle(isDragging ? BoomColor.accent : BoomColor.textSecondary)
-                    .accessibilityHidden(true)
-                Spacer()
-                Button {
-                    showsRemaining.toggle()
-                } label: {
-                    Text(showsRemaining ? "-" + boomTime(max(0, duration - fraction * duration)) : boomTime(duration))
-                        .foregroundStyle(BoomColor.textSecondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showsRemaining ? "Show length" : "Show time left")
-            }
-            .font(BoomFont.time)
         }
+        .onChange(of: isOnScreen, initial: true) { _, seen in frozen = seen ? nil : ClockReading(player.clock) }
         .onChange(of: clock.position) { _, position in landIfArrived(at: position, duration: duration) }
         .onChange(of: player.currentEntryID) { _, _ in
             // A song change ends a landing at once. A drag stays (its finger is still down) but no longer counts.
@@ -273,6 +237,86 @@ struct Scrubber: View {
             guard !Task.isCancelled, case .landing = scrub else { return }
             scrub = .idle
         }
+    }
+
+    private func track(clock: ClockReading, duration: TimeInterval, fraction: Double, isDragging: Bool) -> some View {
+        // Inline, the thumb and a thicker line show only under the pointer, as in the Mac's own players.
+        let isRaised = isDragging || (isInline && isHovering)
+        let showsThumb = !isInline || isRaised
+        let thumb: CGFloat = isInline ? (isDragging ? 14 : 11) : (isDragging ? 20 : 12)
+        return ZStack(alignment: .leading) {
+            Capsule().fill(Color.white.opacity(0.18))
+            Capsule().fill(Color.white.opacity(0.3))
+                .scaleEffect(x: max(clock.bufferedFraction, fraction, 0.001), y: 1, anchor: .leading)
+            Capsule().fill(BoomColor.accent)
+                .scaleEffect(x: max(fraction, 0.001), y: 1, anchor: .leading)
+        }
+        .frame(height: isRaised ? 5 : 3)
+        .overlay(alignment: .leading) {
+            if showsThumb {
+                Circle()
+                    .fill(BoomColor.accent)
+                    .frame(width: thumb, height: thumb)
+                    .shadow(color: .black.opacity(0.3), radius: 3)
+                    .offset(x: fraction * width - thumb / 2)
+                    .transition(.opacity)
+            }
+        }
+        .frame(height: isInline ? 16 : 32)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = max($0, 1) }
+        .overlay(alignment: .topLeading) {
+            // Inline, the time beside the track already follows the thumb.
+            if isDragging && !isInline {
+                Text(boomTime(fraction * duration))
+                    .font(BoomFont.time.weight(.semibold))
+                    .foregroundStyle(BoomColor.onAccent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(BoomColor.accent, in: Capsule())
+                    .fixedSize()
+                    .offset(x: min(max(fraction * width - 24, 0), width - 48), y: -22)
+                    .transition(.opacity)
+            }
+        }
+        .contentShape(Rectangle().inset(by: -8))
+        .onHover { isHovering = $0 }
+        .gesture(scrubGesture(duration: duration))
+        // The track is the adjustable element; the length button beside the times stays its own control.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Position")
+        .accessibilityValue("\(boomTime(clock.position)) of \(boomTime(duration))")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: player.seek(to: clock.position + 10)
+            case .decrement: player.seek(to: clock.position - 10)
+            @unknown default: break
+            }
+        }
+        .onDragCancel(isTouching: isTouching) {
+            if case .dragging = scrub { scrub = .idle }
+        }
+        .animation(.snappy(duration: 0.2), value: isRaised)
+    }
+
+    private func elapsed(_ time: TimeInterval, isDragging: Bool) -> some View {
+        Text(boomTime(time))
+            .foregroundStyle(isDragging ? BoomColor.accent : BoomColor.textSecondary)
+            .accessibilityHidden(true)
+    }
+
+    private func length(duration: TimeInterval, fraction: Double) -> some View {
+        Button {
+            showsRemaining.toggle()
+        } label: {
+            Text(showsRemaining ? "-" + boomTime(max(0, duration - fraction * duration)) : boomTime(duration))
+                .foregroundStyle(BoomColor.textSecondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(showsRemaining ? "Show length" : "Show time left")
+        #if os(macOS)
+        .help(showsRemaining ? "Show the song's length" : "Show the time left")
+        #endif
     }
 
     /// Where the thumb is held instead of following the clock, while the drag or landing is for this song.
@@ -327,8 +371,26 @@ struct Scrubber: View {
     }
 }
 
+/// The clock's numbers at one moment.
+private struct ClockReading {
+    var position: TimeInterval
+    var duration: TimeInterval
+    var bufferedFraction: Double
+
+    @MainActor
+    init(_ clock: PlaybackClock) {
+        position = clock.position
+        duration = clock.duration
+        bufferedFraction = clock.bufferedFraction
+    }
+
+    var progress: Double { duration > 0 ? min(1, max(0, position / duration)) : 0 }
+}
+
 // MARK: AirPlay
 
+// iPhone only: on the Mac the output is the system's choice.
+#if os(iOS)
 /// The system's AirPlay and Bluetooth route picker.
 struct RoutePickerButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
@@ -341,3 +403,4 @@ struct RoutePickerButton: UIViewRepresentable {
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
+#endif

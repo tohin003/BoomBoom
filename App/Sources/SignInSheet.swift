@@ -17,33 +17,59 @@ struct SignInSheet: View {
     @State private var didSignIn = false
 
     var body: some View {
+        #if os(macOS)
+        MacSheetLayout("Sign In with Google") {
+            page
+                .overlay(alignment: .top) { spinner }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+        } buttons: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+        }
+        // Room for Google's page as Safari on the Mac lays it out.
+        .frame(minWidth: 480, idealWidth: 520, minHeight: 600, idealHeight: 680)
+        .onDisappear(perform: giveUpUnlessSignedIn)
+        #else
         NavigationStack {
-            SignInWebView(dataStore: browser.websiteDataStore(forProfile: profile), isLoading: $isLoading) {
-                didSignIn = true
-                session.finishAddingAccount(profile)
-                dismiss()
-            }
-            .ignoresSafeArea(edges: .bottom)
-            .overlay(alignment: .top) {
-                if isLoading { ProgressView().tint(BoomColor.accent).padding(.top, 24) }
-            }
-            .navigationTitle("Sign in with Google")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+            page
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .top) { spinner }
+                .navigationTitle("Sign in with Google")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
                 }
-            }
         }
         .preferredColorScheme(.dark)
-        .onDisappear {
-            // Cancel, a swipe down, or another sheet taking its place: a new profile left empty is dropped.
-            if !didSignIn { session.cancelAddingAccount(profile) }
+        .onDisappear(perform: giveUpUnlessSignedIn)
+        #endif
+    }
+
+    /// Google's page.
+    private var page: some View {
+        SignInWebView(dataStore: browser.websiteDataStore(forProfile: profile), isLoading: $isLoading) {
+            didSignIn = true
+            session.finishAddingAccount(profile)
+            dismiss()
         }
+    }
+
+    /// Shown over the page while it loads.
+    @ViewBuilder private var spinner: some View {
+        if isLoading { ProgressView().tint(BoomColor.accent).padding(.top, 24) }
+    }
+
+    /// Cancel, a swipe down, or another sheet taking its place: a new profile left empty is dropped.
+    private func giveUpUnlessSignedIn() {
+        if !didSignIn { session.cancelAddingAccount(profile) }
     }
 }
 
-private struct SignInWebView: UIViewRepresentable {
+private struct SignInWebView {
     let dataStore: WKWebsiteDataStore
     @Binding var isLoading: Bool
     let onSignedIn: () -> Void
@@ -53,31 +79,30 @@ private struct SignInWebView: UIViewRepresentable {
         "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&uilel=3&passive=true"
         + "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop"
         + "%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F")!
+    #if os(iOS)
     /// The sign-in page is shown as Safari on iPhone shows it.
     private static let userAgent =
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
         + "Version/18.5 Mobile/15E148 Safari/604.1"
+    #else
+    /// The sign-in page is shown as Safari on the Mac shows it, as the hidden tab is.
+    private static let userAgent = HiddenBrowser.userAgent
+    #endif
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    /// The web view on the profile's data store, before its page is asked for.
+    private func makeWebView(_ coordinator: Coordinator) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.customUserAgent = Self.userAgent
-        view.navigationDelegate = context.coordinator
-        view.isOpaque = false
-        view.backgroundColor = .black
-        view.load(URLRequest(url: Self.start))
+        view.navigationDelegate = coordinator
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
-        context.coordinator.parent = self
-    }
-
     /// Lets go of the profile's data store quickly: a profile given up on is deleted once no web view uses it.
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+    private static func dismantle(_ view: WKWebView) {
         view.stopLoading()
         view.navigationDelegate = nil
     }
@@ -111,3 +136,40 @@ private struct SignInWebView: UIViewRepresentable {
         }
     }
 }
+
+#if os(iOS)
+extension SignInWebView: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView {
+        let view = makeWebView(context.coordinator)
+        view.isOpaque = false
+        view.backgroundColor = .black
+        view.load(URLRequest(url: Self.start))
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        dismantle(view)
+    }
+}
+#else
+extension SignInWebView: NSViewRepresentable {
+    func makeNSView(context: Context) -> WKWebView {
+        let view = makeWebView(context.coordinator)
+        view.underPageBackgroundColor = .black
+        view.load(URLRequest(url: Self.start))
+        return view
+    }
+
+    func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    static func dismantleNSView(_ view: WKWebView, coordinator: Coordinator) {
+        dismantle(view)
+    }
+}
+#endif

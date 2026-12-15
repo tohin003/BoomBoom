@@ -297,6 +297,10 @@ public final class AppServices {
     public let listening: ListeningStore
     /// Which of the listener's own playlists hold which songs.
     public let playlists: PlaylistIndex
+    #if os(macOS)
+    /// Full Now Playing's Song / Video switch. Nil in previews and galleries, which have no picture to show.
+    public internal(set) var video: VideoStore?
+    #endif
 
     public init(
         api: any MusicAPI, player: PlayerStore, equalizer: EqualizerStore, session: SessionStore, cache: CacheStore,

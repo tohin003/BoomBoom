@@ -21,7 +21,17 @@ public final class TrackBuffer: Sendable {
 
     private let state = Mutex(State())
 
+    /// The longest a song can last. A stated length beyond it, or one that is not a positive number, comes from a
+    /// broken stream and is refused where it comes in.
+    public static let longestLength: TimeInterval = 7 * 24 * 3600
+
     public init() {}
+
+    /// `seconds`, when it is a length a song can have.
+    private static func plausible(_ seconds: TimeInterval?) -> TimeInterval? {
+        guard let seconds, seconds > 0, seconds <= longestLength else { return nil }
+        return seconds
+    }
 
     // MARK: Filling
 
@@ -31,14 +41,14 @@ public final class TrackBuffer: Sendable {
         state.withLock { state in
             state.info = info
             if let packet = info.defaultPacketDuration, packet > 0 { state.packetDuration = packet }
-            state.statedDuration = info.duration ?? duration ?? state.statedDuration
+            state.statedDuration = Self.plausible(info.duration) ?? Self.plausible(duration) ?? state.statedDuration
             Self.updateExpectedCount(&state)
         }
     }
 
     public func setDuration(_ duration: TimeInterval) {
         state.withLock { state in
-            guard state.info?.duration == nil else { return }
+            guard Self.plausible(state.info?.duration) == nil, let duration = Self.plausible(duration) else { return }
             state.statedDuration = duration
             Self.updateExpectedCount(&state)
         }
@@ -54,7 +64,8 @@ public final class TrackBuffer: Sendable {
             }
             guard state.packetDuration > 0 else { return }
             let length = Int64(state.packetDuration)
-            for packet in packets where !packet.data.isEmpty {
+            // Times beyond what any stream can have are dropped rather than overflow below.
+            for packet in packets where !packet.data.isEmpty && (0...latestMediaTime).contains(packet.decodeTime) {
                 let index = Int((packet.decodeTime + length / 2) / length)
                 guard index >= 0, state.places[index] == nil else { continue }
                 let start = state.storage.count
@@ -79,7 +90,10 @@ public final class TrackBuffer: Sendable {
         guard let info = state.info, state.packetDuration > 0, let duration = state.statedDuration, duration > 0
         else { return }
         let units = duration * Double(info.timescale)
-        state.expectedCount = max(1, Int((units / Double(state.packetDuration)).rounded()))
+        let count = (units / Double(state.packetDuration)).rounded()
+        // A length from the network can be absurd: no song has this many packets, so the count stays unknown.
+        guard count < Double(Int32.max) else { return }
+        state.expectedCount = max(1, Int(count))
     }
 
     // MARK: Reading
@@ -97,7 +111,9 @@ public final class TrackBuffer: Sendable {
         state.withLock { state in
             if let stated = state.statedDuration { return stated }
             guard let info = state.info, let count = state.expectedCount, state.packetDuration > 0 else { return nil }
-            return Double(count * state.packetDuration) / Double(info.timescale)
+            // In doubles: a packet far out and a later header's packet length, both from the network, can overflow
+            // as integers.
+            return Double(count) * Double(state.packetDuration) / Double(info.timescale)
         }
     }
 
@@ -180,7 +196,7 @@ public final class TrackBuffer: Sendable {
     public func time(ofPacket index: Int) -> TimeInterval {
         state.withLock { state in
             guard let info = state.info, state.packetDuration > 0 else { return 0 }
-            return Double(index * state.packetDuration) / Double(info.timescale)
+            return Double(index) * Double(state.packetDuration) / Double(info.timescale)
         }
     }
 
@@ -188,7 +204,9 @@ public final class TrackBuffer: Sendable {
     public func packetIndex(at seconds: TimeInterval) -> Int {
         state.withLock { state in
             guard let info = state.info, state.packetDuration > 0 else { return 0 }
-            return max(0, Int(seconds * Double(info.timescale) / Double(state.packetDuration)))
+            // Any moment at all, not a number included, gives a packet number without trapping.
+            let index = seconds * Double(info.timescale) / Double(state.packetDuration)
+            return index.isNaN ? 0 : Int(min(max(index, 0), Double(Int32.max)))
         }
     }
 
@@ -240,7 +258,8 @@ public final class TrackBuffer: Sendable {
         }
     }
 
-    /// Reads a file written by `serialized()`. Nil when it is not one or is cut short.
+    /// Reads a file written by `serialized()`. Nil when it is not one, is cut short, or holds numbers no stream has
+    /// (damaged on disk): the song is then fetched again.
     public convenience init?(serialized file: Data) {
         let magic = Self.magic
         guard file.count > magic.count + 4, file.prefix(magic.count) == magic else { return nil }
@@ -248,20 +267,23 @@ public final class TrackBuffer: Sendable {
         let length = file[base..<base + 4].reduce(0) { $0 << 8 | Int($1) }
         guard length > 0, file.count >= magic.count + 4 + length,
               let header = try? JSONDecoder().decode(Header.self, from: file.subdata(in: base + 4..<base + 4 + length)),
-              let codec = AudioTrackInfo.Codec(rawValue: header.codec), header.packetDuration > 0
+              let codec = AudioTrackInfo.Codec(rawValue: header.codec),
+              (1...Int(UInt32.max)).contains(header.packetDuration),
+              header.sizes.allSatisfy({ (0...file.count).contains($0) })
         else { return nil }
         let bodyStart = base + 4 + length
         guard file.count - (bodyStart - file.startIndex) == header.sizes.reduce(0, +) else { return nil }
-        self.init()
         let info = AudioTrackInfo(
             codec: codec, timescale: header.timescale, sampleRate: header.sampleRate, channels: header.channels,
             magicCookie: header.magicCookie, audioSpecificConfig: header.audioSpecificConfig,
             leadIn: header.leadIn, defaultPacketDuration: header.statedPacketDuration, duration: header.duration)
+        guard info.isWithinLimits else { return nil }
+        self.init()
         state.withLock { state in
             state.info = info
             state.packetDuration = header.packetDuration
-            state.statedDuration = header.duration
-                ?? Double(header.sizes.count * header.packetDuration) / Double(max(1, header.timescale))
+            state.statedDuration = Self.plausible(header.duration)
+                ?? Double(header.sizes.count) * Double(header.packetDuration) / Double(header.timescale)
             state.storage = file.subdata(in: bodyStart..<file.endIndex)
             var offset = 0
             for (index, size) in header.sizes.enumerated() {

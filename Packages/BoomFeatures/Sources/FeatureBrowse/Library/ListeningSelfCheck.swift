@@ -1,3 +1,4 @@
+import BoomDesign
 import BoomModels
 import BoomPlayer
 import Foundation
@@ -59,13 +60,16 @@ enum ListeningSelfCheck {
 
         // 4. The lines.
         check("top 100 row: how many are on the phone",
-              TopProgress(downloaded: 87, total: 100, bytes: 0).rowLine(keeps: true) == "87 of 100 on this phone")
+              TopProgress(downloaded: 87, total: 100, bytes: 0).rowLine(keeps: true)
+                  == "87 of 100 on this \(DeviceText.device)")
         check("top 100 row: not kept on the phone",
-              TopProgress(downloaded: 0, total: 100, bytes: 0).rowLine(keeps: false) == "100 songs · not kept on this phone")
+              TopProgress(downloaded: 0, total: 100, bytes: 0).rowLine(keeps: false)
+                  == "100 songs · not kept on this \(DeviceText.device)")
         check("top 100 screen: nothing to report when empty",
               TopProgress(downloaded: 0, total: 0, bytes: 0).progressLine(keeps: true) == nil)
         check("top 100 screen: not kept",
-              TopProgress(downloaded: 0, total: 30, bytes: 0).progressLine(keeps: false) == "Not kept on this phone")
+              TopProgress(downloaded: 0, total: 30, bytes: 0).progressLine(keeps: false)
+                  == "Not kept on this \(DeviceText.device)")
         check("top 100 screen: progress with the size",
               TopProgress(downloaded: 87, total: 100, bytes: 412_000_000).progressLine(keeps: true)?
                   .hasPrefix("87 of 100 downloaded · ") == true)
@@ -103,6 +107,82 @@ enum ListeningSelfCheck {
         check("downloads: a play does not bring the top list back",
               !downloads.collections.contains { $0.id == ListeningStore.topCollectionID })
         check("downloads: the list itself is still there", !listening.top.isEmpty)
+
+        // 8. The Mac Home's Top picks: the listener's own card, then each shelf's lead in the service's order.
+        func shelf(_ id: String, _ items: [MusicItem], layout: Shelf.Layout = .carousel) -> Shelf {
+            Shelf(id: id, title: "Shelf \(id)", layout: layout, items: items)
+        }
+        let feed = (0..<5).map { index in shelf("\(index)", songs[(index * 3)..<(index * 3 + 3)].map(MusicItem.song)) }
+        let leads = feed.compactMap(\.items.first)
+        let picks = TopPicks.choose(feed: feed, top: listening.top)
+        check("top picks: the listener's card comes first",
+              picks.first?.content == .mostPlayed(listening.top.prefix(4).map(\.song))
+                  && picks.first?.caption == TopPicks.mostPlayedCaption)
+        check("top picks: each shelf's lead, in the service's order",
+              picks.dropFirst().map(\.content) == leads.map(TopPick.Content.item), "\(picks.map(\.caption))")
+        check("top picks: captioned with the shelf's own title",
+              picks.dropFirst().map(\.caption) == feed.map(\.title))
+        let noPlays = TopPicks.choose(feed: feed, top: [])
+        check("top picks: no plays, no card of the listener's",
+              noPlays.map(\.content) == leads.map(TopPick.Content.item))
+        check("top picks: an empty feed leaves the listener's card alone",
+              TopPicks.choose(feed: [], top: listening.top).map(\.id) == [TopPicks.mostPlayedID])
+        check("top picks: nothing at all when both are empty", TopPicks.choose(feed: [], top: []).isEmpty)
+
+        // A shelf whose lead is already in the row gives its next item; one with nothing new gives none.
+        let repeated = [
+            shelf("a", [.song(songs[0]), .song(songs[1])]),
+            shelf("b", [.song(songs[0]), .song(songs[2])]),
+            shelf("c", [.song(songs[0])]),
+            shelf("d", [.song(songs[3])]),
+        ]
+        let picked = TopPicks.choose(feed: repeated, top: []).compactMap { pick -> String? in
+            if case .item(let item) = pick.content { item.song?.videoId } else { nil }
+        }
+        check("top picks: no card twice", picked == [songs[0], songs[2], songs[3]].map(\.videoId), "\(picked)")
+        check("top picks: no card twice, by id", Set(picked).count == picked.count)
+
+        // Text and top-result shelves are not recommendations; songs that cannot be played are passed over.
+        var gone = songs[5]
+        gone.isAvailable = false
+        let mixed = [
+            shelf("text", [.song(songs[4])], layout: .text),
+            shelf("top", [.song(songs[4])], layout: .topResult),
+            shelf("gone", [.song(gone), .song(songs[6])]),
+        ]
+        check("top picks: only playable items of recommendation shelves",
+              TopPicks.choose(feed: mixed, top: []).map(\.content) == [.item(.song(songs[6]))])
+
+        let many = (0..<12).map { index in shelf("m\(index)", [.song(songs[index])]) }
+        check("top picks: at most eight with the listener's card",
+              TopPicks.choose(feed: many, top: listening.top).count == TopPicks.limit)
+        check("top picks: at most eight from the service alone",
+              TopPicks.choose(feed: many, top: []).map(\.content) == many.prefix(TopPicks.limit).compactMap(\.items.first).map(TopPick.Content.item))
+
+        // A mood chip: Home's Top picks come from the feed on screen only, never from the one it replaced.
+        func picksOnScreen(_ home: HomeModel) -> [TopPick] {
+            TopPicks.choose(feed: home.state.value?.content ?? [], top: [])
+        }
+        func loaded(_ home: HomeModel) async {
+            for _ in 0..<150 where !home.state.isLoaded { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        let home = HomeModel()
+        home.sync(revision: 0, api: api)
+        await loaded(home)
+        let before = picksOnScreen(home)
+        if let chip = home.chips.dropFirst().first {
+            let chipShelf = "\(chip.title) favourites"
+            home.select(chip, api: api)
+            check("top picks: none of the old feed's cards while a chip's feed loads",
+                  !before.isEmpty && picksOnScreen(home).isEmpty, "\(before.count) then \(picksOnScreen(home).count)")
+            await loaded(home)
+            let after = picksOnScreen(home)
+            check("top picks: the chip's own shelves once it arrives",
+                  after.contains { $0.caption == chipShelf } && !before.contains { $0.caption == chipShelf },
+                  "\(after.map(\.caption))")
+        } else {
+            check("top picks: the preview's Home has chips", false)
+        }
         return report
     }
 }

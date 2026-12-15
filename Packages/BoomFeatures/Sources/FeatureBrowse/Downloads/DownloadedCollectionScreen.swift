@@ -11,6 +11,7 @@ struct DownloadedCollectionScreen: View {
     @Environment(AppServices.self) private var services
     @Environment(\.dismiss) private var dismiss
     @State private var isAskingRemove = false
+    @State private var isTitleShown = false
 
     private var store: DownloadStore { services.downloads }
     private var collection: DownloadCollection? { store.collections.first { $0.id == id } }
@@ -35,9 +36,7 @@ struct DownloadedCollectionScreen: View {
             }
         }
         .background(BoomColor.background.ignoresSafeArea())
-        .navigationTitle(collection?.title ?? "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(BoomColor.background, for: .navigationBar)
+        .headingTitle(collection?.title ?? "", isShown: isTitleShown)
     }
 
     private func list(_ collection: DownloadCollection) -> some View {
@@ -57,7 +56,7 @@ struct DownloadedCollectionScreen: View {
                 }))
                 .padding(.horizontal, BoomMetrics.margin)
                 .plainListRow()
-                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                .rowActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) {
                         services.listening.removeDownloads([item.id])
                     } label: {
@@ -74,6 +73,7 @@ struct DownloadedCollectionScreen: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
+        .onScrolledPast(230) { isTitleShown = $0 }
     }
 
     private func header(
@@ -131,14 +131,14 @@ struct DownloadedCollectionScreen: View {
         Button(role: .destructive) {
             isAskingRemove = true
         } label: {
-            Text("Remove download").foregroundStyle(BoomColor.destructive)
+            Text(DeviceText.title("Remove download")).foregroundStyle(BoomColor.destructive)
         }
         .buttonStyle(OutlinePillButtonStyle())
         .accessibilityIdentifier("downloads.removeCollection")
         .confirmationDialog(
             "Remove “\(collection.title)” from downloads?", isPresented: $isAskingRemove, titleVisibility: .visible
         ) {
-            Button("Remove download", role: .destructive) {
+            Button(DeviceText.title("Remove download"), role: .destructive) {
                 services.removeDownloadedCollection(collection.id)
                 dismiss()
             }

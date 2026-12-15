@@ -1,6 +1,9 @@
 import BoomDesign
 import BoomPlayer
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// The ten band faders. A drag that starts upward or downward moves the band under the finger from where it is; a
 /// drag that starts sideways draws a curve across the bands it passes. Double tap a band to zero it. The faders take
@@ -15,6 +18,10 @@ struct SoundFaders: View {
     @State private var touch = FaderTouch.idle
     @State private var lastTap: FaderTap?
     @State private var size = CGSize(width: 1, height: SoundFaders.trackHeight)
+    #if os(macOS)
+    @FocusState private var focusedBand: Int?
+    @State private var showsFocusRing = false
+    #endif
 
     /// A finger on the faders. Changed only through `move(to:)`.
     enum FaderTouch: Equatable {
@@ -65,6 +72,13 @@ struct SoundFaders: View {
                     .overlay { accessibilityBands.allowsHitTesting(false) }
             }
             .frame(height: Self.trackHeight)
+            #if os(macOS)
+            // A window gives its first control the focus as it opens: the ring shows only for focus that a key or a
+            // click moved.
+            .onChange(of: focusedBand) { _, band in
+                showsFocusRing = band != nil && [.keyDown, .leftMouseDown].contains(NSApp.currentEvent?.type)
+            }
+            #endif
             HStack(spacing: 0) {
                 Color.clear.frame(width: SoundGraph.scaleWidth, height: 1)
                 ForEach(EqualizerStore.bands) { band in
@@ -106,6 +120,9 @@ struct SoundFaders: View {
         switch (event, touch) {
         case (.began(let point), _):
             SoundHaptics.prepare()
+            #if os(macOS)
+            focusedBand = band(at: point.x)
+            #endif
             move(to: .pressed(band: band(at: point.x), start: point, time: soundNow()))
 
         case (.moved(let point), .pressed(let band, let start, _)):
@@ -223,6 +240,28 @@ struct SoundFaders: View {
                         equalizer.setGain(((gain + step) * 2).rounded() / 2, band: band.id)
                     }
                     .accessibilityAction(named: "Set to 0 dB") { equalizer.setGain(0, band: band.id) }
+                    #if os(macOS)
+                    // The Mac's keyboard: a click (or Tab, with keyboard navigation on) focuses a band; up and down
+                    // move it a VoiceOver step, left and right go to the next band.
+                    .focusable()
+                    .focused($focusedBand, equals: band.id)
+                    // The app's own focus mark instead of the system's blue rectangle.
+                    .focusEffectDisabled()
+                    .overlay {
+                        if showsFocusRing, focusedBand == band.id { SoundFocusRing(cornerRadius: 8).padding(.horizontal, 2) }
+                    }
+                    .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in
+                        switch press.key {
+                        case .upArrow, .downArrow:
+                            let step: Float = press.key == .upArrow ? 0.5 : -0.5
+                            let now = equalizer.settings.gains[band.id]
+                            equalizer.setGain(((now + step) * 2).rounded() / 2, band: band.id)
+                        default:
+                            focusedBand = min(max(band.id + (press.key == .rightArrow ? 1 : -1), 0), Self.count - 1)
+                        }
+                        return .handled
+                    }
+                    #endif
             }
         }
     }

@@ -114,6 +114,21 @@ private func longestQuietRun(_ samples: ArraySlice<Float>) -> Int {
         #expect(abs(pipeline.position - 12.0) < 0.1)
     }
 
+    /// A jump to a moment no song has (a scrub on an absurd length, or not a number) does not trap; it stays within
+    /// what a song can last.
+    @Test func aJumpToAnAbsurdMomentDoesNotTrap() async throws {
+        let (buffer, _) = try fixtureBuffer("sine-opus.webm", demuxer: WebMDemuxer())
+        let pipeline = PlaybackPipeline()
+        defer { pipeline.stop() }
+        pipeline.load(PipelineItem(buffer: buffer), at: 0, autoplay: false)
+        for seconds in [9e18, .infinity, .nan, -.infinity] {
+            pipeline.seek(to: seconds)
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(pipeline.position.isFinite)
+            #expect(pipeline.position <= TrackBuffer.longestLength)
+        }
+    }
+
     @Test func jumpsLandOnTheAskedMoment() async throws {
         let (buffer, _) = try fixtureBuffer("sine-opus.webm", demuxer: WebMDemuxer())
         let pipeline = PlaybackPipeline()

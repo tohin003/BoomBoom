@@ -244,6 +244,8 @@ public final class AudioOutput: @unchecked Sendable {
         engine.mainMixerNode.outputVolume = min(max(volume, 0), 1)
     }
 
+    public var outputVolume: Float { engine.mainMixerNode.outputVolume }
+
     // MARK: Meters
 
     /// The output levels since the last call, measured after the limiter and before the output volume. Free to
