@@ -177,7 +177,13 @@ public struct TallCardPlaceholder: View {
 public struct TallCardRow<Content: View>: View {
     private let content: (_ cardWidth: CGFloat, _ visible: Int) -> Content
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var width: CGFloat = 400
+    @State private var measured: CGFloat = 400
+    #if os(macOS)
+    @Environment(\.shelfRoom) private var room
+    private var width: CGFloat { room?.cards ?? measured }
+    #else
+    private var width: CGFloat { measured }
+    #endif
 
     public init(@ViewBuilder content: @escaping (_ cardWidth: CGFloat, _ visible: Int) -> Content) {
         self.content = content
@@ -191,13 +197,16 @@ public struct TallCardRow<Content: View>: View {
             }
             .scrollTargetLayout()
         }
-        .contentMargins(.horizontal, BoomMetrics.margin, for: .scrollContent)
         .scrollIndicators(.hidden)
         .settlesOnCards()
+        #if os(macOS)
+        .measuresShelf($measured)
+        #else
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { new in
             // Never animated: an animated width would size the covers afresh on every frame.
-            withTransaction(Transaction(animation: nil)) { width = new }
+            withTransaction(Transaction(animation: nil)) { measured = new }
         }
+        #endif
     }
 }
 

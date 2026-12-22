@@ -1,4 +1,5 @@
 import AppKit
+import BoomPlayer
 import FeatureBrowse
 import FeatureNotch
 import FeaturePlayer
@@ -14,7 +15,6 @@ struct BoomBoomMacApp: App {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        @Bindable var links = delegate.links
         let services = delegate.model.services
         let openWindow = openWindow
         Window("BoomBoom", id: MacAppDelegate.mainWindowID) {
@@ -29,9 +29,7 @@ struct BoomBoomMacApp: App {
             }
             // The app has no help book: a Help item would only say that help is not available.
             CommandGroup(replacing: .help) {}
-            PlayerCommands(
-                services: services, panel: $links.panel, isNowPlayingOpen: $links.isNowPlayingOpen,
-                openEqualizer: { openWindow(id: MacAppDelegate.equalizerWindowID) })
+            PlayerMenus(links: delegate.links, services: services)
         }
 
         Window("Equaliser", id: MacAppDelegate.equalizerWindowID) {
@@ -68,4 +66,18 @@ func showAboutPanel() {
             .foregroundColor: NSColor.secondaryLabelColor,
         ])
     NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+}
+
+/// The player's menus, apart from the app's body: a binding made there counts as read there, and each opening of the side
+/// panel had the app make its windows' environment, and with it every cover of the page, again.
+private struct PlayerMenus: Commands {
+    @Bindable var links: MacLinks
+    let services: AppServices
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        PlayerCommands(
+            services: services, panel: $links.panel, isNowPlayingOpen: $links.isNowPlayingOpen,
+            openEqualizer: { openWindow(id: MacAppDelegate.equalizerWindowID) })
+    }
 }

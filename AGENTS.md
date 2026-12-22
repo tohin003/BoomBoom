@@ -71,6 +71,12 @@ Quality and accuracy come first. No YouTube or YouTube Music logos, names or art
    is in, changed in one place that shows the allowed moves: never several booleans, optionals or counters of which
    only some combinations make sense. Whatever waits on a request names what it is for (the song, the queue), so a
    late answer cannot touch a newer state. Keep the moves pure and check them with a test or a self-check.
+11. **Movements keep the screen's rate.** What changes in a movement (the sidebar's edge, the side panel, Now Playing) is
+   read only by the small view that moves, never in the body of `MacRootView` or `BrowseWindow`: their search field takes
+   functions, which SwiftUI cannot compare, so each run of such a body hands every page a new environment and makes all its
+   covers again (100 ms). A binding made in a body counts as read there. Covers take their size from the window, never from a
+   width that is being animated. On the iPhone a page that slides in shows what the tapped card knew, and is filled at rest.
+   Before and after a change to any of this, compare `-BoomMotionTest` on the same load (`MacMotionTest`, `PhoneMotionTest`).
 
 ## Signing
 

@@ -4,10 +4,16 @@ import BoomPlayer
 import SwiftUI
 
 /// The Mac window's side panel: a segmented switch between Lyrics, Up Next and Related over the chosen one, on the
-/// system's glass. Reads `AppServices` and `boomNavigator` from the environment. It draws its own glass: put it in the
-/// window as it is, without a background of its own.
+/// system's glass. The window keeps it, empty, while it is closed. Reads `AppServices` and `boomNavigator` from the
+/// environment. It draws its own glass: put it in the window as it is, without a background of its own.
 public struct MacPlayerPanel: View {
     @Binding private var panel: NowPlayingPanel?
+    @Environment(\.sidePanelHasArrived) private var hasArrived
+    /// Lyrics, Up Next or Related: made once the panel has slid in, which would lose its first pictures to them, and
+    /// gone once it is closed.
+    @State private var showsContent = false
+    /// The tab a closing panel keeps showing.
+    @State private var last = NowPlayingPanel.upNext
 
     /// - Parameter panel: The tab shown. The window shows the panel while it is not nil.
     public init(panel: Binding<NowPlayingPanel?>) {
@@ -15,8 +21,7 @@ public struct MacPlayerPanel: View {
     }
 
     public var body: some View {
-        // Kept while the panel closes, so the closing panel does not flash another tab.
-        let tab = panel ?? .upNext
+        let tab = panel ?? last
         VStack(spacing: 0) {
             Picker("Show", selection: Binding(get: { tab }, set: { panel = $0 })) {
                 ForEach(NowPlayingPanel.allCases, id: \.self) { item in
@@ -30,10 +35,17 @@ public struct MacPlayerPanel: View {
             .help("Lyrics, Up Next or Related")
 
             Group {
-                switch tab {
-                case .upNext: UpNextView()
-                case .lyrics: LyricsPanel()
-                case .related: RelatedPanel()
+                if showsContent {
+                    Group {
+                        switch tab {
+                        case .upNext: UpNextView()
+                        case .lyrics: LyricsPanel()
+                        case .related: RelatedPanel()
+                        }
+                    }
+                    .transition(.opacity)
+                } else {
+                    Color.clear
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,6 +54,14 @@ public struct MacPlayerPanel: View {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
                     Color.black
                 }
+            }
+        }
+        .onChange(of: panel, initial: true) { if let panel { last = panel } }
+        .onChange(of: hasArrived, initial: true) { _, arrived in
+            if arrived {
+                withAnimation(.easeOut(duration: 0.2)) { showsContent = true }
+            } else if panel == nil {
+                showsContent = false
             }
         }
         .environment(macPlayerExtras)

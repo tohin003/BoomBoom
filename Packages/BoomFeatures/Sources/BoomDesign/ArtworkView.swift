@@ -117,6 +117,8 @@ public struct ArtworkView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.artworkIsNear) private var isNear
     @State private var image: PlatformImage?
+    /// The cover `image` is of.
+    @State private var imageOf: Artwork?
 
     /// - Parameters:
     ///   - width: Points. The picture is fetched at this width times the screen's scale.
@@ -160,12 +162,20 @@ public struct ArtworkView: View {
                 return
             }
             if let hit = ImagePipeline.shared.cached(url) {
-                image = hit
+                (image, imageOf) = (hit, artwork)
                 return
             }
-            image = nil
+            if image != nil, imageOf == artwork {
+                // The same cover at another size: the one there stays meanwhile, and while an edge is dragged none of
+                // the sizes on the way is fetched.
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+            } else {
+                image = nil
+            }
             if let loaded = try? await ImagePipeline.shared.image(for: url), !Task.isCancelled {
                 withAnimation(.easeOut(duration: 0.15)) { image = loaded }
+                imageOf = artwork
             }
         }
     }
@@ -178,19 +188,14 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// On the Mac, the covers inside wait until this comes within two screens' height of what its scroll view shows,
-    /// then load and stay: Home and other pages are made whole there, and a shelf far below the window would
-    /// otherwise fetch and keep its covers whether or not anyone scrolls to it. Nothing on the iPhone.
+    /// The covers inside wait until this comes within two screens' height of what its scroll view shows, then load and
+    /// stay. For a page made whole (the Mac's pages, the iPhone's Home): a shelf far below the screen would otherwise
+    /// fetch and keep its covers whether or not anyone scrolls to it.
     public func loadsArtworkWhenNear() -> some View {
-        #if os(macOS)
         modifier(NearArtwork())
-        #else
-        self
-        #endif
     }
 }
 
-#if os(macOS)
 private struct NearArtwork: ViewModifier {
     /// Once near, for good: a cover already fetched is not dropped as its shelf scrolls away.
     @State private var isNear = false
@@ -207,4 +212,3 @@ private struct NearArtwork: ViewModifier {
             }
     }
 }
-#endif

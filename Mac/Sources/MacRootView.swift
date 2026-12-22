@@ -21,19 +21,17 @@ struct MacRootView: View {
             BrowseWindow(
                 start: Diagnostics.launchStart, request: $links.pageToOpen,
                 willOpen: { links.isNowPlayingOpen = false },
-                isPanelOpen: links.panel != nil, cover: links.nowPlaying
+                isPanelOpen: { links.panel != nil }, cover: { links.nowPlaying }
             ) {
                 MacPlayerBar(panel: $links.panel, onOpenNowPlaying: { links.isNowPlayingOpen = true })
             } sidePanel: {
                 MacPlayerPanel(panel: $links.panel)
             }
-            MacNowPlaying(isPresented: $links.isNowPlayingOpen, onCovered: links.nowPlayingArrived)
+            NowPlayingHolder(links: links)
         }
         // While the window cannot be seen, nothing in it follows the clock or animates.
         .watchesOnScreen()
-        // Under the toolbar, which is 20 points higher than the bare title bar left once Now Playing covers the window:
-        // the least height stays the same, so the toolbar's return does not make the smallest window grow.
-        .frame(minWidth: 900, minHeight: links.nowPlaying == .full ? 600 : 580)
+        .modifier(LeastSize(links: links))
         .presentsSheets($sheet, app: app)
         .onAppear {
             let openWindow = openWindow
@@ -61,6 +59,27 @@ struct MacRootView: View {
             default: break
             }
         }
+    }
+}
+
+// Both apart from the root's body, which would make the whole window again for each step of Now Playing's way: a binding
+// made there counts as read there.
+
+private struct NowPlayingHolder: View {
+    @Bindable var links: MacLinks
+
+    var body: some View {
+        MacNowPlaying(isPresented: $links.isNowPlayingOpen, onCovered: links.nowPlayingArrived)
+    }
+}
+
+private struct LeastSize: ViewModifier {
+    let links: MacLinks
+
+    func body(content: Content) -> some View {
+        // Under the toolbar, which is 20 points higher than the bare title bar left once Now Playing covers the window:
+        // the least height stays the same, so the toolbar's return does not make the smallest window grow.
+        content.frame(minWidth: 900, minHeight: links.nowPlaying == .full ? 600 : 580)
     }
 }
 

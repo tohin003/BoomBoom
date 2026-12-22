@@ -78,7 +78,7 @@ final class MacScrollTest: NSObject {
         }
     }
 
-    private static func fill(_ services: AppServices) async {
+    static func fill(_ services: AppServices) async {
         if services.listening.listens.isEmpty { await PreviewListening.seed(services) }
         if services.downloads.items.isEmpty, let songs = try? await services.api.library(.songs).shelves.first?.items {
             for song in songs.compactMap(\.song) { services.downloads.download(song) }
@@ -108,16 +108,9 @@ final class MacScrollTest: NSObject {
     private var flick = Flick()
     private var direction = 1.0
     private var startedAt = 0.0
-    private var lastTick = 0.0
-    private var period = 1.0 / 120
+    private let clock = FrameClock()
     private var nextStall = 0.0
     private var finish: CheckedContinuation<Void, Never>?
-    // The main thread's work, from its run loop.
-    private var awakeSince: Double?
-    private var busy = 0.0
-    private var stretch = 0.0
-    private var longestStretch = 0.0
-    private var committedAt: Double?
 
     private func run(_ step: Step) async {
         guard let window = window(), let content = window.contentView, let screen = window.screen ?? NSScreen.main else {
@@ -149,18 +142,12 @@ final class MacScrollTest: NSObject {
         Self.holdPointer(at: content.convert(point, to: nil))
         restPointer(at: content.convert(point, to: nil), in: content)
         try? await Task.sleep(for: .milliseconds(400))
-        (awakeSince, busy, longestStretch, stretch, committedAt) = (CACurrentMediaTime(), 0, 0, 0, nil)
-        let observer = watchRunLoop()
-        let link = screen.displayLink(target: self, selector: #selector(tick))
-        let rate = Float(screen.maximumFramesPerSecond)
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
-        period = 1 / Double(rate)
+        let link = clock.start(on: screen, target: self, selector: #selector(tick))
         self.link = link
         startedAt = CACurrentMediaTime()
         nextStall = startedAt + 0.5
-        lastTick = 0
         await withCheckedContinuation { finish = $0; link.add(to: .main, forMode: .common) }
-        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        clock.stop()
         report(step, travelled: Self.offset(of: scroll, sideways: step.isSideways) - offsetBefore, window: window)
         self.scroll = nil
         crossing = nil
@@ -181,52 +168,15 @@ final class MacScrollTest: NSObject {
         print("BOOM scroll \(step.name): click \(services?.player.currentEntryID == before ? "changed nothing" : "played its song")")
     }
 
-    private func watchRunLoop() -> CFRunLoopObserver? {
-        let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue
-        // After Core Animation's own observer, which hands the frame over as the loop goes to rest.
-        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, .max) { [weak self] _, activity in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let now = CACurrentMediaTime()
-                if activity == .afterWaiting {
-                    self.awakeSince = now
-                } else if let since = self.awakeSince {
-                    self.busy += now - since
-                    self.stretch += now - since
-                    self.longestStretch = max(self.longestStretch, self.stretch)
-                    self.stretch = 0
-                    self.awakeSince = nil
-                    if self.committedAt == nil { self.committedAt = now }
-                }
-            }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-        return observer
-    }
-
     @objc private func tick(_ link: CADisplayLink) {
         guard let step, let scroll else { return }
         let now = CACurrentMediaTime()
-        let first = lastTick == 0
-        if let since = awakeSince {
-            busy += now - since
-            stretch += now - since
-            longestStretch = max(longestStretch, stretch)
-            awakeSince = now
-        }
-        let since = first ? period : link.timestamp - lastTick
-        // Refreshes that went by without a frame: because this call came late, or because the last frame was handed
-        // over after its refresh.
-        let skipped = Int((since / period).rounded()) - 1
-        let overrun = first ? 0 : Int(((committedAt ?? now) - lastTick) / period)
+        let past = clock.tick(link, now: now)
         let moved = follower.movement(in: scroll, sideways: step.isSideways)
-        if !first {
-            frames[frames.count - 1].busy = busy
-            frames[frames.count - 1].missed = max(0, skipped, overrun)
+        if let past {
+            frames[frames.count - 1].busy = past.busy
+            frames[frames.count - 1].missed = past.missed
         }
-        busy = 0
-        committedAt = nil
-        lastTick = link.timestamp
         let offset = Self.offset(of: scroll, sideways: step.isSideways)
         let range = Self.range(of: scroll, sideways: step.isSideways)
         var frame = Frame(moved: moved)
@@ -241,7 +191,7 @@ final class MacScrollTest: NSObject {
             return
         }
         // One event for each refresh, those that went by during a late frame included, as the trackpad would send.
-        for _ in 0..<max(1, skipped + 1) {
+        for _ in 0..<max(1, (past?.skipped ?? 0) + 1) {
             if flick.isDue, now - startedAt < step.seconds {
                 if direction > 0, offset > range.upperBound - 200 { direction = -1 }
                 if direction < 0, offset < range.lowerBound + 200 { direction = 1 }
@@ -351,7 +301,7 @@ final class MacScrollTest: NSObject {
         guard frames.count > 20 else { return print("BOOM scroll \(step.name): no frames") }
         let shown = frames.dropLast()
         let missed = shown.map(\.missed).reduce(0, +), late = shown.filter { $0.missed > 0 }.count
-        let seconds = Double(shown.count + missed) * period
+        let period = clock.period, seconds = Double(shown.count + missed) * clock.period
         let busy = shown.map { $0.busy * 1000 }.sorted()
         // Under the fingers a frame shows what the event before it asked for, one refresh later or a steady few. The
         // glide is AppKit's own, from the speed the fingers left it: there each frame moves as its neighbours do.
@@ -384,7 +334,7 @@ final class MacScrollTest: NSObject {
         let hitch = Double(missed) * period * 1000 / seconds
         let pace = String(
             format: "frames %d/%d late %d worst gap %.1f ms hitch %.1f ms/s busy p50 %.1f p99 %.1f longest %.1f ms",
-            shown.count, shown.count + missed, late, worstGap, hitch, part(busy, 0.5), part(busy, 0.99), longestStretch * 1000)
+            shown.count, shown.count + missed, late, worstGap, hitch, part(busy, 0.5), part(busy, 0.99), clock.longestStretch * 1000)
         let path = String(
             format: "stray worst %.1f p99 %.1f pt (lag %d, %d frames) went %.0f across %.0f pt",
             stray.last ?? 0, part(stray, 0.99), lag, stray.count, travelled, across)

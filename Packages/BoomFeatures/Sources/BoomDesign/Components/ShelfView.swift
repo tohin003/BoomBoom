@@ -40,7 +40,9 @@ public struct ShelfView: View {
             }
             content
         }
+        #if os(macOS)
         .loadsArtworkWhenNear()
+        #endif
     }
 
     private var moreAction: (() -> Void)? {
@@ -186,7 +188,8 @@ struct ShelfCarousel: View {
     var items: [MusicItem]
     var context: PlayContext
     #if os(macOS)
-    @State private var width: CGFloat = 900
+    @Environment(\.shelfRoom) private var room
+    @State private var measured: CGFloat = 900
     #else
     @Environment(\.dynamicTypeSize) private var textSize
     #endif
@@ -202,14 +205,10 @@ struct ShelfCarousel: View {
             }
             .scrollTargetLayout()
         }
-        .contentMargins(.horizontal, BoomMetrics.margin, for: .scrollContent)
         .scrollIndicators(.hidden)
         .settlesOnCards()
         #if os(macOS)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { new in
-            // Never animated: an animated width would size the covers afresh on every frame.
-            withTransaction(Transaction(animation: nil)) { width = new }
-        }
+        .measuresShelf($measured)
         #else
         // A title of two lines further along makes its card taller than the row was measured for.
         .scrollClipDisabled()
@@ -219,7 +218,8 @@ struct ShelfCarousel: View {
     private var layout: (cover: CGFloat, gap: CGFloat) {
         #if os(macOS)
         let isAllVideos = items.allSatisfy(\.isVideo)
-        let (card, gap) = CarouselLayout.cards(in: width - BoomMetrics.margin * 2, spacing: shelfGap, ideal: isAllVideos ? 250 : 150)
+        let (card, gap) = CarouselLayout.cards(
+            in: (room?.cards ?? measured) - BoomMetrics.margin * 2, spacing: shelfGap, ideal: isAllVideos ? 250 : 150)
         return (isAllVideos ? card * 9 / 16 : card, gap)
         #else
         // Under a wider cover the largest text sizes get whole words on a line.
@@ -245,6 +245,9 @@ struct ShelfColumns: View {
     var items: [MusicItem]
     var context: PlayContext
     @Environment(\.dynamicTypeSize) private var textSize
+    #if os(macOS)
+    @Environment(\.shelfRoom) private var room
+    #endif
 
     private var showsKind: Bool { !MusicItem.areOneKind(items) }
 
@@ -262,12 +265,15 @@ struct ShelfColumns: View {
                                 .environment(\.boomRowInset, 0)
                         }
                     }
+                    #if os(macOS)
+                    .modifier(ColumnFrame(room: room) { Self.columnWidth(in: $0, textSize: textSize) })
+                    #else
                     .containerRelativeFrame(.horizontal) { width, _ in Self.columnWidth(in: width, textSize: textSize) }
+                    #endif
                 }
             }
             .scrollTargetLayout()
         }
-        .contentMargins(.horizontal, BoomMetrics.margin, for: .scrollContent)
         .scrollIndicators(.hidden)
         .settlesOnCards()
         #if os(iOS)
@@ -288,6 +294,22 @@ struct ShelfColumns: View {
         #endif
     }
 }
+
+#if os(macOS)
+/// A column as wide as `ShelfRoom` says, or where there is none, as its share of the shelf it scrolls in.
+private struct ColumnFrame: ViewModifier {
+    let room: ShelfRoom?
+    let width: (CGFloat) -> CGFloat
+
+    func body(content: Content) -> some View {
+        if let room {
+            content.frame(width: width(room.cards - BoomMetrics.margin * 2))
+        } else {
+            content.containerRelativeFrame(.horizontal) { all, _ in width(all) }
+        }
+    }
+}
+#endif
 
 /// Cards two across.
 struct ShelfGrid: View {
@@ -471,6 +493,45 @@ extension EnvironmentValues {
 }
 
 #if os(macOS)
+/// What the Mac window gives the shelves of its pages. Neither the sidebar's folding nor the side panel changes it, so
+/// no cover changes its size for them, and no shelf is laid out again: the last cards show or are out of sight.
+public struct ShelfRoom: Equatable, Sendable {
+    /// The width the cards share: the window's beside the sidebar.
+    public var cards: CGFloat
+    /// The width every shelf is laid out at: the window's own.
+    public var reach: CGFloat
+
+    public init(cards: CGFloat, reach: CGFloat) {
+        (self.cards, self.reach) = (cards, reach)
+    }
+}
+
+extension EnvironmentValues {
+    /// Nil where nothing sets it: a shelf then measures itself.
+    @Entry public var shelfRoom: ShelfRoom?
+    /// False until the window's side panel has slid in: it comes empty, and its content follows.
+    @Entry public var sidePanelHasArrived = true
+}
+
+extension View {
+    /// The shelf's own width, for its cards; not looked at while the window's `ShelfRoom` says it.
+    func measuresShelf(_ width: Binding<CGFloat>) -> some View { modifier(MeasuresShelf(width: width)) }
+}
+
+private struct MeasuresShelf: ViewModifier {
+    @Binding var width: CGFloat
+    @Environment(\.shelfRoom) private var room
+
+    func body(content: Content) -> some View {
+        let isAsked = room == nil
+        content.onGeometryChange(for: CGFloat.self) { isAsked ? $0.size.width.rounded() : 0 } action: { new in
+            guard new > 0 else { return }
+            // Never animated: an animated width would size the covers afresh on every frame.
+            withTransaction(Transaction(animation: nil)) { width = new }
+        }
+    }
+}
+
 /// Cards across a Mac window: as many of at least the carousel's size as fit, sharing the width.
 public struct GridLayout {
     public let cover: CGFloat
@@ -496,13 +557,14 @@ extension View {
         #endif
     }
 
-    /// A shelf of cards that comes to rest with a card at its start: on the iPhone always, on the Mac only where the
+    /// A shelf of cards inside the page's margins that comes to rest with a card at its start: on the iPhone always, on the Mac only where the
     /// glide was going past one anyway (`CardRest`), and there with the arrows of `pagedByArrows`.
     func settlesOnCards() -> some View {
         #if os(macOS)
         modifier(ArrowPaging(settles: true))
         #else
-        scrollTargetBehavior(.viewAligned)
+        contentMargins(.horizontal, BoomMetrics.margin, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
         #endif
     }
 }
@@ -527,6 +589,23 @@ struct CardRest: ScrollTargetBehavior {
     }
 }
 
+/// Lays a shelf out at `reach`, whatever width the page has: what is over is cut at the page's edge.
+private struct ShelfFrame: ViewModifier {
+    let reach: CGFloat?
+    let onWidth: (CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        if let reach {
+            content
+                .frame(width: reach, alignment: .leading)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { onWidth($0) }
+        } else {
+            content
+        }
+    }
+}
+
 private struct ArrowPaging: ViewModifier {
     var settles = false
 
@@ -536,13 +615,17 @@ private struct ArrowPaging: ViewModifier {
     @MainActor
     private final class Place {
         var extent = Extent()
+        /// The page's width, which is less than the shelf's when the shelf has a `ShelfRoom`.
+        var width: CGFloat = 0
+        var fit: Task<Void, Never>?
     }
 
     private struct Extent: Equatable {
         var offset: CGFloat = 0
         var minimum: CGFloat = 0
         var maximum: CGFloat = 0
-        var page: CGFloat = 0
+        /// The shelf's width.
+        var shown: CGFloat = 0
 
         var ends: Ends { Ends(before: offset > minimum + 1, after: offset < maximum - 1) }
     }
@@ -557,11 +640,18 @@ private struct ArrowPaging: ViewModifier {
     @State private var place = Place()
     @State private var ends = Ends()
     @State private var isHovered = false
+    @Environment(\.shelfRoom) private var room
+    /// How much of the shelf lies past the page's right edge, as its end is laid out for. Nil: what the sidebar takes.
+    @State private var beyond: CGFloat?
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if settles {
-            paged(content.scrollTargetBehavior(CardRest(hand: { [place] in place.extent.offset - place.extent.minimum })))
+            let beyond = room.map { beyond ?? $0.reach - $0.cards } ?? 0
+            paged(content
+                .contentMargins(.leading, BoomMetrics.margin, for: .scrollContent)
+                .contentMargins(.trailing, BoomMetrics.margin + beyond, for: .scrollContent)
+                .scrollTargetBehavior(CardRest(hand: { [place] in place.extent.offset - place.extent.minimum })))
         } else {
             paged(content)
         }
@@ -574,23 +664,48 @@ private struct ArrowPaging: ViewModifier {
                 Extent(
                     offset: geometry.contentOffset.x, minimum: -geometry.contentInsets.leading,
                     maximum: geometry.contentSize.width + geometry.contentInsets.trailing - geometry.containerSize.width,
-                    page: geometry.containerSize.width * 0.8)
+                    shown: geometry.containerSize.width)
             } action: { _, new in
                 place.extent = new
                 if new.ends != ends { ends = new.ends }
             }
-            .onPointerOver { isHovered = $0 }
+            .modifier(ShelfFrame(reach: settles ? room?.reach : nil) { width in
+                place.width = width
+                fitEnd()
+            })
+            .onPointerOver {
+                isHovered = $0
+                if $0 { fitEnd() }
+            }
             .overlay(alignment: .leading) {
                 if isHovered, ends.before {
-                    arrow("chevron.left", label: "Back") { max($0.minimum, $0.offset - $0.page) }
+                    arrow("chevron.left", label: "Back") { max($0.minimum, $0.offset - page) }
                 }
             }
             .overlay(alignment: .trailing) {
                 if isHovered, ends.after {
-                    arrow("chevron.right", label: "Forward") { min($0.maximum, $0.offset + $0.page) }
+                    arrow("chevron.right", label: "Forward") { min($0.maximum, $0.offset + page) }
                 }
             }
             .animation(.easeOut(duration: 0.15), value: isHovered)
+    }
+
+    private var page: CGFloat { (place.width > 0 ? place.width : place.extent.shown) * 0.8 }
+
+    /// Has the shelf end at the page's edge as it now is. That lays the shelf out again, so it waits until nothing
+    /// moves, and only a shelf that needs it does it: one under the pointer, which alone can be scrolled, or one that
+    /// stands past its new end.
+    private func fitEnd() {
+        guard settles, let room, place.width > 0 else { return }
+        place.fit?.cancel()
+        place.fit = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            let new = max(0, room.reach - place.width), old = beyond ?? room.reach - room.cards
+            guard !Task.isCancelled, new != old,
+                  isHovered || place.extent.offset > max(place.extent.minimum, place.extent.maximum + new - old) + 1
+            else { return }
+            beyond = new
+        }
     }
 
     private func arrow(_ symbol: String, label: String, to target: @escaping (Extent) -> CGFloat) -> some View {

@@ -20,7 +20,7 @@ public struct MacPlayerBar: View {
     private let onOpenNowPlaying: () -> Void
 
     @Environment(AppServices.self) private var services
-    @State private var width: CGFloat = 1000
+    @State private var fit = MacBarFit(width: 1000)
 
     /// - Parameters:
     ///   - panel: The window's side panel. The Lyrics and Up Next buttons open it on their tab, or close it when it
@@ -33,7 +33,6 @@ public struct MacPlayerBar: View {
 
     public var body: some View {
         let player = services.player
-        let fit = MacBarFit(width: width)
         HStack(spacing: 0) {
             transport(player, fit: fit)
             Spacer(minLength: 10)
@@ -46,7 +45,7 @@ public struct MacPlayerBar: View {
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity)
         .frame(height: Self.height)
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        .onGeometryChange(for: MacBarFit.self) { MacBarFit(width: $0.size.width) } action: { fit = $0 }
         .glassEffect(.regular, in: ConcentricRectangle(corners: .concentric(minimum: .fixed(16)), isUniform: true))
         .environment(\.colorScheme, .dark)
         .animation(.snappy(duration: 0.25), value: fit)

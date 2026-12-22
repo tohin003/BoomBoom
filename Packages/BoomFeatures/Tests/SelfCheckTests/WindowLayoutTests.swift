@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import BoomDesign
 import BoomModels
 import BoomPlayer
 @testable import FeatureBrowse
@@ -74,6 +75,21 @@ extension SelfCheckTests {
                 }
             }
             #expect(resizes.count == 0)
+        }
+
+        /// The closing panel turned to Up Next, whose whole list was then made in the first picture of its way out.
+        @Test func theClosingPanelKeepsItsTab() async throws {
+            let outside = Outside()
+            let window = Self.window(NSSize(width: 1180, height: 760), outside: outside)
+            defer { window.close() }
+            outside.panel = .lyrics
+            try await settle(window)
+            let tabs = try #require(window.contentView.flatMap { Self.all(NSSegmentedControl.self, in: $0).first })
+            let lyrics = NowPlayingPanel.allCases.firstIndex(of: .lyrics)
+            #expect(tabs.selectedSegment == lyrics)
+            outside.panel = nil
+            try await settle(window)
+            #expect(tabs.selectedSegment == lyrics)
         }
 
         /// AppKit widens the window for a sidebar that is shown again (900 to 1204) unless told otherwise. It
@@ -158,6 +174,88 @@ extension SelfCheckTests {
             #expect(WindowCover.full.next(.asked(open: true)) == .full)
             #expect(WindowCover.full.next(.asked(open: false)) == .none)
         }
+
+        @Test func pagesKeepOneWidthWhileTheSidebarMoves() {
+            // Folding: the window's whole width from the start, whatever the edge does, until it rests.
+            let folding = PagesHold.still.next(.folds(window: 1280))
+            #expect(folding.width == 1280)
+            #expect(folding.next(.edgeMoved(window: 1280)) == folding)
+            #expect(folding.next(.edgeRests).width == nil)
+            // Dragged: the most the narrowest sidebar leaves; dragged shut, the whole window.
+            let dragged = PagesHold.still.next(.edgeMoved(window: 1280))
+            #expect(dragged.width == 1060)
+            #expect(dragged.next(.folds(window: 1280)).width == 1280)
+            // While the window opens, the pages are where the split view puts them.
+            #expect(PagesHold.opening.next(.edgeMoved(window: 1280)) == .opening)
+            #expect(PagesHold.opening.next(.edgeRests) == .still)
+        }
+
+        /// Covers take their size from this alone: only the window's width and the sidebar's own change it.
+        @Test func theSidebarsFoldingLeavesTheShelvesTheirRoom() {
+            let start = ShelfRoom(cards: 1280, reach: 1280)
+            // Never shown yet: its least width counts.
+            #expect(start.next(window: 1280, edge: 0) == ShelfRoom(cards: 1060, reach: 1280))
+            let shown = start.next(window: 1280, edge: 250)
+            #expect(shown == ShelfRoom(cards: 1030, reach: 1280))
+            #expect(shown.next(window: 1280, edge: 0) == shown)
+            // The window made wider while it is folded, then the sidebar back, then dragged.
+            let wider = shown.next(window: 1500, edge: 0)
+            #expect(wider == ShelfRoom(cards: 1250, reach: 1500))
+            #expect(wider.next(window: 1500, edge: 250) == wider)
+            #expect(wider.next(window: 1500, edge: 300).cards == 1200)
+        }
+
+        @Test func panelMoves() {
+            func after(_ events: [SidePanelMove.Event]) -> SidePanelMove { events.reduce(.closed) { $0.next($1) } }
+            #expect(after([.asked(open: true)]) == .ready)
+            #expect(after([.asked(open: true), .drawn]) == .comingIn)
+            #expect(after([.asked(open: true), .drawn, .arrived]) == .landed)
+            #expect(SidePanelMove.landed.next(.asked(open: false)) == .goingOut)
+            let open = after([.asked(open: true), .drawn, .arrived, .drawn])
+            #expect(open == .open)
+            #expect([.asked(open: false), .drawn, .arrived].reduce(open) { $0.next($1) } == .closed)
+            // Closed and opened again before anything moved, and turned round on the way.
+            #expect(after([.asked(open: true), .asked(open: false), .drawn]) == .closed)
+            #expect(open.next(.asked(open: false)).next(.asked(open: true)).next(.drawn) == .open)
+            #expect(SidePanelMove.comingIn.next(.asked(open: false)) == .goingOut)
+            #expect(SidePanelMove.goingOut.next(.asked(open: true)) == .comingIn)
+        }
+
+        /// The sidebar folds and comes back: the page ends as wide as the room beside it, where it was before, and it was
+        /// laid out for the way once, not at every width between.
+        @Test func aPageIsLaidOutOnceForTheSidebarsWay() async throws {
+            let room = WindowRoom()
+            room.resize(window: 1000)
+            let widths = Widths()
+            let window = KeyWindow.hosting(NavigationSplitView {
+                List { Text("Home") }.navigationSplitViewColumnWidth(min: 220, ideal: 230, max: 320)
+            } detail: {
+                PagesBesideSidebar(room: room) {
+                    // Its width, and the safe area that has every shelf laid out again.
+                    Color.clear.onGeometryChange(for: [CGFloat].self) { [$0.size.width, $0.safeAreaInsets.leading] } action: {
+                        widths.seen.append($0)
+                    }
+                }
+            }, size: NSSize(width: 1000, height: 632))
+            defer { window.close() }
+            try await settle(window)
+            let split = try #require(window.contentView.flatMap { Self.all(NSSplitView.self, in: $0).first })
+            let columns = try #require(split.delegate as? NSSplitViewController)
+            let beside = try #require(widths.seen.last?.first)
+            #expect(beside == 1000 - room.edge && room.edge >= 220)
+
+            for isFolded in [true, false] {
+                widths.seen = []
+                room.sidebarFolds()
+                columns.splitViewItems.first?.animator().isCollapsed = isFolded
+                try await settle(window)
+                try await settle(window)
+                #expect(widths.seen.last?.first == (isFolded ? 1000 : beside))
+                #expect(widths.seen.count <= 2, "laid out at \(widths.seen)")
+            }
+        }
+
+        private final class Widths { var seen: [[CGFloat]] = [] }
 
         @Test func panelWidthKeepsToItsRoom() {
             #expect(SidePanelRoom.width(chosen: 330, window: 1180, sidebar: 230) == 330)
@@ -273,7 +371,7 @@ private struct OutsideWindow: View {
 
     var body: some View {
         ZStack {
-            BrowseWindow(request: $outside.page, isPanelOpen: outside.panel != nil, cover: outside.nowPlaying) {
+            BrowseWindow(request: $outside.page, isPanelOpen: { outside.panel != nil }, cover: { outside.nowPlaying }) {
                 MacPlayerBar(panel: $outside.panel, onOpenNowPlaying: { outside.isNowPlayingOpen = true })
             } sidePanel: {
                 MacPlayerPanel(panel: $outside.panel)

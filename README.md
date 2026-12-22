@@ -62,15 +62,18 @@ xcodegen generate
 xcodebuild -project BoomBoom.xcodeproj -scheme BoomBoom -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-This Mac has 8 GB of memory: run one simulator at a time and keep parallel builds few.
+On a Mac with 8 GB of memory run one simulator at a time and keep parallel builds few.
 
 Launch arguments for checking the engine without touching the screen: `-BoomPlay <videoId>` plays a song at launch,
 `-BoomTrace 1` prints a line a second, `-BoomSilent 1` runs the whole audio chain without sound, `-BoomShow
-player|equalizer|signin` opens that screen after a few seconds. `-BoomSoundTest 1` (with `-BoomPlay`) plays the same stretch of a song
-under a dozen sound settings and prints how loud each comes out; `-BoomEval64 <base64 JavaScript>` asks the hidden
-tab a question (`window.__boom.report()` says what its player is doing); `-BoomDump 1` keeps the first megabyte of
-the newest captured stream as `boom-dump.bin` in Documents. The app also keeps a short engine log in its
-Documents folder (`boom-trace.log`; Settings › Share diagnostic log): times, video ids, formats and states only.
+player|equalizer|signin` opens that screen after a few seconds. `-BoomSoundTest 1` (with `-BoomPlay`) plays the same
+stretch of a song under a dozen sound settings and prints how loud each comes out; `-BoomEval64 <base64 JavaScript>`
+asks the hidden tab a question (`window.__boom.report()` says what its player is doing); `-BoomDump 1` keeps the first
+megabyte of the newest captured stream as `boom-dump.bin` in Documents. `-BoomSteps <step>@<seconds>,...` uses the app
+without a finger, `-BoomMotionTest <step>@<seconds>,...` says how much work each picture of a movement is, and
+`-BoomPrintTo <file>` keeps what is printed (`App/Sources/PhoneDiagnostics.swift` lists the steps). The app also keeps a
+short engine log in its Documents folder (`boom-trace.log`; Settings › Share diagnostic log): times, video ids, formats
+and states only.
 
 ## Installing on the iPhone and keeping it signed
 
@@ -131,6 +134,8 @@ the app's windows), `-BoomVideoCounterpart <songId>=<videoId>[@<songStart>:<vide
 linked video), `-BoomVideoSteps <step>@<seconds>,...` (a scripted run of full Now Playing's video), and for pictures
 from inside the app (windows on another Space, sheets)
 `-BoomDraw <folder>@<seconds>,...`, `-BoomScroll <fraction>@<seconds>,...` and `-BoomPreviewHistory <seconds>`.
+`-BoomSteps <step>@<seconds>,...` opens pages, panels and songs; `-BoomScrollTest` and `-BoomMotionTest
+<movement>@<seconds>,...` say how evenly scrolling and the window's movements go, picture by picture.
 `Mac/Sources/MacDiagnostics.swift` says what each does. Test launches never use the real app's
 identifier or data: `AGENTS.md` says how.
 

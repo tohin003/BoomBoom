@@ -48,6 +48,7 @@ import WebKit
 ///                                    cannot be captured from outside)
 ///   -BoomScroll <fraction>@<s>,...   scrolls each window's page that far down (0 top, 1 bottom) at that moment
 ///   -BoomScrollTest <what>@<s>,...   scrolls as fingers on a trackpad do and measures it (see `MacScrollTest`)
+///   -BoomMotionTest <what>@<s>,...   makes one of the window's movements and measures it (see `MacMotionTest`)
 ///   -BoomPreviewHistory <seconds>    shows History on the previews' made-up account and songs in a window of its own
 ///                                    (behind all others): the real one needs a signed-in account
 ///   -BoomClose <window id>@<seconds> closes the app's window whose identifier starts so (equalizer, main), or with
@@ -100,6 +101,7 @@ final class MacDiagnostics {
     private var tasks: [Task<Void, Never>] = []
     private var previewWindow: NSWindow?
     private var scrollTest: MacScrollTest?
+    private var motionTest: MacMotionTest?
 
     init?(app: MacAppDelegate) {
         let defaults = UserDefaults.standard
@@ -108,7 +110,7 @@ final class MacDiagnostics {
             "BoomNotch", "BoomIsland", "BoomNotchClick", "BoomMenuBar", "BoomDockMenu", "BoomReopenAfter", "BoomOpenPage", "BoomType", "BoomClose",
             "BoomDraw", "BoomScroll", "BoomPreviewHistory", "BoomWindowDo", "BoomMeterRate", "BoomStalls",
             "BoomVideoAssumeVisible", "BoomHandsOff", "BoomVideoCounterpart", "BoomVideoSteps", "BoomMadeUpAccount",
-            "BoomSidebar", "BoomSteps", "BoomScrollTest",
+            "BoomSidebar", "BoomSteps", "BoomScrollTest", "BoomMotionTest",
         ]
         guard keys.contains(where: { defaults.object(forKey: $0) != nil }) else { return nil }
         self.app = app
@@ -220,6 +222,7 @@ final class MacDiagnostics {
         }
         more(app, defaults)
         scrollTest = MacScrollTest(services: Self.madeUpServices) { [weak app] in app?.mainWindow }
+        motionTest = MacMotionTest(app: app, madeUp: Self.madeUpServices)
         if defaults.bool(forKey: "BoomMenus") {
             tasks.append(Task {
                 try? await Task.sleep(for: .seconds(5))
@@ -500,24 +503,7 @@ final class MacDiagnostics {
             tasks.append(Task { [weak app] in
                 try? await Task.sleep(for: .seconds(at))
                 guard let app else { return }
-                switch (step.first, step.count) {
-                case ("open", 3):
-                    app.links.pageToOpen = BrowseEndpoint(browseId: step[2], pageType: .init(rawValue: step[1]) ?? .generic)
-                case ("panel", 2): app.links.panel = NowPlayingPanel(rawValue: step[1])
-                case ("nowplaying", 2): app.links.isNowPlayingOpen = step[1] == "on"
-                case ("play", 1): app.windowServices.player.play(WatchEndpoint(playlistId: "LM"))
-                case ("fullscreen", 1):
-                    NSApp.activate()
-                    app.mainWindow?.makeKeyAndOrderFront(nil)
-                    app.mainWindow?.toggleFullScreen(nil)
-                case ("sidebarbutton", 1):
-                    return print("BOOM sidebar button: \(Self.pressSidebarButton(in: app.mainWindow))")
-                case ("split", 3):
-                    guard let sidebar = Double(step[1]), let panel = Double(step[2]) else { fallthrough }
-                    return print("BOOM split: \(await Self.drag(sidebar: sidebar, panel: panel, in: app.mainWindow))")
-                default: return print("BOOM step \(spec): not understood")
-                }
-                print("BOOM step \(step.joined(separator: ":"))")
+                print("BOOM \(await Self.perform(step, in: app))")
             })
         }
         let pageAt = defaults.double(forKey: "BoomOpenPage")
@@ -534,6 +520,27 @@ final class MacDiagnostics {
                 print("BOOM after opening the page: Now Playing open=\(app.links.isNowPlayingOpen)")
             })
         }
+    }
+
+    /// One of `-BoomSteps`' steps, and what came of it.
+    static func perform(_ step: [String], in app: MacAppDelegate) async -> String {
+        switch (step.first, step.count) {
+        case ("open", 3):
+            app.links.pageToOpen = BrowseEndpoint(browseId: step[2], pageType: .init(rawValue: step[1]) ?? .generic)
+        case ("panel", 2): app.links.panel = NowPlayingPanel(rawValue: step[1])
+        case ("nowplaying", 2): app.links.isNowPlayingOpen = step[1] == "on"
+        case ("play", 1): app.windowServices.player.play(WatchEndpoint(playlistId: "LM"))
+        case ("fullscreen", 1):
+            NSApp.activate()
+            app.mainWindow?.makeKeyAndOrderFront(nil)
+            app.mainWindow?.toggleFullScreen(nil)
+        case ("sidebarbutton", 1): return "sidebar button: \(pressSidebarButton(in: app.mainWindow))"
+        case ("split", 3):
+            guard let sidebar = Double(step[1]), let panel = Double(step[2]) else { fallthrough }
+            return "split: \(await drag(sidebar: sidebar, panel: panel, in: app.mainWindow))"
+        default: return "step \(step.joined(separator: ":")): not understood"
+        }
+        return "step \(step.joined(separator: ":"))"
     }
 
     /// Writes what a window draws, title bar included, to <folder>/<identifier or "sheet">-<number>.png, from inside the
@@ -563,7 +570,7 @@ final class MacDiagnostics {
 
     /// Selects the sidebar's row at that place (from 1, down the list, section headings not counted) through the
     /// list's own selection, as a click on it does. (SwiftUI's rows show no titles to the app itself.)
-    private static func chooseRow(_ number: Int, in window: NSWindow?) -> String {
+    static func chooseRow(_ number: Int, in window: NSWindow?) -> String {
         guard let view = window?.contentView,
               let list = all(NSOutlineView.self, in: view).min(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX })
         else { return "no sidebar" }
@@ -627,7 +634,7 @@ final class MacDiagnostics {
         return "toolbar button \(button), chose \(item.title)"
     }
 
-    private static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+    static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         (view as? T).map { [$0] } ?? view.subviews.flatMap { all(type, in: $0) }
     }
 
@@ -707,7 +714,7 @@ final class MacDiagnostics {
     }
 
     /// Chooses a Controls menu item by its title, as a click on it would.
-    private static func choose(_ path: String) -> String {
+    static func choose(_ path: String) -> String {
         guard let controls = NSApp.mainMenu?.items.first(where: { $0.title == "Controls" })?.submenu else {
             return "no Controls menu"
         }
@@ -764,7 +771,7 @@ final class MacDiagnostics {
 
     /// ⌘<key> through the menu bar, as the keyboard would send it to the app in front. The menus act on the window in
     /// focus, so the main window is made key first: that does not bring the app or the window forward.
-    private static func press(_ name: String, in window: NSWindow?) -> String {
+    static func press(_ name: String, in window: NSWindow?) -> String {
         let named: [String: (String, NSEvent.ModifierFlags)] = [
             "space": (" ", []), "right": ("\u{F703}", .command), "left": ("\u{F702}", .command),
         ]
