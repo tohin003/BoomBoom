@@ -290,6 +290,7 @@ struct DownloadsScreen: View {
             }
             .pickerStyle(.inline)
         }
+        .toolbarMenu()
         .help("Sort by")
         .accessibilityValue(sort.title)
         .accessibilityIdentifier("downloads.sort")

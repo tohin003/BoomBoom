@@ -42,6 +42,16 @@ extension View {
         #endif
     }
 
+    /// A menu in the toolbar. The pages' borderless style (`pageControls`) reaches it too, and on the Mac draws it as
+    /// a narrow capsule instead of the toolbar's round button.
+    func toolbarMenu() -> some View {
+        #if os(iOS)
+        self
+        #else
+        buttonStyle(.automatic)
+        #endif
+    }
+
     /// A sheet's size. The iPhone sizes sheets itself; a Mac sheet is as small as its content allows, and a list
     /// has no size of its own.
     func sheetFrame() -> some View {

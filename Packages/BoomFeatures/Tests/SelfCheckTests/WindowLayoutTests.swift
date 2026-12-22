@@ -103,6 +103,24 @@ extension SelfCheckTests {
             #expect(columns.splitViewItems.first?.collapseBehavior == .useConstraints)
         }
 
+        /// In full screen AppKit puts the toolbar that comes back after Now Playing just above the strip it belongs in, and
+        /// the sidebar's button was gone until the side panel opened. Moved there by hand here.
+        @Test func aToolbarAboveItsStripIsPutBack() async throws {
+            let window = Self.window(NSSize(width: 1180, height: 760))
+            defer { window.close() }
+            try await settle(window)
+            let strip = try #require(window.standardWindowButton(.closeButton)?.superview)
+            let bar = try #require(strip.subviews.first { $0.className == "NSToolbarView" })
+            #expect(!FullScreenTitlebar.isToolbarOutside(strip))
+            bar.setFrameOrigin(NSPoint(x: 0, y: strip.bounds.maxY))
+            try await settle(window)
+            #expect(FullScreenTitlebar.isToolbarOutside(strip), "nothing else puts it back")
+            FullScreenTitlebar.relayTitlebar(of: window)
+            try await settle(window)
+            #expect(!FullScreenTitlebar.isToolbarOutside(strip))
+            #expect(window.titlebarAccessoryViewControllers.isEmpty)
+        }
+
         /// The toolbar's own button did nothing: it only writes to the split view's binding, which dropped it. Clicked as
         /// the pointer would, slowly and then again before the sidebar has arrived.
         @Test func theSidebarsButtonFoldsItAndBringsItBack() async throws {

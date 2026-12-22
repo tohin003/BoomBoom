@@ -220,24 +220,23 @@ private struct SplitViewRules: NSViewRepresentable {
         private var watch: NSKeyValueObservation?
         private weak var button: NSToolbarItem?
         private var names: [NSKeyValueObservation] = []
-        private let backgrounds = TitlebarBackgrounds()
+        private let titlebar = FullScreenTitlebar()
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             let center = NotificationCenter.default
             center.removeObserver(self)
             center.addObserver(self, selector: #selector(toolbarAdds), name: NSToolbar.willAddItemNotification, object: nil)
-            guard let window else { return backgrounds.apply(covered: false, in: nil) }
-            // AppKit makes and moves the title bar's views later than the cover changes.
+            // AppKit makes and moves the title bar's views later than the cover changes. Of any window: see `split`.
             for name in [NSWindow.didUpdateNotification, NSWindow.didEnterFullScreenNotification,
                          NSWindow.didExitFullScreenNotification] {
-                center.addObserver(self, selector: #selector(windowChanged), name: name, object: window)
+                center.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
             }
-            apply()
+            if window != nil { apply() }
         }
 
         func apply() {
-            applyToTitlebar()
+            tidyTitlebar()
             guard let split = sequence(first: superview, next: \.?.superview).lazy.compactMap({ $0 as? NSSplitView }).first
             else { return }
             if isCovered, let holder = window?.firstResponder as? NSView, holder.isDescendant(of: split) {
@@ -296,37 +295,115 @@ private struct SplitViewRules: NSViewRepresentable {
 
         /// After Now Playing the window gets a new toolbar, filled before it is the window's.
         @objc private func toolbarAdds() {
-            DispatchQueue.main.async { [weak self] in self?.nameButton() }
+            DispatchQueue.main.async { [weak self] in
+                self?.nameButton()
+                self?.tidyTitlebar()
+            }
         }
 
-        @objc private func windowChanged() {
-            if hidesSplit { applyToTitlebar() }
+        @objc private func windowChanged(_ note: Notification) {
+            guard let window = split?.window, note.object as? NSWindow === window else { return }
+            tidyTitlebar()
         }
 
-        private func applyToTitlebar() {
-            backgrounds.apply(covered: hidesSplit,
-                              in: window?.standardWindowButton(.closeButton)?.superview?.superview)
+        private func tidyTitlebar() {
+            let columns = split?.delegate as? NSSplitViewController
+            titlebar.tidy(split?.window ?? window, page: columns?.splitViewItems.last?.viewController.view)
         }
     }
 }
 
-/// The dark bands AppKit draws behind a split view's title bar. In full screen it moves them out of the split view, so
-/// hiding that leaves them over the cover when the strip slides down.
+/// The title bar in full screen, where it is a strip over the window with a window of its own, as it is in a window.
+/// Views known by class name only: a macOS that renames them just brings AppKit's own look back.
 @MainActor
-final class TitlebarBackgrounds {
-    /// The ones hidden here, and only those, are shown again.
-    private let hidden = NSHashTable<NSView>.weakObjects()
+final class FullScreenTitlebar {
+    private var cleared: [NSView: NSKeyValueObservation] = [:]
+    private let pages = NSMapTable<NSScrollView, PageStyle>.weakToStrongObjects()
+    /// Laying the title bar out makes the window's next update: a toolbar that stays outside must not go round for ever.
+    private var triesLeft = 10
 
-    func apply(covered: Bool, in container: NSView?) {
-        guard covered else {
-            for view in hidden.allObjects { view.isHidden = false }
-            return hidden.removeAllObjects()
+    func tidy(_ window: NSWindow?, page: NSView?) {
+        guard let window else { return }
+        guard window.styleMask.contains(.fullScreen) else { return giveBackBands() }
+        guard let strip = window.standardWindowButton(.closeButton)?.superview else { return }
+        clearBands(in: strip.superview)
+        if let page { blurUnderTitle(in: page) }
+        if !Self.isToolbarOutside(strip) {
+            triesLeft = 10
+        } else if triesLeft > 0 {
+            triesLeft -= 1
+            Self.relayTitlebar(of: window)
         }
-        // Known by class name only: a macOS that renames it just brings the band back.
-        for view in container?.subviews ?? [] where view.className == "NSTitlebarBackgroundView" && !view.isHidden {
-            view.isHidden = true
-            hidden.add(view)
+    }
+
+    /// The grey bands behind the split view's columns, over the pages and over Now Playing alike: in a window AppKit
+    /// hides them, in full screen it moves them into the strip and shows them, again after every fold of the sidebar.
+    /// So they are made clear, and stay it when AppKit gives the whole title bar its strength back or moves a band.
+    func clearBands(in container: NSView?) {
+        for view in container?.subviews ?? [] where view.className == "NSTitlebarBackgroundView" && cleared[view] == nil {
+            view.alphaValue = 0
+            cleared[view] = view.observe(\.alphaValue) { view, _ in
+                MainActor.assumeIsolated { if view.alphaValue != 0 { view.alphaValue = 0 } }
+            }
         }
+    }
+
+    func giveBackBands() {
+        for (view, watch) in cleared {
+            watch.invalidate()
+            view.alphaValue = 1
+        }
+        cleared = [:]
+        pages.removeAllObjects()
+    }
+
+    /// A scrolled page blurs its own rows under the title, until Now Playing has been open in full screen: from then on
+    /// AppKit leaves that to the grey band, again with every fold of the sidebar. The page takes it back each time.
+    func blurUnderTitle(in view: NSView) {
+        guard let page = view as? NSScrollView else { return view.subviews.forEach(blurUnderTitle) }
+        guard page.responds(to: Selector(("setTitlebarBackgroundStyle:"))) else { return }
+        if pages.object(forKey: page) == nil { pages.setObject(PageStyle(page), forKey: page) }
+        pages.object(forKey: page)?.takeBack()
+    }
+
+    /// Watches who draws what is behind the title: the scroll view itself (0) or the grey band (2).
+    @MainActor private final class PageStyle: NSObject {
+        private nonisolated static let key = "titlebarBackgroundStyle"
+        private nonisolated(unsafe) weak var page: NSScrollView?
+
+        init(_ page: NSScrollView) {
+            self.page = page
+            super.init()
+            page.addObserver(self, forKeyPath: Self.key, context: nil)
+        }
+
+        deinit { page?.removeObserver(self, forKeyPath: Self.key) }
+
+        nonisolated override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
+                                               context: UnsafeMutableRawPointer?) {
+            MainActor.assumeIsolated { takeBack() }
+        }
+
+        /// Not with a clear title bar (`toolbarBand`): the page wants nothing behind its buttons then.
+        func takeBack() {
+            guard let page, page.window?.titlebarAppearsTransparent == false, !page.isHiddenOrHasHiddenAncestor,
+                  page.value(forKey: Self.key) as? Int == 2 else { return }
+            page.setValue(0, forKey: Self.key)
+        }
+    }
+
+    /// The toolbar SwiftUI makes when Now Playing closes is put just above the strip, out of sight with all its buttons.
+    static func isToolbarOutside(_ strip: NSView) -> Bool {
+        strip.subviews.contains { $0.className == "NSToolbarView" && !$0.frame.isEmpty && !$0.frame.intersects(strip.bounds) }
+    }
+
+    /// AppKit lays the title bar out afresh for an accessory only: an empty one, there for a moment.
+    static func relayTitlebar(of window: NSWindow) {
+        let nothing = NSTitlebarAccessoryViewController()
+        nothing.layoutAttribute = .trailing
+        nothing.view = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        window.addTitlebarAccessoryViewController(nothing)
+        DispatchQueue.main.async { nothing.removeFromParent() }
     }
 }
 
