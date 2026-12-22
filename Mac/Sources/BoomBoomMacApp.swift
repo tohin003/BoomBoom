@@ -5,11 +5,23 @@ import FeatureNotch
 import FeaturePlayer
 import SwiftUI
 
+/// Starts the app, except a test copy (AGENTS.md rule 9) without a home folder of its own, as "Reopen" in the system's crash
+/// message starts it: that one would work on the listener's real songs and play counts.
+@main
+enum Launch {
+    @MainActor static func main() {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        // "app" is the identifier of a copy built without one's own Config/Local.xcconfig.
+        let isTestCopy = id.hasPrefix("io.github.boomboom.") && id != "io.github.boomboom.app.mac"
+        if isTestCopy, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil { return }
+        BoomBoomMacApp.main()
+    }
+}
+
 /// The Mac app: one main window (it can be closed while the music plays on, and the Dock icon brings it back), the
 /// equaliser in a window of its own, Settings (⌘,), the Controls menu and a player in the menu bar. The hidden tab
 /// lives in a window nobody sees, and the notch's light and island in windows of their own, all made by the delegate
 /// at launch.
-@main
 struct BoomBoomMacApp: App {
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
     @Environment(\.openWindow) private var openWindow

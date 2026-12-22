@@ -66,7 +66,9 @@ Quality and accuracy come first. No YouTube or YouTube Music logos, names or art
    modification times in `~/Library/Application Support/BoomBoom/`; if they change, stop and say so. Drive the app
    with launch arguments, not the pointer or keyboard; capture only its own windows (`screencapture -x -o -l`); keep
    runs short (the notch light shows on the real screen) and leave nothing running. Never launch a build with the
-   real identifier, such as the one `Mac/install.sh` makes. At the end, `defaults delete io.github.boomboom.<task>.mac`.
+   real identifier, such as the one `Mac/install.sh` makes. At the end, `defaults delete io.github.boomboom.<task>.mac`
+   and delete the copy. One that crashed leaves a message on the owner's screen, and its "Reopen" starts the copy without
+   the test home: `Launch` in `Mac/Sources/BoomBoomMacApp.swift` ends it then, as long as it has such an identifier.
 10. **State is explicit.** A lifecycle or mode is one value (an enum, or one optional) that says which state the thing
    is in, changed in one place that shows the allowed moves: never several booleans, optionals or counters of which
    only some combinations make sense. Whatever waits on a request names what it is for (the song, the queue), so a
