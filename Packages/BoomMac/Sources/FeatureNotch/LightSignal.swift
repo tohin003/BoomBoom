@@ -1,186 +1,281 @@
+import BoomAudio
+import BoomPlayer
 import Foundation
 
-/// One reading of the output meter, in decibels: the parts of `LevelMeter` the light uses.
-struct MeterReading: Equatable, Sendable {
-    var rmsLeft: Float
-    var rmsRight: Float
-    /// `LevelMeter.spectrumBands` bands from 20 Hz to 20 kHz, -90...0 dB.
-    var spectrum: [Float]
-}
-
-/// What the light shows at one moment, already smoothed: the views draw these numbers as they are.
+/// What the light shows at one moment: the views draw these numbers as they are.
 struct LightFrame: Equatable, Sendable {
     /// 0 off ... 1 on: rises when playback starts, fades when it pauses.
     var presence: Double
-    /// How loud the music is now, levelled against its own recent loudness and scaled by the volume. 0...1.
-    var energy: Double
-    /// Jumps on each bass onset and decays before the next. 0...1.
-    var beat: Double
+    /// How loud the music is at this moment against the song's own loudest passages, scaled by the volume. 0...1:
+    /// a full chorus sits near 1, a quiet verse near 0.3, silence at 0.
+    var level: Double
+    /// Three drums, each jumping to its hit's strength (0...1) at the instant the hit is heard, then decaying: the kick,
+    /// the snare or clap, the hi-hat or cymbal.
+    var kick: Double
+    var snare: Double
+    var hat: Double
     /// Which side is louder: -1 left ... 1 right.
     var tilt: Double
     /// A small live spectrum, low to high, each 0...1.
     var bars: [Double]
+    /// The song's shape at this moment: `LightFrame.toneCount` (24) bands in equal steps of pitch, 40 Hz first, 14 kHz last,
+    /// each 0...1 against the loudest that band gets in this song. Up at once, down within about 0.15 s.
+    var tones: [Double]
+    /// How strongly a voice sounds at this moment, 0...1, rising and falling with the syllables; 0 while nobody sings.
+    var voice: Double
 
-    static let barCount = SpectrumBars.groups.count
-    static let dark = LightFrame(presence: 0, energy: 0, beat: 0, tilt: 0, bars: Array(repeating: 0, count: barCount))
+    static let toneCount = SoundHop.toneCount
+    static let dark = LightFrame(
+        presence: 0, level: 0, kick: 0, snare: 0, hat: 0, tilt: 0, bars: Array(repeating: 0, count: SoundHop.barCount),
+        tones: Array(repeating: 0, count: toneCount), voice: 0)
 }
 
-/// Every derived number of the light, one meter reading at a time. Pure: the model feeds it, tests drive it.
+/// Every derived number of the light, one picture at a time, from the sound around the moment that picture is seen.
+/// Pure: the model feeds it, tests drive it.
 struct LightSignal {
+    /// A hit that starts to show in this step, and how long ago (in seconds) it was heard.
+    struct Shown: Equatable {
+        var drum: Drum
+        var age: Double
+    }
+
     private(set) var frame = LightFrame.dark
-    private var beats = BeatDetector()
-    private var reference = LoudnessReference()
-    private var spectrum = SpectrumBars()
+    /// The runs of sound the ear is in or still has to reach, oldest first.
+    private var runs: [Run] = []
+    private var bars = SpectrumBars()
+    /// Each drum's pulse, before the volume.
+    private var pulses = [Double](repeating: 0, count: Drum.allCases.count)
 
-    /// Starts listening for beats afresh (after a pause). The loudness reference is kept: the music is the same.
-    mutating func restart() {
-        beats = BeatDetector()
-    }
+    private struct Run {
+        let stream: UInt64
+        /// The number of the first hop kept.
+        var first: Int
+        var hops: [SoundHop]
+        var finder: HitFinder
+        /// What each tenth of a second reaches, oldest first.
+        var peaks: [(first: Int, tones: [Float])] = []
+        /// The voice's power, hop by hop; it arrives after the hops themselves.
+        var voices: [SoundAhead.Voice] = []
+        /// The hits found and not shown yet.
+        var hits: [Hit] = []
 
-    /// One step. `volume` is what reaches the ears (the player's volume times the Mac's, 0 when muted); `isOn` is
-    /// whether the light should be lit at all. Returns true when this reading starts a beat.
-    mutating func step(_ reading: MeterReading, volume: Float, isOn: Bool, elapsed: Double) -> Bool {
-        let audible = Double(min(max(volume.isFinite ? volume : 0, 0), 1)).squareRoot()
-        let rms = Loudness.combined(reading.rmsLeft, reading.rmsRight)
-        reference.step(rms: rms, elapsed: elapsed)
-        let onset = beats.step(spectrum: reading.spectrum, elapsed: elapsed)
-
-        frame.presence = approach(frame.presence, isOn ? 1 : 0, rise: 0.3, fall: 0.4, elapsed: elapsed)
-        let energy = Energy.value(rms: rms, reference: reference.decibels, volume: volume)
-        frame.energy = approach(frame.energy, energy, rise: 0.05, fall: 0.25, elapsed: elapsed)
-        frame.beat = beats.pulse * audible
-        frame.tilt = approach(frame.tilt, Loudness.tilt(left: reading.rmsLeft, right: reading.rmsRight), rise: 0.3, fall: 0.3, elapsed: elapsed)
-        frame.bars = spectrum.step(reading.spectrum, elapsed: elapsed).map { $0 * audible }
-        return onset
-    }
-}
-
-/// Finds kick drums: a sudden rise of the low bands, well above how much they usually rise, at most one per
-/// refractory time. A steady tone or silence never rises, so it never pulses.
-struct BeatDetector {
-    /// About 30 to 150 Hz: the kick's body. The meter's bands are spaced evenly in log frequency from 20 Hz to 20 kHz.
-    static let bassBands = 2..<14
-    /// At most one beat in this long: about 230 a minute.
-    static let refractory = 0.26
-    /// The least rise in decibels, between two readings, that can count as a beat.
-    static let minimumRise: Float = 4.5
-    /// How many deviations above the usual rise a beat must be.
-    static let sensitivity: Float = 1.5
-    /// Below this the bass is silence.
-    static let floor: Float = -66
-    /// Readings to learn the usual rise from before the first beat.
-    static let warmUp = 0.5
-    /// How quickly the pulse decays: its time constant in seconds.
-    static let decay = 0.16
-    /// Over how long the usual rise is averaged, in seconds.
-    static let memory = 1.5
-    /// A drop after a quiet passage rises far more than any kick; it counts as this much, so the beats right after
-    /// it are not missed.
-    static let largestLearnedRise: Float = 24
-
-    /// 1 on a beat, decaying toward 0 until the next.
-    private(set) var pulse = 0.0
-    /// The bass of the last two readings, newest last. The engine analyses about 85 ms of sound for each spectrum,
-    /// so a kick's rise is spread over two readings 33 ms apart.
-    private var recent: [Float] = []
-    private var meanRise: Float = 0
-    private var meanSquareRise: Float = 0
-    private var time = 0.0
-    private var lastBeat = -Double.infinity
-
-    /// Feeds one spectrum (decibels per band), `elapsed` seconds after the last. True when it starts a beat.
-    mutating func step(spectrum: [Float], elapsed: Double) -> Bool {
-        time += elapsed
-        pulse *= exp(-elapsed / Self.decay)
-        guard spectrum.count >= Self.bassBands.upperBound else {
-            recent = []
-            return false
+        mutating func append(_ new: [SoundHop]) {
+            hops += new
+            finder.append(new)
+            while true {
+                let start = peaks.last.map { $0.first + Self.tenth } ?? first
+                guard start + Self.tenth <= first + hops.count else { return }
+                peaks.append((start, SoundAhead.Peaks(of: around(start..<start + Self.tenth)).tones))
+            }
         }
-        let bass = Loudness.powerMean(spectrum[Self.bassBands])
-        defer { recent = Array((recent + [bass]).suffix(2)) }
-        guard let lowest = recent.min() else { return false }
 
-        // Sound starting out of silence is not a beat, and must not teach the detector that rises are huge.
-        guard lowest > Self.floor else { return false }
-        let rise = max(0, bass - lowest)
-        let deviation = max(0, meanSquareRise - meanRise * meanRise).squareRoot()
-        let threshold = max(Self.minimumRise, meanRise + Self.sensitivity * deviation)
-        let weight = Float(min(1, elapsed / Self.memory)), learned = min(rise, Self.largestLearnedRise)
-        meanRise += weight * (learned - meanRise)
-        meanSquareRise += weight * (learned * learned - meanSquareRise)
+        private static let tenth = 20
 
-        guard time >= Self.warmUp, bass > Self.floor, rise > threshold, time - lastBeat >= Self.refractory
-        else { return false }
-        lastBeat = time
-        // A clear kick pulses fully; one just over the threshold a little less.
-        pulse = Double(min(1, 0.6 + 0.4 * (rise - threshold) / threshold))
-        return true
+        /// The most each tone gets from half a second before a hop to as far ahead as is known.
+        func tonePeaks(around hop: Int) -> [Float] {
+            peaks.reduce(into: Array(repeating: 0, count: LightFrame.toneCount)) { most, tenth in
+                guard tenth.first >= hop - 100 else { return }
+                for tone in most.indices { most[tone] = max(most[tone], tenth.tones[tone]) }
+            }
+        }
+
+        /// The hops of `range` that are there.
+        func around(_ range: Range<Int>) -> ArraySlice<SoundHop> {
+            let there = range.clamped(to: first..<first + hops.count)
+            return hops[there.lowerBound - first..<there.upperBound - first]
+        }
+
+        /// The voice's mean power over the hops of `range` that are known.
+        func voice(_ range: Range<Int>) -> Float {
+            var sum: Float = 0, count = 0
+            for piece in voices {
+                let there = range.clamped(to: piece.first..<piece.first + piece.powers.count)
+                for hop in there { sum += piece.powers[hop - piece.first] }
+                count += there.count
+            }
+            return count > 0 ? sum / Float(count) : 0
+        }
     }
-}
 
-/// The loudness the light measures against: follows the music's own level, so a quietly mastered song moves the
-/// light as much as a loud one. Rises within seconds, falls slowly, and holds through silence.
-struct LoudnessReference {
-    static let range: ClosedRange<Float> = -42 ... -8
-    private(set) var decibels: Float = -18
-
-    mutating func step(rms: Float, elapsed: Double) {
-        guard rms > Energy.silence else { return }
-        let time = rms > decibels ? 3.0 : 8.0
-        decibels += Float(min(1, elapsed / time)) * (rms - decibels)
-        decibels = min(max(decibels, Self.range.lowerBound), Self.range.upperBound)
+    /// How quickly each drum's pulse decays: its time constant in seconds.
+    static func decay(of drum: Drum) -> Double {
+        switch drum {
+        case .kick: 0.16
+        case .snare: 0.12
+        case .hat: 0.06
+        }
     }
-}
 
-enum Energy {
-    /// The meter rests at -60 dB; anything this quiet is silence.
-    static let silence: Float = -57
+    /// Hops ahead of the ear by which a hit must have been found.
+    private static let urgent = 20
+    /// Hops behind the ear that are still needed.
+    private static let kept = 110
 
-    /// How bright the light is for a loudness `rms` (dB), measured against the recent `reference` (dB), at a
-    /// `volume` of 0...1. 0 at 20 dB under the reference, full at 4 dB over it; 0 when silent or at volume 0.
-    /// Never decreases as `rms` or `volume` rise.
-    static func value(rms: Float, reference: Float, volume: Float) -> Double {
-        guard rms.isFinite, reference.isFinite, volume.isFinite, volume > 0, rms > silence else { return 0 }
-        let position = min(max(Double(rms - reference + 20) / 24, 0), 1)
-        return pow(position, 1.6) * Double(min(volume, 1)).squareRoot()
+    /// One step. `volume` is what reaches the ears (the player's volume times the Mac's, 0 when muted), `balance` the
+    /// equaliser's (-1 left ... 1 right); `isOn` is whether the light should be lit at all. Returns the hits that show for
+    /// the first time.
+    mutating func step(_ sound: SoundAhead, volume: Float, balance: Float, isOn: Bool, elapsed: Double) -> [Shown] {
+        if let run = sound.run { take(run) }
+        for voice in sound.voices {
+            if let index = runs.lastIndex(where: { $0.stream == voice.stream }) { runs[index].voices.append(voice) }
+        }
+        let audible = Double(min(max(volume.isFinite ? volume : 0, 0), 1)).squareRoot()
+        for drum in Drum.allCases { pulses[drum.rawValue] *= exp(-elapsed / Self.decay(of: drum)) }
+
+        var shown: [Shown] = []
+        var level = 0.0, tilt = 0.0, voice = 0.0, spectrum: [Float]?
+        var tones = [Double](repeating: 0, count: LightFrame.toneCount)
+        if let ear = sound.ear,
+           let index = runs.lastIndex(where: { $0.stream == ear.stream && Double($0.first) <= ear.place }) {
+            runs.removeFirst(index)
+            shown = showHits(upTo: ear.place)
+            let here = Int(ear.place), run = runs[0]
+            level = Loudness.level(run.around(here - 40..<here + 40), loudest: ear.loudest?.power)
+            tilt = Loudness.tilt(run.around(here - 60..<here + 60), balance: balance)
+            spectrum = SpectrumBars.powers(run.around(here - 3..<here + 3))
+            tones = Tones.values(at: here, in: run.around, peaks: run.tonePeaks(around: here), loudest: ear.loudest?.tones)
+            voice = Loudness.voice(run.voice(here - 5..<here + 5), loudest: ear.loudest?.power)
+            forget(before: here - Self.kept)
+        }
+
+        frame.presence = approach(frame.presence, isOn ? 1 : 0, rise: 0.3, fall: 0.15, elapsed: elapsed)
+        // Smooth only as far as a jump or a pause needs.
+        frame.level = approach(frame.level, level * audible, rise: 0.03, fall: 0.08, elapsed: elapsed)
+        frame.kick = pulses[Drum.kick.rawValue] * audible
+        frame.snare = pulses[Drum.snare.rawValue] * audible
+        frame.hat = pulses[Drum.hat.rawValue] * audible
+        frame.tilt = approach(frame.tilt, tilt, rise: 0.1, fall: 0.1, elapsed: elapsed)
+        frame.bars = bars.step(spectrum, elapsed: elapsed).map { $0 * audible }
+        for tone in tones.indices {
+            frame.tones[tone] = approach(frame.tones[tone], tones[tone] * audible, rise: 0.005, fall: 0.06, elapsed: elapsed)
+        }
+        frame.voice = approach(frame.voice, voice * audible, rise: 0.015, fall: 0.03, elapsed: elapsed)
+        return shown
+    }
+
+    /// Adds newly decoded sound: to the last run when it follows on from it, else as a run of its own.
+    private mutating func take(_ new: SoundAhead.Run) {
+        if runs.last.map({ $0.stream != new.stream || $0.first + $0.hops.count != new.first }) ?? true {
+            runs.append(Run(stream: new.stream, first: new.first, hops: [], finder: HitFinder(first: new.first)))
+        }
+        runs[runs.count - 1].append(new.hops)
+    }
+
+    /// Finds the hits in the run the ear is in, and lets those it has reached pulse. One noticed late starts as far
+    /// into its decay as it would be.
+    private mutating func showHits(upTo place: Double) -> [Shown] {
+        runs[0].hits += runs[0].finder.judge(urgent: Int(place) + Self.urgent)
+        let due = runs[0].hits.prefix { $0.place <= place }
+        runs[0].hits.removeFirst(due.count)
+        return due.compactMap { hit in
+            let age = (place - hit.place) * SoundHop.duration, drum = hit.drum.rawValue
+            // Long past: the light was looking elsewhere.
+            guard age < 0.3 else { return nil }
+            pulses[drum] = max(pulses[drum], hit.strength * exp(-age / Self.decay(of: hit.drum)))
+            return Shown(drum: hit.drum, age: age)
+        }
+    }
+
+    private mutating func forget(before hop: Int) {
+        let old = min(hop - runs[0].first, runs[0].hops.count)
+        // Now and then, as it moves everything kept.
+        guard old > 200 else { return }
+        runs[0].hops.removeFirst(old)
+        runs[0].first += old
+        runs[0].peaks.removeAll { $0.first < hop }
+        runs[0].voices.removeAll { $0.first + $0.powers.count <= hop }
     }
 }
 
 enum Loudness {
-    /// The average power of some bands in decibels: one loud band counts, as the ear hears it.
-    static func powerMean(_ decibels: ArraySlice<Float>) -> Float {
-        guard !decibels.isEmpty else { return -90 }
-        let power = decibels.reduce(Float(0)) { $0 + pow(10, $1 / 10) } / Float(decibels.count)
-        return power > 0 ? 10 * log10(power) : -90
-    }
+    /// Anything this quiet (-57 dB) is silence.
+    static let silence: Float = 2e-6
+    /// The loudest passages of a song nothing is known of yet, and the least a song's are taken to be (-14 and -45 dB).
+    static let usual: Float = 0.04, least: Float = 3e-5
 
-    static func combined(_ left: Float, _ right: Float) -> Float {
-        powerMean([left, right][...])
+    /// How loud some hops sound against the song's loudest passages: 1 as loud as those, 0.3 at 12 dB under them, 0 in
+    /// silence. Halves with every 7 dB.
+    static func level(_ hops: ArraySlice<SoundHop>, loudest: Float?) -> Double {
+        let sides = mean(hops), power = (sides.left + sides.right) / 2
+        guard power > silence else { return 0 }
+        return min(1, pow(Double(power / max(loudest ?? usual, least)), 0.435))
     }
 
     /// -1 (all left) ... 1 (all right): 8 dB of difference leans fully. 0 in silence.
-    static func tilt(left: Float, right: Float) -> Double {
-        guard max(left, right) > Energy.silence else { return 0 }
-        return min(max(Double(right - left) / 8, -1), 1)
+    static func tilt(_ hops: ArraySlice<SoundHop>, balance: Float) -> Double {
+        let sides = mean(hops)
+        let left = sides.left * pow(1 - max(0, balance), 2), right = sides.right * pow(1 + min(0, balance), 2)
+        guard max(left, right) > silence else { return 0 }
+        return min(max(10 * log10(Double((right + 1e-9) / (left + 1e-9))) / 8, -1), 1)
+    }
+
+    /// How strongly a voice of this power sings in a song this loud: 1 where it leads, 0 from 24 dB under the song on, where
+    /// the isolation leaves only traces of the other instruments.
+    static func voice(_ power: Float, loudest: Float?) -> Double {
+        let under = 10 * log10(Double((power + 1e-12) / max(loudest ?? usual, least)))
+        return min(max((under + 24) / 16, 0), 1)
+    }
+
+    /// Each side's mean power.
+    private static func mean(_ hops: ArraySlice<SoundHop>) -> (left: Float, right: Float) {
+        var left: Float = 0, right: Float = 0
+        for hop in hops {
+            left += hop.left
+            right += hop.right
+        }
+        let count = Float(max(hops.count, 1))
+        return (left / count, right / count)
     }
 }
 
-/// Seven bars from about 30 Hz to 14 kHz, each measured against its own recent level so the treble moves as much
-/// as the bass.
+/// The bars from about 30 Hz to 13 kHz, each measured against its own recent level so the treble moves as much as the
+/// bass.
 struct SpectrumBars {
-    static let groups: [Range<Int>] = [3..<9, 9..<15, 15..<21, 21..<27, 27..<33, 33..<39, 39..<45]
-    private var averages = [Float](repeating: -40, count: groups.count)
+    private var averages = [Float?](repeating: nil, count: SoundHop.barCount)
+    private var values = [Double](repeating: 0, count: SoundHop.barCount)
 
-    mutating func step(_ spectrum: [Float], elapsed: Double) -> [Double] {
-        guard spectrum.count >= Self.groups[Self.groups.count - 1].upperBound else {
-            return Array(repeating: 0, count: Self.groups.count)
+    static func powers(_ hops: ArraySlice<SoundHop>) -> [Float] {
+        (0..<SoundHop.barCount).map { bar in
+            hops.isEmpty ? 0 : hops.reduce(0) { $0 + $1.bars[bar] } / Float(hops.count)
         }
-        let weight = Float(min(1, elapsed / 4))
-        return Self.groups.indices.map { index in
-            let level = Loudness.powerMean(spectrum[Self.groups[index]])
-            guard level > -80 else { return 0 }
-            averages[index] += weight * (level - averages[index])
-            return min(max(0.5 + Double(level - averages[index]) / 16, 0.06), 1)
+    }
+
+    /// One step, with the bands' powers now; nil when nothing is heard.
+    mutating func step(_ powers: [Float]?, elapsed: Double) -> [Double] {
+        for bar in values.indices {
+            var target = 0.0
+            if let power = powers?[bar], power > 1e-8 {
+                let level = 10 * log10(power)
+                let average = averages[bar] ?? level
+                averages[bar] = average + Float(min(1, elapsed / 4)) * (level - average)
+                target = min(max(0.5 + Double(level - average) / 16, 0.06), 1)
+            }
+            values[bar] = approach(values[bar], target, rise: 0.01, fall: 0.08, elapsed: elapsed)
+        }
+        return values
+    }
+}
+
+/// The narrow bands, each against the loudest it gets in the song, so that the treble moves as much as the bass.
+enum Tones {
+    /// Hops by which each band's filter answers late: a low, narrow one needs a few swings of its tone.
+    private static let delays: [Int] = (0..<LightFrame.toneCount).map { tone in
+        let step = pow(350, 1 / Double(LightFrame.toneCount - 1)), hertz = 40 * pow(step, Double(tone))
+        return Int((4 * step.squareRoot() / (step - 1) / (2 * .pi * hertz) / SoundHop.duration).rounded())
+    }
+
+    /// `peaks` is what the tones reach around the hop: the song's `loudest`, looked up here and there, may not know of it.
+    static func values(
+        at hop: Int, in hops: (Range<Int>) -> ArraySlice<SoundHop>, peaks: [Float], loudest: [Float]?
+    ) -> [Double] {
+        let peaks = zip(peaks, loudest ?? peaks).map { max($0, $1) }
+        let most = peaks.max() ?? 0
+        return delays.indices.map { tone in
+            let here = hops(hop + delays[tone] - 2..<hop + delays[tone] + 2)
+            guard !here.isEmpty else { return 0 }
+            let power = here.reduce(0) { $0 + $1.tones[tone] } / Float(here.count)
+            // A band the song hardly uses stays dark instead of showing its noise.
+            return min(1, pow(Double(power / max(peaks[tone], most * 1e-6, 1e-9)), 0.435))
         }
     }
 }

@@ -9,8 +9,6 @@ struct NotchGeometry: Equatable, Sendable {
     /// The notch: the strip between the two unobscured areas at the top of the screen, as tall as the top safe area.
     let notch: CGRect
 
-    /// Room around the notch for the light's halo, on the left, right and bottom.
-    static let lightMargin: CGFloat = 30
     /// The island when open.
     static let islandSize = CGSize(width: 460, height: 206)
 
@@ -36,15 +34,6 @@ struct NotchGeometry: Equatable, Sendable {
     /// The first screen with a notch, if any.
     @MainActor static func current() -> NotchGeometry? {
         NSScreen.screens.lazy.compactMap(NotchGeometry.init(screen:)).first
-    }
-
-    /// The light's window: the notch with room for the halo beside and below it, out to whole points (AppKit puts
-    /// windows on whole points). Its top is the screen's edge.
-    var lightFrame: CGRect {
-        let margin = Self.lightMargin
-        return CGRect(
-            x: notch.minX - margin, y: notch.minY - margin, width: notch.width + 2 * margin, height: notch.height + margin
-        ).integral
     }
 
     /// The island's window while collapsed: the notch, in to whole points, so it never covers anything beside it.

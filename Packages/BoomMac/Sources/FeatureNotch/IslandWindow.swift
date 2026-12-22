@@ -74,6 +74,31 @@ final class IslandContainer: NSView {
     }
 }
 
+/// Whether the island is open. A closing is named, so the end of one that an opening overtook changes nothing.
+enum IslandPhase: Equatable {
+    case collapsed
+    case open
+    case closing(UUID)
+
+    enum Move: Equatable {
+        case open
+        /// Starts a closing, named by the id.
+        case close(UUID)
+        /// The named closing has had its time.
+        case closed(UUID)
+    }
+
+    /// The phase after `move`, or nil when the move changes nothing.
+    func after(_ move: Move) -> IslandPhase? {
+        switch (self, move) {
+        case (.collapsed, .open), (.closing, .open): .open
+        case (.open, .close(let closing)): .closing(closing)
+        case (.closing(let current), .closed(let closing)) where current == closing: .collapsed
+        default: nil
+        }
+    }
+}
+
 /// The island: a panel exactly over the notch while collapsed (so it never takes a click beside the notch), grown
 /// to the island's frame while open. Opening makes it key without activating the app, so Escape reaches it;
 /// closing hands the keyboard back.
@@ -83,14 +108,13 @@ final class IslandWindow {
     var onOpenChange: ((Bool) -> Void)?
     var onHover: ((Bool) -> Void)?
 
-    private enum Phase { case collapsed, open, closing }
-
-    private let geometry: NotchGeometry
+    let geometry: NotchGeometry
     private let container: IslandContainer
     private let state: IslandState
-    private var phase = Phase.collapsed
-    private var generation = 0
+    private var phase = IslandPhase.collapsed
     private var monitors: [Any] = []
+    /// How long the island takes to fold up.
+    private static let closingTime = 0.36
 
     init(geometry: NotchGeometry, model: NotchModel, services: AppServices, openApp: @escaping @MainActor () -> Void) {
         self.geometry = geometry
@@ -127,7 +151,8 @@ final class IslandWindow {
         place(geometry.collapsedIslandFrame)
     }
 
-    var isOpen: Bool { phase == .open }
+    /// The panel's place now.
+    var frame: CGRect { phase == .collapsed ? geometry.collapsedIslandFrame : geometry.islandFrame() }
 
     func show() {
         panel.orderFrontRegardless()
@@ -138,11 +163,9 @@ final class IslandWindow {
     }
 
     func open() {
-        guard phase != .open else { return }
-        let reopening = phase == .closing
-        phase = .open
-        generation += 1
-        if !reopening { place(geometry.islandFrame()) }
+        guard let next = phase.after(.open) else { return }
+        phase = next
+        place(frame)
         container.isOpen = true
         panel.acceptsKeyboard = true
         panel.makeKey()
@@ -157,17 +180,17 @@ final class IslandWindow {
     }
 
     func close() {
-        guard phase == .open else { return }
-        phase = .closing
-        generation += 1
-        let closing = generation
+        let closing = UUID()
+        guard let next = phase.after(.close(closing)) else { return }
+        phase = next
         stopWatchingClicks()
         container.isOpen = false
         panel.acceptsKeyboard = false
-        withAnimation(.spring(duration: 0.36, bounce: 0), completionCriteria: .logicallyComplete) {
-            state.isOpen = false
-        } completion: { [weak self] in
-            MainActor.assumeIsolated { self?.finishClosing(closing) }
+        withAnimation(.spring(duration: Self.closingTime, bounce: 0)) { state.isOpen = false }
+        // Timed, not told by the animation: the light waits for this, so it may not depend on what is drawn.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.closingTime + 0.05))
+            self?.finishClosing(closing)
         }
     }
 
@@ -178,10 +201,10 @@ final class IslandWindow {
         panel.close()
     }
 
-    private func finishClosing(_ closing: Int) {
-        guard phase == .closing, closing == generation else { return }
-        phase = .collapsed
-        place(geometry.collapsedIslandFrame)
+    private func finishClosing(_ closing: UUID) {
+        guard let next = phase.after(.closed(closing)) else { return }
+        phase = next
+        place(frame)
         reportPointer()
         // Ordering the key panel out gives the keyboard back to the app the listener was in; then it comes back
         // over the notch, not key.

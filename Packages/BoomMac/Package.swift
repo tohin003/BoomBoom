@@ -4,6 +4,7 @@
 //                 their settings rows
 //   NotchDemo     a silent stand-in app that runs the notch on a synthetic beat and generated covers:
 //                 swift run --package-path Packages/BoomMac NotchDemo --backdrop --log
+// The panel's iPhone app section is drawn from RenewerKit, the renewer that Renewer/'s own app runs too.
 // Only the BoomDesign product of BoomFeatures is used: its other targets are iPhone screens.
 import PackageDescription
 
@@ -18,6 +19,7 @@ let package = Package(
         .package(path: "../BoomCore"),
         .package(path: "../BoomEngine"),
         .package(path: "../BoomFeatures"),
+        .package(path: "../../Renewer"),
     ],
     targets: [
         .target(
@@ -26,6 +28,7 @@ let package = Package(
                 .product(name: "BoomModels", package: "BoomCore"),
                 .product(name: "BoomPlayer", package: "BoomEngine"),
                 .product(name: "BoomDesign", package: "BoomFeatures"),
+                .product(name: "RenewerKit", package: "Renewer"),
             ]
         ),
         .executableTarget(
@@ -42,6 +45,7 @@ let package = Package(
             dependencies: [
                 "FeatureNotch",
                 .product(name: "BoomDesign", package: "BoomFeatures"),
+                .product(name: "RenewerKit", package: "Renewer"),
             ]
         ),
     ],

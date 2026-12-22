@@ -67,13 +67,4 @@ struct NotchGeometryTests {
         #expect(geometry.notch.contains(collapsed))
         #expect(geometry.notch.width - collapsed.width < 2)
     }
-
-    @Test func lightSurroundsTheNotchBelowTheScreensEdge() throws {
-        let geometry = try #require(builtIn)
-        let light = geometry.lightFrame
-        #expect(light.maxY == geometry.screen.maxY)
-        #expect(light == light.integral)
-        #expect(light.contains(geometry.notch.insetBy(dx: -NotchGeometry.lightMargin, dy: 0)))
-        #expect(light.minY < geometry.notch.minY)
-    }
 }

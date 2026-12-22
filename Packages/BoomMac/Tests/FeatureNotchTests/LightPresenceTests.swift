@@ -1,44 +1,30 @@
-import Foundation
+import CoreGraphics
 import Testing
 @testable import FeatureNotch
 
+/// What should be on screen against what the window server says is there.
 struct LightPresenceTests {
-    private func after(_ moves: [LightPresence.Move], from start: LightPresence = .hidden) -> LightPresence {
-        moves.reduce(start) { $0.after($1) ?? $0 }
+    private let wanted = WindowFacts(frame: CGRect(x: 559, y: 846, width: 394, height: 136), level: 27)
+
+    @Test func aWindowWhereItBelongsIsLeftAlone() {
+        #expect(WindowFacts.fault(seen: wanted, wanted: wanted) == nil)
     }
 
-    @Test func showsThenFadesOutThenHides() {
-        let fade = UUID()
-        #expect(after([.show]) == .shown)
-        #expect(after([.show, .hide(fade)]) == .fadingOut(fade))
-        #expect(after([.show, .hide(fade), .faded(fade)]) == .hidden)
-    }
+    @Test func eachWrongFactIsNamed() throws {
+        #expect(WindowFacts.fault(seen: nil, wanted: wanted) == "is gone")
 
-    /// A hide overtaken by a show: the end of that fade must not order the window out.
-    @Test func theEndOfAnOvertakenFadeChangesNothing() {
-        let first = UUID(), second = UUID()
-        #expect(LightPresence.shown.after(.faded(first)) == nil)
-        #expect(after([.show, .hide(first), .show, .faded(first)]) == .shown)
-        #expect(after([.show, .hide(first), .show, .hide(second), .faded(first)]) == .fadingOut(second))
-        #expect(after([.show, .hide(first), .show, .hide(second), .faded(first), .faded(second)]) == .hidden)
-    }
+        // Ordered in as far as the app knows, but not on the Space on screen.
+        var seen = wanted
+        seen.isOnScreen = false
+        #expect(WindowFacts.fault(seen: seen, wanted: wanted) == "is not on screen")
 
-    @Test func movesThatChangeNothingSayNil() {
-        #expect(LightPresence.shown.after(.show) == nil)
-        #expect(LightPresence.hidden.after(.hide(UUID())) == nil)
-        #expect(LightPresence.fadingOut(UUID()).after(.hide(UUID())) == nil)
-    }
+        // The system moved it while the screens changed.
+        seen = wanted
+        seen.frame.origin.x += 1
+        #expect(try #require(WindowFacts.fault(seen: seen, wanted: wanted)).contains("not at"))
 
-    @Test func closedStaysClosed() {
-        let fade = UUID()
-        #expect(after([.show, .hide(fade), .close]) == .closed)
-        #expect(LightPresence.closed.after(.show) == nil)
-        #expect(LightPresence.closed.after(.faded(fade)) == nil)
-        #expect(LightPresence.closed.after(.close) == nil)
-    }
-
-    @Test func onScreenWhileShownOrFading() {
-        #expect(LightPresence.shown.isOnScreen && LightPresence.fadingOut(UUID()).isOnScreen)
-        #expect(!LightPresence.hidden.isOnScreen && !LightPresence.closed.isOnScreen)
+        seen = wanted
+        seen.level = 0
+        #expect(try #require(WindowFacts.fault(seen: seen, wanted: wanted)).contains("level 0"))
     }
 }

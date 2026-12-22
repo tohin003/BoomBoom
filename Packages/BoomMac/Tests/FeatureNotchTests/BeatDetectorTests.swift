@@ -2,93 +2,80 @@ import Foundation
 import Testing
 @testable import FeatureNotch
 
-/// Spectra as `LevelMeter` hands them out about 30 times a second: each band rises at once to the sound's level and
-/// falls back at 45 dB a second.
-private func meterFrames(seconds: Double, fps: Double = 30, sound: (Double) -> [Float]) -> [[Float]] {
-    let count = Int(seconds * fps)
-    var bars = [Float](repeating: -90, count: 48)
-    var frames: [[Float]] = []
-    for index in 0..<count {
-        let raw = sound(Double(index) / fps)
-        for band in bars.indices { bars[band] = max(raw[band], bars[band] - Float(45 / fps), -90) }
-        frames.append(bars)
-    }
-    return frames
-}
-
-/// A dance track's low end as the engine's analyser hears it: a kick on every beat (a 60 ms decay) over a held bass
-/// line, averaged over the 85 ms each spectrum covers, with a little noise in every band.
-private func kickPattern(bpm: Double) -> (Double) -> [Float] {
-    { time in
-        let window = stride(from: time - 0.085, through: time, by: 0.005).map { moment -> Double in
-            guard moment >= 0 else { return 0 }
-            let since = moment.truncatingRemainder(dividingBy: 60 / bpm)
-            return exp(-since / 0.06) * exp(-since / 0.06)
-        }
-        let kickPower = window.reduce(0, +) / Double(window.count)
-        let kick = Float(10 * log10(max(kickPower, 1e-9))) - 6
-        return (0..<48).map { band in
-            let noise = Float(sin(Double(band) * 12.9898 + time * 78.233)) * 0.8
-            if band < 14 { return max(kick, band >= 8 ? -30 : -45) + noise }
-            return -48 + noise
-        }
-    }
-}
-
-private func onsets(in frames: [[Float]], fps: Double = 30) -> (times: [Double], pulses: [Double]) {
-    var detector = BeatDetector()
-    var times: [Double] = [], pulses: [Double] = []
-    for (index, frame) in frames.enumerated() {
-        if detector.step(spectrum: frame, elapsed: 1 / fps) { times.append(Double(index) / fps) }
-        pulses.append(detector.pulse)
-    }
-    return (times, pulses)
-}
-
+/// The three drums, from a song's packets to the light's numbers.
 struct BeatDetectorTests {
-    @Test(arguments: [(120.0, 6.0), (90, 5), (128, 6)])
-    func kickPatternGivesItsTempo(bpm: Double, tolerance: Double) {
-        let found = onsets(in: meterFrames(seconds: 60, sound: kickPattern(bpm: bpm))).times
-        #expect(abs(Double(found.count) - bpm) <= tolerance, "\(found.count) beats in a minute at \(bpm) bpm")
-    }
+    static let songs = [
+        MadeUpSong(bpm: 60, kickSlots: [0, 2, 4, 6], master: .level(-24)),
+        MadeUpSong(bpm: 75, kickSlots: [0, 3, 4], master: .level(-14)),
+        MadeUpSong(bpm: 90, kickSlots: [0, 5], master: .level(-8)),
+        MadeUpSong(bpm: 104, kickSlots: [0, 2, 4, 6], master: .limited),
+        MadeUpSong(bpm: 120, kickSlots: [0, 2, 4, 6], master: .level(-24)),
+        MadeUpSong(bpm: 128, kickSlots: [0, 2, 4, 6], master: .level(-14)),
+        MadeUpSong(bpm: 140, kickSlots: [0, 3, 6], master: .level(-8)),
+        MadeUpSong(bpm: 160, kickSlots: [0, 2, 4, 6], master: .limited),
+        MadeUpSong(bpm: 180, kickSlots: [0, 2, 4, 6], master: .level(-14)),
+        MadeUpSong(bpm: 180, kickSlots: [0, 2, 4, 6], master: .level(-24)),
+    ]
 
-    @Test func steadyToneGivesNoBeats() {
-        let tone: (Double) -> [Float] = { time in
-            (0..<48).map { band in (band < 14 ? -12 : -50) + Float(sin(Double(band) + time * 40)) * 0.4 }
+    /// Ticks that come 8 ms early or late and one that hangs for 150 ms; the hits that fall in that gap are not counted.
+    private static func listen(to song: MadeUpSong) throws -> [Fit] {
+        let made = song.make(), room = ListeningRoom()
+        room.load(try made.sound.song())
+        room.run(song.seconds / 2)
+        let gap = room.now
+        room.stall(0.15)
+        room.run(song.seconds / 2 - 0.15)
+        let isOutside = { (time: Double) in time < gap - 0.02 || time > gap + 0.2 }
+        let drums: [(KeyPath<LightFrame, Double>, [Double])] = [(\.kick, made.kicks), (\.snare, made.snares), (\.hat, made.hats)]
+        return drums.map { drum, moments in
+            Fit(room.jumps(drum).filter(isOutside), to: moments.map { $0 + room.songStart }.filter(isOutside))
         }
-        let found = onsets(in: meterFrames(seconds: 20, sound: tone)).times
-        #expect(found.filter { $0 >= BeatDetector.warmUp }.isEmpty)
     }
 
-    @Test func silenceGivesNoBeats() {
-        let found = onsets(in: meterFrames(seconds: 20) { _ in Array(repeating: -90, count: 48) }).times
-        #expect(found.isEmpty)
-    }
-
-    @Test func pulseDecaysBetweenBeats() throws {
-        let (times, pulses) = onsets(in: meterFrames(seconds: 10, sound: kickPattern(bpm: 120)))
-        try #require(times.count >= 4)
-        let first = Int((times[1] * 30).rounded()), next = Int((times[2] * 30).rounded())
-        #expect(pulses[first] >= 0.6)
-        for index in (first + 1)..<next { #expect(pulses[index] < pulses[index - 1]) }
-        #expect(pulses[next - 1] < 0.15)
-    }
-
-    /// Music starting out of silence is not itself a beat, and the kicks are found within a second of it.
-    @Test func beatsStartPromptlyAfterSilence() throws {
-        let kicks = kickPattern(bpm: 120)
-        let frames = meterFrames(seconds: 6) { time in time < 2 ? Array(repeating: -90, count: 48) : kicks(time - 2) }
-        let found = onsets(in: frames).times
-        let first = try #require(found.first)
-        #expect(first >= 2 && first < 3)
-        #expect(found.count >= 7)
-    }
-
-    @Test func spectrumWithoutBassBandsIsIgnored() {
-        var detector = BeatDetector()
-        for _ in 0..<60 {
-            let started = detector.step(spectrum: [0, -90, 0], elapsed: 1 / 30)
-            #expect(!started)
+    @Test func everyDrumJumpsWithItsHit() async throws {
+        let fits = try await withThrowingTaskGroup(of: (Int, [Fit]).self) { group in
+            for (index, song) in Self.songs.enumerated() { group.addTask { (index, try Self.listen(to: song)) } }
+            return try await group.reduce(into: [Int: [Fit]]()) { $0[$1.0] = $1.1 }
         }
+        var sums = [Fit(), Fit(), Fit()]
+        for (index, song) in Self.songs.enumerated() {
+            let fit = try #require(fits[index])
+            print("LIGHT \(song): kick \(fit[0].summary); snare \(fit[1].summary); hat \(fit[2].summary)")
+            for (drum, fit) in fit.enumerated() {
+                #expect(fit.recall >= 0.9 && fit.extra <= 1, "\(Drum.allCases[drum]) in \(song)")
+                sums[drum] = sums[drum] + fit
+            }
+        }
+        print("LIGHT all: kick \(sums[0].summary); snare \(sums[1].summary); hat \(sums[2].summary)")
+        #expect(sums[0].recall >= 0.97 && sums[0].extraShare <= 0.03)
+        #expect(sums[1].recall >= 0.95 && sums[1].extraShare <= 0.03)
+        #expect(sums[2].recall >= 0.9 && sums[2].extraShare <= 0.03)
+        for sum in sums { #expect(sum.share(within: 0.015) >= 0.99) }
+    }
+
+    @Test(arguments: ["tone", "noise", "pad", "glide"])
+    func soundWithoutDrumsGivesNoKicks(kind: String) throws {
+        var noise = Noise(), phase = 0.0
+        let sound = Sound(seconds: 12) { time in
+            switch kind {
+            case "tone":
+                return Float(0.3 * sin(2 * .pi * 80 * time) + 0.1 * sin(2 * .pi * 440 * time))
+            case "noise":
+                return 0.2 * noise.next()
+            case "pad":
+                let swell = 0.5 - 0.5 * cos(2 * .pi * time / 4)
+                return Float(swell * (0.15 * sin(2 * .pi * 65.4 * time) + 0.1 * (sin(2 * .pi * 196 * time) + sin(2 * .pi * 261.6 * time))))
+            default:
+                // A voice that slides between 110 and 440 Hz, with overtones.
+                phase += 220 * pow(2, sin(2 * .pi * time / 3)) / Sound.rate
+                return Float((1...6).reduce(0) { $0 + 0.15 / Double($1) * sin(2 * .pi * phase * Double($1)) })
+            }
+        }
+        let room = ListeningRoom()
+        room.load(try sound.song())
+        room.run(11.5)
+        #expect(room.pictures.contains { $0.frame.level > 0.3 })
+        #expect(room.jumps(\.kick).isEmpty)
+        #expect(room.jumps(\.snare).isEmpty)
     }
 }

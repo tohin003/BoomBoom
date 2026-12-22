@@ -4,17 +4,24 @@ import BoomModels
 import BoomPlayer
 @_spi(Demo) import FeatureNotch
 import SwiftUI
+import Synchronization
 
 /// Runs the notch on a synthetic beat and generated covers, silently, as an app without a Dock icon:
 ///
 ///     swift run --package-path Packages/BoomMac NotchDemo [--bpm 120] [--seconds 20] [--open] [--backdrop] [--log]
-///                                                         [--empty] [--player]
+///                                                         [--empty] [--player] [--song]
 ///
-/// `--backdrop` puts a plain dark window over the menu bar around the notch, under the light, so screenshots hold
-/// only the demo's pixels. `--log` prints each beat found, the windows, and the tempo at the end. `--empty` starts
-/// with nothing loaded; `--player` also shows the menu bar player in a window of its own. `--shots <folder>` takes a
-/// scripted set of screenshots of the notch's surroundings (with the backdrop) and quits. `--late-notch <s>` behaves
-/// as a Mac without a notch for that long, then as if a notched display arrived.
+/// `--backdrop` puts a dark window with a menu bar's titles and icons over the menu bar, under the light, so
+/// screenshots hold only the demo's pixels. `--song` draws a written song in place of what the light hears. `--log`
+/// prints each beat found, the windows, and the tempo at the end. `--empty` starts with nothing loaded; `--player` also
+/// shows the menu bar player in a window of its own.
+///
+/// `--shots <folder>` takes a scripted set of pictures of the light, measures them and quits; with `--only kick|chorus|voice|titles`
+/// just that part of the new song, in a few seconds. `--soak <n>` plays and
+/// pauses n times at random intervals and checks the light's window each time; `--sabotage` takes the windows away in
+/// several ways and times their return. `--no-notch <width>` shows the light as on a Mac without a notch and with a
+/// screen that wide (0: this one). `--late-notch <s>` behaves as a Mac without a notch for that long, then as if a
+/// notched display arrived.
 /// While it runs: `kill -USR1 <pid>` plays or pauses, `kill -USR2 <pid>` skips to the next cover.
 @main
 @MainActor
@@ -40,8 +47,14 @@ struct Options {
     var logs = false
     var empty = false
     var player = false
+    var song = false
+    var noNotch: Double?
+    var soak = 0
+    var sabotage = false
     /// A folder to save a scripted set of screenshots in; the demo quits when they are taken.
     var shots: URL?
+    /// The one part of the pictures to take; nil takes the long set.
+    var only: String?
     /// Seconds to pretend there is no notch, then announce a change of screens, as when a notched display arrives.
     var lateNotch: Double?
 
@@ -56,7 +69,12 @@ struct Options {
             case "--log": logs = true
             case "--empty": empty = true
             case "--player": player = true
+            case "--song": song = true
+            case "--no-notch": noNotch = rest.popFirst().flatMap(Double.init) ?? 0
+            case "--soak": soak = rest.popFirst().flatMap(Int.init) ?? 300
+            case "--sabotage": sabotage = true
             case "--late-notch": lateNotch = rest.popFirst().flatMap(Double.init)
+            case "--only": only = rest.popFirst()
             case "--shots":
                 shots = rest.popFirst().map { URL(filePath: $0, directoryHint: .isDirectory) }
                 backdrop = true
@@ -73,12 +91,12 @@ final class Demo {
     let sound: DemoSound
     private let songs = DemoMusic.songs()
     let notch: NotchController
-    private var backdrop: NSWindow?
+    private(set) var backdrop: NSWindow?
     private var preview: NSWindow?
     private var signals: [any DispatchSourceSignal] = []
     private var beats: [Double] = []
-    /// Waiting for the next beat (the scripted screenshots).
-    var beatWaiters: [CheckedContinuation<Void, Never>] = []
+    /// When each of the light's pictures was on the screen.
+    private let shown = Mutex<[Double]>([])
 
     init(options: Options) {
         self.options = options
@@ -92,7 +110,10 @@ final class Demo {
     func start() {
         if options.backdrop { showBackdrop() }
         notch.onBeat = { [weak self] time in self?.heardBeat(at: time) }
-        if options.logs { notch.onEvent = { print($0) } }
+        if options.logs {
+            notch.onEvent = { print($0) }
+            notch.onShown { [weak self] time in self?.shown.withLock { $0.append(time) } }
+        }
         if let late = options.lateNotch {
             notch.hidesNotch = true
             Task {
@@ -103,6 +124,11 @@ final class Demo {
                 try? await Task.sleep(for: .seconds(1))
                 if options.logs { reportWindows() }
             }
+        }
+        if options.song { notch.script = { DemoSong.moment(at: CACurrentMediaTime(), beat: 60 / self.options.bpm) } }
+        if let width = options.noNotch {
+            notch.hidesNotch = true
+            if width > 0 { pretendScreen(width: width, atRight: true) }
         }
         notch.start()
         if !options.empty {
@@ -117,10 +143,10 @@ final class Demo {
             try? await Task.sleep(for: .seconds(1.5))
             if options.logs { reportWindows() }
             if options.opens { notch.openIsland() }
-            if let folder = options.shots {
-                await takeShots(in: folder)
-                finish()
-            }
+            if let folder = options.shots { await takeShots(in: folder) }
+            if options.soak > 0 { await soak(rounds: options.soak) }
+            if options.sabotage { await sabotage() }
+            if options.shots != nil || options.soak > 0 || options.sabotage { finish() }
         }
         if let seconds = options.seconds {
             Task {
@@ -139,21 +165,31 @@ final class Demo {
     // MARK: Log
 
     private func heardBeat(at time: Double) {
-        let waiting = beatWaiters
-        beatWaiters = []
-        waiting.forEach { $0.resume() }
         guard options.logs else { return }
         let gap = beats.last.map { String(format: "  +%.3f s", time - $0) } ?? ""
         beats.append(time)
         print(String(format: "beat %3d at %7.3f s", beats.count, time) + gap)
     }
 
+    /// How evenly the light's pictures came, without the first two seconds: the screen brightens for it then.
+    private func summarisePictures() {
+        let times = shown.withLock { $0 }.sorted()
+        let steady = times.filter { $0 > (times.first ?? 0) + 2 }
+        guard let first = steady.first, let last = steady.last, last > first else { return print("pictures: \(times.count)") }
+        let gaps = zip(steady, steady.dropFirst()).map { $1 - $0 }
+        print(String(
+            format: "pictures: %d in %.1f s (%.1f a second); worst gap %.1f ms, over 12.5 ms: %d, over 17 ms: %d",
+            gaps.count, last - first, Double(gaps.count) / (last - first), (gaps.max() ?? 0) * 1000,
+            gaps.count { $0 > 0.0125 }, gaps.count { $0 > 0.017 }))
+    }
+
     private func summarise() {
+        summarisePictures()
         guard beats.count >= 2, let first = beats.first, let last = beats.last else {
             print("beats: \(beats.count), too few for a tempo (--bpm \(Int(options.bpm)))")
             return
         }
-        // Beats are found on the light's ticks (about 33 ms apart), so single gaps are a tick long or short; their
+        // Beats are found on the light's ticks, so single gaps are a tick long or short; their
         // mean is the tempo. Gaps over 1.5 times the median are pauses or song changes, not beats missed.
         let gaps = zip(beats, beats.dropFirst()).map { $1 - $0 }
         let median = gaps.sorted()[gaps.count / 2]
@@ -168,11 +204,8 @@ final class Demo {
     /// The demo's own windows as the window server lists them, and which window a click would reach at a few
     /// points: on the notch, beside it, and below it.
     private func reportWindows() {
-        guard let windows = notch.windows else {
-            print("no screen with a notch: nothing shown")
-            return
-        }
-        for (name, window) in [("light", windows.light), ("island", windows.island)] {
+        let windows = notch.windows
+        for case (let name, let window?) in [("light", windows.light), ("island", windows.island)] {
             print("\(name): frame \(window.frame) level \(window.level.rawValue) ignoresMouseEvents \(window.ignoresMouseEvents) number \(window.windowNumber)")
         }
         let pid = ProcessInfo.processInfo.processIdentifier
@@ -180,8 +213,8 @@ final class Demo {
         for info in listed where (info[kCGWindowOwnerPID as String] as? Int32) == pid {
             print("window server: number \(info[kCGWindowNumber as String] ?? "?") layer \(info[kCGWindowLayer as String] ?? "?") bounds \(info[kCGWindowBounds as String] ?? "?")")
         }
-        let notchFrame = windows.island.frame
-        let ours = [windows.light.windowNumber: "the light", windows.island.windowNumber: "the island", backdrop?.windowNumber ?? -1: "the backdrop"]
+        guard let notchFrame = windows.island?.frame else { return print("no notch: no island") }
+        let ours = [windows.light?.windowNumber ?? -2: "the light", windows.island?.windowNumber ?? -3: "the island", backdrop?.windowNumber ?? -1: "the backdrop"]
         let points = [
             ("the notch's centre", CGPoint(x: notchFrame.midX, y: notchFrame.midY)),
             ("20 pt left of the notch", CGPoint(x: notchFrame.minX - 20, y: notchFrame.midY)),
@@ -196,18 +229,69 @@ final class Demo {
 
     // MARK: Windows of the demo's own
 
-    /// A plain dark window over the menu bar around the notch, under the light: screenshots then show only this.
+    /// A window over the menu bar, under the light, with a menu bar's titles and icons of its own.
     private func showBackdrop() {
-        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) else { return }
-        let frame = CGRect(x: screen.frame.midX - 320, y: screen.frame.maxY - 300, width: 640, height: 300)
+        guard let screen = NSScreen.screens.first else { return }
+        let frame = CGRect(x: screen.frame.minX, y: screen.frame.maxY - 150, width: screen.frame.width, height: 150)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.backgroundColor = NSColor(srgbRed: 0.055, green: 0.055, blue: 0.07, alpha: 1)
         window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
-        window.orderFrontRegardless()
         backdrop = window
+        paintBackdrop(isLight: false, titles: true)
+        window.orderFrontRegardless()
+    }
+
+    /// A screen `width` wide along this one's top edge: in its middle, or, when it is wider, with its right (or left)
+    /// corner in this one's.
+    func pretendScreen(width: Double, atRight: Bool) {
+        guard let real = NSScreen.screens.first?.frame else { return }
+        let room = real.width - width
+        let left = room >= 0 ? room / 2 : atRight ? room : 0
+        notch.pretendedScreen = CGRect(x: real.minX + left, y: real.minY, width: width, height: real.height)
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+    }
+
+    func paintBackdrop(isLight: Bool, titles: Bool) {
+        backdrop?.contentView = NSHostingView(
+            rootView: Backdrop(isLight: isLight, titles: titles, hasNotch: options.noNotch == nil))
+    }
+
+    private struct Backdrop: View {
+        let isLight: Bool
+        let titles: Bool
+        let hasNotch: Bool
+
+        var body: some View {
+            ZStack(alignment: .top) {
+                isLight ? Color(red: 0.93, green: 0.93, blue: 0.95) : Color(red: 0.055, green: 0.055, blue: 0.07)
+                if titles {
+                    HStack(spacing: 22) {
+                        Image(systemName: "music.note")
+                        ForEach(["BoomBoom", "File", "Edit", "View", "Song", "Controls", "Window", "Help"], id: \.self) { Text($0) }
+                        Spacer()
+                        ForEach(["display", "battery.75percent", "speaker.wave.2.fill", "wifi", "magnifyingglass", "switch.2"], id: \.self) {
+                            Image(systemName: $0)
+                        }
+                        Text("Tue 22 Dec  14:30")
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isLight ? .black : .white)
+                    .padding(.horizontal, 18)
+                    .frame(height: hasNotch ? 32 : 24)
+                    // The titles that come nearest to the notch, or lie under the light's middle.
+                    HStack(spacing: hasNotch ? 185 + 16 : 60) {
+                        Text("Develop").frame(maxWidth: .infinity, alignment: .trailing)
+                        Image(systemName: "headphones").frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isLight ? .black : .white)
+                    .frame(height: hasNotch ? 32 : 24)
+                }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     /// The menu bar player on a dark ground of its own, at the screen's lower left.

@@ -140,8 +140,8 @@ private struct CoverGlow: View {
                 RoundedRectangle(cornerRadius: 18)
                     .fill(AngularGradient(colors: colors + colors.prefix(1), center: .center))
                     .blur(radius: 14)
-                    .opacity(0.3 + 0.25 * frame.energy + 0.35 * frame.beat)
-                    .scaleEffect(1 + 0.08 * frame.beat)
+                    .opacity(0.3 + 0.25 * frame.level + 0.35 * frame.kick)
+                    .scaleEffect(1 + 0.08 * frame.kick)
                     .animation(.easeInOut(duration: 1.2), value: model.palette)
             }
     }

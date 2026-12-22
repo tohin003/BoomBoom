@@ -1,14 +1,20 @@
 import BoomPlayer
 import Foundation
+import QuartzCore
 
-/// A silent stand-in for the audio engine's meters: a dance track at `bpm` (kick on every beat, snare on two and
-/// four, off-beat hats, a bass line and a pad) that wanders between the speakers. It produces levels and an 85 ms
-/// spectrum the way the engine does, and nothing at all while the player is not playing.
+/// A silent stand-in for the audio engine: a dance track at `bpm` (kick on every beat, snare on two and four, off-beat
+/// hats, a bass line and a pad) that wanders between the speakers. The sound is really made, a little ahead of time as
+/// the engine's is, and measured as the engine measures it; it is only never played. Nothing at all while the player is not
+/// playing.
 @MainActor
 final class DemoSound: SoundProcessing {
     private let beat: Double
     private let isPlaying: @MainActor () -> Bool
-    private let start = Date()
+    private let start = CACurrentMediaTime()
+    private let bands = SoundBands()
+    /// The next hop to make. The hops are counted from `start` on, played or not.
+    private var next: Int?
+    private var stream: UInt64 = 0
 
     init(bpm: Double, isPlaying: @escaping @MainActor () -> Bool) {
         beat = 60 / bpm
@@ -17,34 +23,66 @@ final class DemoSound: SoundProcessing {
 
     func apply(_ settings: SoundSettings) {}
     var isHeadTrackingAvailable: Bool { false }
+    func takeLevels() -> SoundLevels { SoundLevels() }
+    func spectrum(bands: Int) -> [Float] { Array(repeating: -90, count: bands) }
 
-    private struct Part {
-        var hertz: Double
-        /// Spread in octaves.
-        var width: Double
+    func listenAhead(at time: TimeInterval) -> SoundAhead {
+        guard isPlaying() else {
+            next = nil
+            return SoundAhead()
+        }
+        let place = (time - start) / SoundHop.duration
+        let ahead = Int(place) + 300
+        var first = next ?? Int.min
+        if first < Int(place) {
+            // The start, or after a pause: a new run from here.
+            first = Int(place)
+            stream += 1
+            bands.reset()
+        }
+        next = max(ahead, first)
+        let hops = first..<max(ahead, first)
+        return SoundAhead(
+            run: SoundAhead.Run(stream: stream, first: first, hops: measure(hops)),
+            voices: [SoundAhead.Voice(stream: stream, first: first, powers: hops.map(voice))],
+            ear: SoundAhead.Ear(stream: stream, place: place, loudest: Self.peaks))
     }
 
-    private static let kick = Part(hertz: 55, width: 0.6)
-    private static let bass = Part(hertz: 110, width: 0.45)
-    private static let snare = Part(hertz: 900, width: 1.3)
-    private static let hat = Part(hertz: 9000, width: 0.6)
-    private static let pad = Part(hertz: 600, width: 1.5)
+    /// About what the track below reaches.
+    private static let peaks = SoundAhead.Peaks(
+        power: 0.02, tones: (0..<SoundHop.toneCount).map { 0.02 * pow(0.72, Float($0)) })
 
-    /// Each part's power at a moment.
-    private func powers(at time: Double) -> [(Part, Double)] {
-        guard time >= 0 else { return [] }
-        let phase = time.truncatingRemainder(dividingBy: beat)
-        let count = Int(time / beat)
-        let half = time.truncatingRemainder(dividingBy: beat / 2)
-        let kick = exp(-phase / 0.07)
-        let snare = count % 2 == 1 ? exp(-phase / 0.09) : 0
-        let hat = Int(time / (beat / 2)) % 2 == 1 ? exp(-half / 0.03) : 0
-        let bass = 0.5 + 0.2 * sin(2 * .pi * time / (4 * beat))
-        let pad = 0.25 + 0.1 * sin(2 * .pi * time / 7)
-        return [
-            (Self.kick, kick * kick), (Self.bass, 0.12 * bass * bass), (Self.snare, 0.25 * snare * snare),
-            (Self.hat, 0.09 * hat * hat), (Self.pad, 0.03 * pad * pad),
-        ]
+    /// Somebody sings two bars out of four, a syllable to each half beat. Only the voice's measure: it is not in the sound.
+    private func voice(_ hop: Int) -> Float {
+        let beats = Double(hop) * SoundHop.duration / beat
+        guard beats.truncatingRemainder(dividingBy: 16) < 8 else { return 0 }
+        return 0.008 * Float(pow(sin(.pi * (beats * 2).truncatingRemainder(dividingBy: 1)), 2))
+    }
+
+    private func measure(_ hops: Range<Int>) -> [SoundHop] {
+        var left: [Float] = [], right: [Float] = []
+        for frame in hops.lowerBound * SoundHop.frames..<hops.upperBound * SoundHop.frames {
+            let time = Double(frame) / 48_000
+            let sample = sample(at: time), lean = pan(at: time)
+            left.append(Float(sample * (1 - 0.5 * max(0, lean))))
+            right.append(Float(sample * (1 - 0.5 * max(0, -lean))))
+        }
+        return left.withUnsafeBufferPointer { left in
+            right.withUnsafeBufferPointer { right in bands.measure(left: left, right: right) }
+        }
+    }
+
+    private func sample(at time: Double) -> Double {
+        let phase = time.truncatingRemainder(dividingBy: beat), count = Int(time / beat)
+        let half = phase.truncatingRemainder(dividingBy: beat / 2)
+        let noise = Double.random(in: -1...1)
+        // The kick's tone falls from 160 to 50 Hz.
+        var sum = 0.5 * exp(-phase / 0.09) * sin(2 * .pi * (50 * phase + 2.75 * (1 - exp(-phase / 0.025))))
+        if count % 2 == 1 { sum += exp(-phase / 0.07) * (0.15 * sin(2 * .pi * 195 * phase) + 0.15 * noise) }
+        if phase >= beat / 2 { sum += 0.08 * exp(-half / 0.025) * noise }
+        sum += 0.12 * sin(2 * .pi * 55 * time)
+        for hertz in [220.0, 277, 330] { sum += 0.02 * (1 + 0.4 * sin(2 * .pi * time / 7)) * sin(2 * .pi * hertz * time) }
+        return sum
     }
 
     /// -1 left ... 1 right, drifting over eleven seconds.
@@ -53,46 +91,9 @@ final class DemoSound: SoundProcessing {
 
     /// Seconds until the sound leans furthest to the right (or left).
     func secondsUntilLean(right: Bool) -> Double {
-        let now = Date().timeIntervalSince(start)
+        let now = CACurrentMediaTime() - start
         let peak = Self.panPeriod * (right ? 0.25 : 0.75)
         let wait = (peak - now).truncatingRemainder(dividingBy: Self.panPeriod)
         return wait < 0 ? wait + Self.panPeriod : wait
-    }
-
-    func takeLevels() -> SoundLevels {
-        var levels = SoundLevels()
-        guard isPlaying() else { return levels }
-        let now = Date().timeIntervalSince(start)
-        // The last 33 ms, as the engine gathers between readings.
-        let moments = stride(from: now - 0.033, through: now, by: 0.004).map { moment in
-            sqrt(powers(at: moment).reduce(0) { $0 + $1.1 }) * 0.45
-        }
-        let rms = sqrt(moments.reduce(0) { $0 + $1 * $1 } / Double(max(moments.count, 1)))
-        let peak = moments.max() ?? 0
-        let lean = pan(at: now)
-        let left = 1 - 0.5 * max(0, lean), right = 1 - 0.5 * max(0, -lean)
-        levels.rmsLeft = Float(min(rms * left, 1))
-        levels.rmsRight = Float(min(rms * right, 1))
-        levels.peakLeft = Float(min(peak * 1.4 * left, 1))
-        levels.peakRight = Float(min(peak * 1.4 * right, 1))
-        return levels
-    }
-
-    func spectrum(bands: Int) -> [Float] {
-        guard isPlaying() else { return Array(repeating: -90, count: bands) }
-        let now = Date().timeIntervalSince(start)
-        let window = stride(from: now - 0.085, through: now, by: 0.0085).map(powers(at:))
-        return (0..<bands).map { band in
-            let hertz = 20 * pow(1000, (Double(band) + 0.5) / Double(bands))
-            var power = 0.0
-            for parts in window {
-                for (part, level) in parts {
-                    let octaves = log2(hertz / part.hertz) / part.width
-                    power += level * exp(-0.5 * octaves * octaves)
-                }
-            }
-            power = power / Double(max(window.count, 1)) + 3e-5
-            return Float(max(10 * log10(power) - 6, -90))
-        }
     }
 }

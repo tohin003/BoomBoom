@@ -3,20 +3,22 @@ import BoomDesign
 import BoomModels
 import BoomPlayer
 import Observation
+import QuartzCore
 
-/// The one model the light and the island draw. While music plays it reads the output meter, the player's and the
-/// Mac's volume and the cover about 30 times a second, and works out every number they show (`frame`, `palette`).
-/// After a pause it fades out, then stops: no timer, no meter, no volume listener.
+/// The one model the light and the island draw. While music plays it works out every number they show (`frame`), for each
+/// picture of the notch's screen (`isLively`), from the sound that is heard while that picture is seen, the
+/// player's and the Mac's volume; and from the cover its colours (`palette`). After a pause it fades out, then stops: no
+/// ticks, no reading of the sound, no volume listener.
 @MainActor
 @Observable
 final class NotchModel {
     private(set) var frame = LightFrame.dark
     /// The current cover's colours, or the brand's yellows.
     private(set) var palette = CoverPalette.fallback
-    /// The task that ticks, about 30 times a second: from playback starting until the light has faded out after it
-    /// stopped. Nil while stopped.
-    private var ticker: Task<Void, Never>?
-    /// Whether the model ticks (and so reads the meters).
+    /// What ticks with the screen: from playback starting until the light has faded out after it stopped. Nil while
+    /// stopped.
+    private var ticker: ScreenTicker?
+    /// Whether the model ticks (and so reads the sound).
     var isRunning: Bool { ticker != nil }
 
     /// Whether anything shows the signal: the light is switched on, or the island is open.
@@ -24,22 +26,32 @@ final class NotchModel {
         didSet { if isWanted != oldValue { update() } }
     }
 
+    /// Whether something moves that is worth every picture the screen can show; 60 a second are enough for the rest.
+    @ObservationIgnored var isLively = true {
+        didSet { if isLively != oldValue { ticker?.isLively = isLively } }
+    }
+
     /// After each tick, and once when the model stops.
     @ObservationIgnored var onFrame: (() -> Void)?
     /// When the cover's colours change.
     @ObservationIgnored var onPalette: (() -> Void)?
-    /// When a beat is detected, with the seconds since the model was made.
+    /// When a kick shows, with the seconds since the model was made at which it is heard.
     @ObservationIgnored var onBeat: ((Double) -> Void)?
 
     @ObservationIgnored private let services: AppServices
     @ObservationIgnored private let volume = SystemVolume()
     @ObservationIgnored private var signal = LightSignal()
+    /// The moment the last tick was worked out for.
+    @ObservationIgnored private var lastTick: TimeInterval?
     @ObservationIgnored private var isPlaying = false
     @ObservationIgnored private var watcher: Task<Void, Never>?
     @ObservationIgnored private var coverURL: URL?
     @ObservationIgnored private var coverTask: Task<Void, Never>?
     @ObservationIgnored private var palettes: [URL: CoverPalette] = [:]
-    @ObservationIgnored private let born = ContinuousClock.now
+    @ObservationIgnored private let born = CACurrentMediaTime()
+    @ObservationIgnored private var screens: (any NSObjectProtocol)?
+    /// For test runs (`-BoomTrace 1`): prints each hit with the moment it is heard and the moment it is seen.
+    @ObservationIgnored private let traces = UserDefaults.standard.bool(forKey: "BoomTrace")
 
     /// What the model follows in the player: whether sound is coming, and which cover.
     private struct Playback: Equatable, Sendable {
@@ -86,38 +98,63 @@ final class NotchModel {
     /// Starts ticking when there is something to show; stopping waits for the fade (see `tick`).
     private func update() {
         guard isPlaying, isWanted, ticker == nil else { return }
-        signal.restart()
-        services.equalizer.startMetering()
+        guard let ticker = makeTicker() else { return }
+        self.ticker = ticker
         volume.start()
-        ticker = Task { [weak self] in
-            var last = ContinuousClock.now
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(33))
-                let now = ContinuousClock.now
-                guard let self, !Task.isCancelled else { return }
-                self.tick(elapsed: min((now - last) / .seconds(1), 0.25))
-                last = now
-            }
-        }
+        screens = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.changeScreen() } }
     }
 
-    private func tick(elapsed: Double) {
-        let meter = services.equalizer.meter
-        let reading = MeterReading(rmsLeft: meter.rmsLeft, rmsRight: meter.rmsRight, spectrum: meter.spectrum)
+    /// The screen the light is on: the notch's, or the one with the menu bar (`LightPlace.current`).
+    private var screen: NSScreen? { NSScreen.screens.first { NotchGeometry(screen: $0) != nil } ?? NSScreen.screens.first }
+
+    /// Nil on a Mac without a screen.
+    private func makeTicker() -> ScreenTicker? {
+        screen.map { ScreenTicker($0, isLively: isLively) { [weak self] in self?.tick(shownAt: $0, for: $1) } }
+    }
+
+    /// The screens changed: the one that ticked may be gone, and would never tick again, or have a new rate. The system
+    /// says so a hundred times a second while a screen brightens for the light; a ticker made anew each time would never
+    /// get to tick.
+    private func changeScreen() {
+        guard let ticker, ticker.display != screen?.displayID || ticker.most != screen?.maximumFramesPerSecond
+        else { return }
+        if let next = makeTicker() { self.ticker = next } else { halt() }
+    }
+
+    /// One picture, seen from `time` on (host clock) for `duration` seconds: worked out for the middle of that, so that a hit
+    /// is never more than half a picture early or late.
+    private func tick(shownAt time: TimeInterval, for duration: TimeInterval) {
+        let heard = time + duration / 2
+        let elapsed = min(max(heard - (lastTick ?? heard - duration), 0), 0.25)
+        lastTick = heard
         let isOn = isPlaying && isWanted
-        let beat = signal.step(reading, volume: services.player.volume * volume.level, isOn: isOn, elapsed: elapsed)
+        let sound = services.equalizer.settings
+        let shown = signal.step(
+            services.equalizer.listenAhead(at: heard), volume: services.player.volume * volume.level,
+            balance: sound.isEnabled ? sound.balance : 0, isOn: isOn, elapsed: elapsed)
         frame = signal.frame
-        if beat { onBeat?((ContinuousClock.now - born) / .seconds(1)) }
+        for hit in shown {
+            if hit.drum == .kick { onBeat?(heard - hit.age - born) }
+            if traces {
+                print(String(
+                    format: "BOOM light %@ heard=%.4f seen=%.4f off=%+.1f ms", "\(hit.drum)", heard - hit.age, time,
+                    (time - heard + hit.age) * 1000))
+            }
+        }
         onFrame?()
-        if !isOn, frame.presence < 0.004 { halt() }
+        if !isOn, frame.presence < 0.01 { halt() }
     }
 
     private func halt() {
-        guard let ticker else { return }
-        ticker.cancel()
-        self.ticker = nil
-        services.equalizer.stopMetering()
+        guard ticker != nil else { return }
+        ticker = nil
+        lastTick = nil
+        if let screens { NotificationCenter.default.removeObserver(screens) }
+        screens = nil
         volume.stop()
+        // The signal stays as it is: it holds the sound just ahead of a pause, which is handed over only once.
         frame = .dark
         onFrame?()
     }
@@ -144,4 +181,48 @@ final class NotchModel {
         palette = newPalette
         onPalette?()
     }
+}
+
+/// Calls back before each picture of a screen, as many as it can show while the light is lively and at most 60 a second
+/// otherwise, with the moment the picture will be seen (host clock) and for how long. Stops when let go.
+@MainActor
+private final class ScreenTicker {
+    let display: CGDirectDisplayID?
+    /// The most pictures a second the screen shows.
+    let most: Int
+    var isLively: Bool { didSet { setRate() } }
+    private let link: CADisplayLink
+
+    init(_ screen: NSScreen, isLively: Bool, onTick: @escaping @MainActor (TimeInterval, TimeInterval) -> Void) {
+        display = screen.displayID
+        most = screen.maximumFramesPerSecond
+        self.isLively = isLively
+        link = screen.displayLink(target: Target(onTick), selector: #selector(Target.tick(_:)))
+        setRate()
+        link.add(to: .main, forMode: .common)
+    }
+
+    isolated deinit { link.invalidate() }
+
+    private func setRate() {
+        let rate = Float(isLively ? most : min(most, 60))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: rate / 2, maximum: rate, preferred: rate)
+    }
+
+    /// The link keeps its target, so the target is not the ticker itself.
+    @MainActor
+    private final class Target: NSObject {
+        private let onTick: @MainActor (TimeInterval, TimeInterval) -> Void
+
+        init(_ onTick: @escaping @MainActor (TimeInterval, TimeInterval) -> Void) { self.onTick = onTick }
+
+        @objc func tick(_ link: CADisplayLink) {
+            // A tick that comes late, behind other work, cannot be seen before now.
+            onTick(max(link.targetTimestamp, CACurrentMediaTime()), link.targetTimestamp - link.timestamp)
+        }
+    }
+}
+
+private extension NSScreen {
+    var displayID: CGDirectDisplayID? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID }
 }
