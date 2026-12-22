@@ -23,6 +23,8 @@ final class MadeUpService: @unchecked Sendable {
     /// Google account to playlist id to playlist.
     var accounts: [String: [String: Playlist]] = [:]
     var refusedSongs: Set<String> = []
+    /// A song's id to the one the playlist lists it under, as the service does with an official video.
+    var otherIDs: [String: String] = [:]
     /// Songs `watchQueue` cannot say anything about.
     var unknownSongs: Set<String> = []
     /// What the service makes of a description that is written to it.
@@ -169,7 +171,14 @@ final class DeviceAPI: MusicAPI, @unchecked Sendable {
         let account = try await signedIn()
         await service.willWrite("add")
         guard service.refusedSongs.isDisjoint(with: videoIds) else { throw MusicAPIError.unreadable("edit playlist: STATUS_FAILED") }
-        try change(account, id, "add") { $0.tracks += videoIds.map(service.track) }
+        // A song that is there already, under either of its ids, or twice in the batch: nothing of it is added.
+        var there = Set(service.playlists(account)[id]?.tracks.map(\.videoId) ?? [])
+        let listed = videoIds.map { service.otherIDs[$0] ?? $0 }
+        for (sent, other) in zip(videoIds, listed) {
+            guard !there.contains(sent), !there.contains(other) else { throw MusicAPIError.unreadable("edit playlist: STATUS_FAILED") }
+            there.formUnion([sent, other])
+        }
+        try change(account, id, "add") { $0.tracks += listed.map(service.track) }
     }
 
     func removeFromPlaylist(id: String, songs: [Song]) async throws {

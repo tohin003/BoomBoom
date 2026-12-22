@@ -49,7 +49,8 @@ struct SharedTop: Codable, Equatable, Sendable {
 /// Keeps "My Top 100" the same on all of the listener's devices, through one private playlist in their own account.
 ///
 /// `ListeningStore` owns the counts and the list; this only reads the other devices' records from the account and
-/// writes this device's own. A look that fails anywhere leaves the list and the downloads as they were.
+/// writes this device's own. A look that fails up to and including that writing leaves the list and the downloads as
+/// they were. The playlist's songs are tidied afterwards, and nothing that happens with them undoes the exchange.
 @MainActor
 @Observable
 public final class TopSharing {
@@ -207,12 +208,19 @@ public final class TopSharing {
         do {
             let reading = try await read(visit)
             listening.hasNewsForAccount = false
-            try await write(reading, visit)
+            let written = try await write(reading, visit)
             listening.updateShared {
                 $0.others = reading.others
                 $0.songs = reading.songs
                 $0.lookedAt = now()
                 $0.problem = nil
+            }
+            guard let written else { return }
+            do {
+                try await tidy(written.playlist, reading.kept, written.records, visit)
+            } catch {
+                // The lists are exchanged: the songs wait for the next look.
+                listening.hasNewsForAccount = true
             }
         } catch {
             listening.hasNewsForAccount = true
@@ -346,9 +354,9 @@ public final class TopSharing {
 
     // MARK: Writing
 
-    /// Writes only what differs: the missing songs, then the text, then away with what is not in the list any more.
-    /// Which songs belong comes from the records alone, or two devices would undo each other's work for ever.
-    private func write(_ reading: Reading, _ visit: Visit) async throws {
+    /// Writes the text when it differs, or makes the playlist with it. The songs come after, in `tidy`.
+    /// - Returns: The playlist and the records it now holds; nil when there is no record at all.
+    private func write(_ reading: Reading, _ visit: Visit) async throws -> (playlist: String, records: [TopRecord])? {
         let shared = listening.shared
         let kept = reading.kept
         var own = listening.ownRecord(version: 0, others: reading.others)
@@ -359,7 +367,7 @@ public final class TopSharing {
             own.version = max(Int(now().timeIntervalSince1970), shared.tried + 1, (copy?.version ?? 0) + 1)
         }
         let records = (own.isEmpty && copy == nil ? [] : [own]) + reading.others
-        guard !records.isEmpty else { return }
+        guard !records.isEmpty else { return nil }
         let text = SharedTopText.write(records)
         let written = Dictionary(records.map { ($0.device, $0.version) }, uniquingKeysWith: { first, _ in first })
 
@@ -373,17 +381,8 @@ public final class TopSharing {
                 $0.ours.insert(id)
                 $0.wrote = written
             }
-            return try await add(SharedTopMerge.list(records).map(\.id), to: id, visit)
+            return (id, records)
         }
-
-        let wanted = SharedTopMerge.list(records).map(\.id)
-        // Suggested songs under a short playlist have no place in it. (Without any place given, all count as in it.)
-        let placed = kept.tracks.filter { $0.setVideoId != nil }
-        let present = Set((placed.isEmpty ? kept.tracks : placed).map(\.videoId))
-        listening.updateShared { shared in
-            shared.adds = shared.adds.filter { wanted.contains($0.key) && !present.contains($0.key) }
-        }
-        try await add(wanted.filter { !present.contains($0) }, to: kept.id, visit)
 
         if Set(kept.records.map(\.text)) != Set(records.map(\.text)) {
             listening.updateShared { $0.tried = max($0.tried, own.version) }
@@ -392,11 +391,30 @@ public final class TopSharing {
             }
             listening.updateShared { $0.wrote = written }
         }
+        return (kept.id, records)
+    }
 
+    /// Sends the missing songs, then takes away what left the list. Which songs belong comes from the records alone, or
+    /// two devices would undo each other's work for ever.
+    private func tidy(_ playlist: String, _ kept: Kept?, _ records: [TopRecord], _ visit: Visit) async throws {
+        let wanted = SharedTopMerge.list(records).map(\.id)
+        let tracks = kept?.tracks ?? []
+        // Suggested songs under a short playlist have no place in it. (Without any place given, all count as in it.)
+        let placed = tracks.filter { $0.setVideoId != nil }
+        let present = Set((placed.isEmpty ? tracks : placed).map(\.videoId))
+        listening.updateShared { shared in
+            shared.adds = shared.adds.filter { wanted.contains($0.key) && !present.contains($0.key) }
+        }
+        try await add(wanted.filter { !present.contains($0) }, to: playlist, visit)
+
+        // Only songs of a list go: any other track may be an official video under its other id, or put in by hand.
+        // shortcut: such a video that leaves the list stays in the playlist, until we learn its other id.
+        let mentioned = (records + (kept?.records ?? [])).flatMap { $0.songs.map(\.id) + $0.out }
+        let known = listening.keptOut.union(listening.listens.map(\.id)).union(mentioned)
         var staying = Set(wanted)
-        let surplus = placed.filter { staying.remove($0.videoId) == nil }
+        let surplus = placed.filter { known.contains($0.videoId) && staying.remove($0.videoId) == nil }
         if !surplus.isEmpty {
-            try await ask(visit) { try await self.api.removeFromPlaylist(id: kept.id, songs: surplus) }
+            try await ask(visit) { try await self.api.removeFromPlaylist(id: playlist, songs: surplus) }
         }
     }
 

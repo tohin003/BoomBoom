@@ -210,9 +210,9 @@ import Testing
             await phone.look()
             mac.play("c", 2)
             // There is news to read and to write; "a" is on its way out.
-            // A stray track makes the look end with a removal.
+            // A second copy of a listed song makes the look end with a removal.
             let ours = try #require(service.ours())
-            service.accounts["google-1"]?[ours.id]?.tracks.append(service.track(vid("stray")))
+            service.accounts["google-1"]?[ours.id]?.tracks.append(service.track(vid("b")))
             let before = mac.state
             #expect(before.list == ["a 5", "c 2"])
             service.requests = 0
@@ -220,9 +220,13 @@ import Testing
             service.failing = (number, error)
             await mac.look()
             let didFail = service.requests > number
-            if didFail {
+            if didFail, number <= 3 {
                 #expect(mac.state == before, "request \(number)")
                 #expect(mac.sharing.status == .failed(.unreachable))
+            } else {
+                // The text is written: the lists are exchanged, whatever happens to the songs.
+                #expect(mac.list == ["b 6", "c 2", "a2 1"], "request \(number)")
+                #expect(mac.sharing.status == .shared(devices: 2, checked: mac.store.shared.lookedAt ?? .distantPast))
             }
             service.failing = nil
             await mac.look(2)
@@ -235,7 +239,7 @@ import Testing
             if !didFail { break }
             number += 1
         }
-        // Two library pages, the playlist, adding, the text, removing.
+        // Two library pages, the playlist, the text, adding, removing.
         #expect(number == 6)
     }
 
@@ -621,6 +625,77 @@ import Testing
         phone.play("a")
         await phone.look(5)
         #expect(tracks() == ["a"] && phone.sharing.status == .shared(devices: 1, checked: phone.store.shared.lookedAt ?? .distantPast))
+    }
+
+    // MARK: 14, what the real service does
+
+    @Test func a14_officialVideosDoNotHoldTheListsUp() async {
+        let phone = device(), mac = device()
+        let videos = (0..<14).map { "v\($0)" }
+        for index in 0..<11 { service.otherIDs[vid("v\(index)")] = vid("w\(index)") }
+        for name in videos { mac.play(name, 9) }
+        for index in 0..<68 { mac.play("s\(index)", 3) }
+        for index in 0..<120 { phone.play("p\(index)", 2) }
+        for name in ["s0", "s1", "v0", "v12"] { phone.play(name, 1) }
+        await mac.look()
+        await phone.look()
+        await mac.look()
+        #expect(mac.list == phone.list && mac.list.count == 100)
+        for device in [phone, mac] {
+            #expect(device.sharing.status == .shared(devices: 2, checked: device.store.shared.lookedAt ?? .distantPast))
+        }
+        for _ in 0..<8 {
+            await phone.look()
+            await mac.look()
+        }
+        service.writes = []
+        await phone.look()
+        await mac.look()
+        #expect(service.writes.isEmpty)
+        #expect(Set(tracks()).count == tracks().count)
+        let listed = Set(mac.list.map { String($0.split(separator: " ")[0]) })
+        #expect(listed.isSuperset(of: videos))
+        for index in 0..<11 { #expect(tracks().contains("w\(index)")) }
+    }
+
+    @Test func a14_aLookThatBreaksOffInTheSongsHasExchangedTheLists() async throws {
+        var broken = 0
+        for number in 0..<10 {
+            let service = MadeUpService(), clock = TestClock()
+            let phone = Device(service, clock), mac = Device(service, clock)
+            mac.play("c", 2)
+            await mac.look()
+            let ours = try #require(service.ours())
+            service.accounts["google-1"]?[ours.id]?.tracks.append(service.track(vid("c")))
+            phone.play("a", 5)
+            phone.play("b", 3)
+            service.requests = 0
+            service.writes = []
+            service.failing = (number, .network("down"))
+            await phone.look()
+            guard service.requests > number, service.writes.contains(where: { $0.contains(" text ") }) else { continue }
+            broken += 1
+            #expect(phone.sharing.status == .shared(devices: 2, checked: phone.store.shared.lookedAt ?? .distantPast), "request \(number)")
+            service.failing = nil
+            await mac.look()
+            #expect(mac.list == ["a 5", "b 3", "c 2"], "request \(number)")
+            await phone.look(2)
+            await mac.look()
+            #expect(tracks(in: service).sorted() == ["a", "b", "c"], "request \(number)")
+        }
+        // Adding and removing.
+        #expect(broken == 2)
+    }
+
+    @Test func a14_aTrackNoDeviceKnowsStays() async throws {
+        let (phone, mac) = await pair()
+        try change { $0.tracks.append(service.track(vid("hand"))) }
+        phone.store.keepOut(vid("b"))
+        for _ in 0..<3 {
+            await phone.look()
+            await mac.look()
+        }
+        #expect(tracks().sorted() == ["a", "c", "hand"])
     }
 
     // MARK: The rest of the shape
