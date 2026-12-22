@@ -99,163 +99,19 @@ final class PlayerExtras {
     }
 }
 
-/// The pulled-up panel over the player with "Up next", "Lyrics" and "Related".
-struct PanelHost: View {
-    @Environment(OverlayModel.self) private var model
-    @State private var drag: CGFloat = 0
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            if let tab = model.panel {
-                Color.black.opacity(0.35 * (1 - min(drag / 400, 1)))
-                    .ignoresSafeArea()
-                    .onTapGesture { model.setPanel(nil) }
-                    .transition(.opacity)
-                PanelSheet(tab: tab, onHeaderDrag: headerDrag)
-                    .offset(y: max(drag, 0))
-                    .transition(.move(edge: .bottom))
-            }
-        }
-        .onChange(of: model.panel) { _, panel in
-            if panel != nil { drag = 0 }
-        }
-    }
-
-    private var headerDrag: AnyGesture<Void> {
-        AnyGesture(
-            DragGesture(minimumDistance: 6, coordinateSpace: .global)
-                .onChanged { value in
-                    let dy = value.translation.height
-                    drag = dy >= 0 ? dy : -pow(-dy, 0.6)
-                }
-                .onEnded { value in
-                    if value.translation.height > 120 || value.predictedEndTranslation.height > 320 {
-                        model.setPanel(nil)
-                    } else {
-                        withAnimation(.spring(duration: 0.35, bounce: 0.2)) { drag = 0 }
-                    }
-                }
-                .map { _ in () })
-    }
-}
-
-private struct PanelSheet: View {
-    let tab: NowPlayingPanel
-    let onHeaderDrag: AnyGesture<Void>
-
-    @Environment(OverlayModel.self) private var model
-
-    var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 0) {
-                Capsule()
-                    .fill(Color.white.opacity(0.3))
-                    .frame(width: 36, height: 5)
-                    .padding(.top, 8)
-                    .padding(.bottom, 4)
-                    .accessibilityHidden(true)
-                PanelNowPlayingRow()
-                    .padding(.horizontal, BoomMetrics.margin)
-                    .padding(.vertical, 6)
-                tabs
-            }
-            .contentShape(Rectangle())
-            .gesture(onHeaderDrag)
-
-            Rectangle().fill(BoomColor.separator).frame(height: 1)
-
-            Group {
-                switch tab {
-                case .upNext: UpNextView()
-                case .lyrics: LyricsPanel()
-                case .related: RelatedPanel()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background {
-            UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16, style: .continuous)
-                .fill(BoomColor.surface)
-                .ignoresSafeArea(edges: .bottom)
-                .shadow(color: .black.opacity(0.4), radius: 20, y: -4)
-        }
-        .padding(.top, 8)
-    }
-
-    private var tabs: some View {
-        HStack(spacing: 0) {
-            ForEach(NowPlayingPanel.allCases, id: \.self) { item in
-                Button {
-                    model.setPanel(item)
-                } label: {
-                    Text(item.title)
-                        .font(.system(.footnote, weight: .bold))
-                        .kerning(0.6)
-                        .foregroundStyle(item == tab ? BoomColor.textPrimary : BoomColor.textTertiary)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .overlay(alignment: .bottom) {
-                            if item == tab {
-                                Capsule()
-                                    .fill(BoomColor.accent)
-                                    .frame(width: 44, height: 3)
-                                    .matchedGeometryEffect(id: "underline", in: underline)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(item == tab ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, BoomMetrics.margin)
-    }
-
-    @Namespace private var underline
-}
-
-/// The song and a play button at the top of the panel, so the player stays in reach while the panel covers it.
-private struct PanelNowPlayingRow: View {
-    @Environment(AppServices.self) private var services
-
-    var body: some View {
-        let player = services.player
-        HStack(spacing: 12) {
-            ArtworkView(player.current?.artwork ?? .empty, width: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(player.current?.title ?? "")
-                    .font(BoomFont.itemTitle)
-                    .foregroundStyle(BoomColor.textPrimary)
-                    .lineLimit(1)
-                Text(player.current?.artistLine ?? "")
-                    .font(BoomFont.itemSubtitle)
-                    .foregroundStyle(BoomColor.textSecondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            IconButton(
-                systemName: player.isPlayingOrAboutTo ? "pause.fill" : "play.fill",
-                label: player.isPlayingOrAboutTo ? "Pause" : "Play", size: 22
-            ) { player.togglePlayPause() }
-                .contentTransition(.symbolEffect(.replace))
-            IconButton(systemName: "forward.end.fill", label: "Next", size: 20) { player.next() }
-                .disabled(!player.hasNext)
-                .opacity(player.hasNext ? 1 : 0.4)
-        }
-    }
-}
-
 /// A centred message for an empty or failed tab.
 struct PanelMessage: View {
-    let systemImage: String
+    var systemImage: String?
     let text: String
     var retry: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: systemImage)
-                .font(.system(size: 36))
-                .foregroundStyle(BoomColor.textTertiary)
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 36))
+                    .foregroundStyle(BoomColor.textSecondary)
+            }
             Text(text)
                 .font(BoomFont.itemTitle)
                 .foregroundStyle(BoomColor.textSecondary)

@@ -2,7 +2,82 @@ import BoomDesign
 import BoomPlayer
 import SwiftUI
 
-/// A list of numbers SwiftUI can animate between (curve points, fader positions), so a preset glides into place.
+/// Where frequencies and decibels land on the graph, and back.
+struct GraphScale: Equatable {
+    let size: CGSize
+    /// The decibels shown above and below the zero line.
+    var range: Double = 6
+
+    static let ranges: [Double] = [6, 12, 18]
+    static let frequencyRange = LevelMeter.spectrumRange
+    /// 48 to the octave: enough for the narrowest notch.
+    static let frequencies: [Double] = (0..<480).map {
+        frequencyRange.lowerBound * pow(frequencyRange.upperBound / frequencyRange.lowerBound, Double($0) / 479)
+    }
+
+    /// The part the curve is drawn in: the decibels stand to its left, the frequencies under it.
+    var plot: CGRect {
+        CGRect(x: 34, y: 14, width: max(size.width - 34 - 14, 1), height: max(size.height - 14 - 26, 1))
+    }
+
+    func x(_ frequency: Double) -> CGFloat {
+        let range = Self.frequencyRange
+        return plot.minX + CGFloat(log(frequency / range.lowerBound) / log(range.upperBound / range.lowerBound)) * plot.width
+    }
+
+    func frequency(_ x: CGFloat) -> Double {
+        let range = Self.frequencyRange
+        let fraction = min(max(Double((x - plot.minX) / plot.width), 0), 1)
+        return range.lowerBound * pow(range.upperBound / range.lowerBound, fraction)
+    }
+
+    var pointsPerDecibel: CGFloat { plot.height / 2 / CGFloat(range) }
+
+    /// Just past the plot's edge at most, so what is beyond the scale runs along it.
+    func y(_ decibels: Double) -> CGFloat {
+        min(max(plot.midY - CGFloat(decibels) * pointsPerDecibel, plot.minY - 6), plot.maxY + 6)
+    }
+
+    func decibels(_ y: CGFloat) -> Double {
+        min(max(Double((plot.midY - y) / pointsPerDecibel), -range), range)
+    }
+
+    /// The spectrum fills the whole height: its floor at the bottom, full scale at the top.
+    func spectrumY(_ decibels: Float) -> CGFloat {
+        let floor = Double(LevelMeter.spectrumFloor)
+        let fraction = (min(max(Double(decibels), floor), 0) - floor) / -floor
+        return plot.maxY - CGFloat(fraction) * plot.height
+    }
+
+    /// The smallest scale that holds the curve and its knobs. `isEndless`: a cut or a notch takes the curve down without
+    /// end, so only what lies above zero and the knobs count.
+    static func range(holding curve: [Double], knobs: [Double], isEndless: Bool = false) -> Double {
+        let reach = max(
+            curve.max() ?? 0, isEndless ? 0 : -(curve.min() ?? 0), knobs.reduce(0) { max($0, abs($1)) })
+        // The curve swings a trace past its knobs: that alone is no reason for a larger scale.
+        return ranges.first { reach <= $0 + 0.25 } ?? ranges[ranges.count - 1]
+    }
+
+    func band(at x: CGFloat) -> Int {
+        EqualizerStore.bands.min { abs(self.x($0.frequency) - x) < abs(self.x($1.frequency) - x) }?.id ?? 0
+    }
+
+    /// Where a point's knob stands: at its own gain, or on the zero line when its kind has none.
+    func place(of point: EqualizerPoint) -> CGPoint {
+        CGPoint(x: x(point.frequency), y: y(point.kind.hasGain ? Double(point.gain) : 0))
+    }
+
+    /// The point under a press: the nearest one within reach.
+    func point(at place: CGPoint, among points: [EqualizerPoint], reach: CGFloat) -> EqualizerPoint? {
+        func distance(_ point: EqualizerPoint) -> CGFloat {
+            let knob = self.place(of: point)
+            return hypot(knob.x - place.x, knob.y - place.y)
+        }
+        return points.filter { distance($0) <= reach }.min { distance($0) < distance($1) }
+    }
+}
+
+/// A list of numbers SwiftUI can animate between, so a preset glides into place.
 struct AnimatableValues: VectorArithmetic {
     var values: [Double]
 
@@ -33,273 +108,292 @@ struct AnimatableValues: VectorArithmetic {
     }
 }
 
-/// Where frequencies and decibels land on the graph. The curve's scale is ±12 dB; the spectrum's is −90…0 dB.
-struct GraphScale {
-    static let minFrequency = LevelMeter.spectrumRange.lowerBound
-    static let maxFrequency = LevelMeter.spectrumRange.upperBound
-    static let range: Double = 12
-    /// 160 points evenly spaced on the log scale: smooth enough for the steepest shelf.
-    static let frequencies: [Double] = (0..<160).map {
-        minFrequency * pow(maxFrequency / minFrequency, Double($0) / 159)
-    }
-    /// The centre of each of the spectrum's bars.
-    static let spectrumFrequencies: [Double] = (0..<LevelMeter.spectrumBands).map {
-        minFrequency * pow(maxFrequency / minFrequency, (Double($0) + 0.5) / Double(LevelMeter.spectrumBands))
-    }
-    static let labelledFrequencies: [(Double, String)] = [
-        (50, "50"), (100, "100"), (200, "200"), (500, "500"), (1000, "1K"), (2000, "2K"), (5000, "5K"),
-        (10_000, "10K"),
-    ]
-    static let minorFrequencies: [Double] = [
-        30, 40, 60, 70, 80, 90, 300, 400, 600, 700, 800, 900, 3000, 4000, 6000, 7000, 8000, 9000, 20_000,
-    ]
+/// The graph's scale on its way from one range to the next, apart from the curve: a curve that follows a finger must
+/// not wait for it.
+struct GraphRange<Content: View>: View, @MainActor Animatable {
+    var range: Double
+    @ViewBuilder let content: (Double) -> Content
 
-    let size: CGSize
-    /// Room above +12 and below −12 so the line and the points are not cut off.
-    let padding: CGFloat = 10
-
-    func x(_ frequency: Double) -> CGFloat {
-        CGFloat(log(frequency / Self.minFrequency) / log(Self.maxFrequency / Self.minFrequency)) * size.width
+    var animatableData: Double {
+        get { range }
+        set { range = newValue }
     }
 
-    func y(_ decibels: Double) -> CGFloat {
-        let clamped = min(max(decibels, -Self.range - 0.8), Self.range + 0.8)
-        return size.height / 2 - CGFloat(clamped / Self.range) * (size.height / 2 - padding)
-    }
-
-    /// The spectrum fills the whole height: its floor at the bottom, full scale at the top.
-    func spectrumY(_ decibels: Float) -> CGFloat {
-        let floor = Double(LevelMeter.spectrumFloor)
-        let fraction = (min(max(Double(decibels), floor), 0) - floor) / -floor
-        return size.height - CGFloat(fraction) * size.height
-    }
+    var body: some View { content(range) }
 }
 
-/// The analyser: the live spectrum of what is playing, with the equaliser's response curve over it and the ten
-/// band points on the curve. The width the dB labels take matches the faders' scale below, so the two line up.
-struct SoundGraph: View {
-    /// The response at `GraphScale.frequencies`; all zero while the equaliser is off.
-    let curve: [Double]
-    /// The response at each band's centre.
-    let points: [Double]
-    let isEnabled: Bool
-    let isComparing: Bool
-    let meter: LevelMeter
-    /// The band a finger is on, highlighted on the curve.
+/// The lines behind the curve and the words on the two axes.
+struct GraphGrid: View {
+    let mode: EqualizerMode
+    /// The scale's end while it changes, and where it is going (which says what lines there are).
+    let range: Double
+    let target: Double
     let activeBand: Int?
 
-    static let height: CGFloat = 176
-    static let scaleWidth: CGFloat = 28
+    private static let frequencies: [(Double, String)] = [
+        (20, "20"), (50, "50"), (100, "100"), (200, "200"), (500, "500"), (1000, "1K"), (2000, "2K"), (5000, "5K"),
+        (10_000, "10K"), (20_000, "20K"),
+    ]
 
     var body: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 0) {
-                GraphDecibelScale()
-                    .frame(width: Self.scaleWidth)
-                ZStack {
-                    GraphGrid()
-                    SpectrumLayer(meter: meter)
-                    CurveLayer(
-                        curve: AnimatableValues(curve), points: AnimatableValues(points),
-                        isLive: isEnabled && !isComparing, activeBand: activeBand)
-                        .animation(.snappy(duration: 0.3), value: isEnabled)
+        Canvas { context, size in
+            let scale = GraphScale(size: size, range: range), plot = scale.plot
+            let step = target == 6 ? 3.0 : 6.0
+            for decibels in stride(from: -target, through: target, by: step) {
+                let y = scale.y(decibels)
+                var line = Path()
+                line.move(to: CGPoint(x: plot.minX, y: y))
+                line.addLine(to: CGPoint(x: plot.maxX, y: y))
+                context.stroke(line, with: .color(.white.opacity(decibels == 0 ? 0.22 : 0.07)), lineWidth: 1)
+                context.draw(
+                    label(decibels == 0 ? "0" : SoundText.whole(decibels)), at: CGPoint(x: plot.minX - 8, y: y), anchor: .trailing)
+            }
+            switch mode {
+            case .graphic:
+                for band in EqualizerStore.bands {
+                    let track = CGRect(x: scale.x(band.frequency) - 1.5, y: plot.minY, width: 3, height: plot.height)
+                    context.fill(Path(roundedRect: track, cornerRadius: 1.5), with: .color(.white.opacity(0.09)))
+                    context.draw(
+                        label(band.label, isStrong: band.id == activeBand),
+                        at: CGPoint(x: track.midX, y: plot.maxY + 16))
                 }
-                .clipShape(.rect(cornerRadius: 6))
-                .overlay(alignment: .topTrailing) { badge }
-            }
-            .frame(height: Self.height)
-            HStack(spacing: 0) {
-                Color.clear.frame(width: Self.scaleWidth)
-                GraphFrequencyAxis()
-            }
-            .frame(height: 12)
-        }
-        .accessibilityElement()
-        .accessibilityLabel("Frequency response and spectrum")
-        .accessibilityValue(isComparing ? "Original" : isEnabled ? "Equaliser on" : "Equaliser off")
-        .accessibilityIdentifier("sound.graph")
-    }
-
-    @ViewBuilder private var badge: some View {
-        if isComparing {
-            Label("ORIGINAL", systemImage: "ear")
-                .font(.caption2.weight(.heavy))
-                .foregroundStyle(BoomColor.onAccent)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(BoomColor.accent, in: Capsule())
-                .padding(8)
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-        } else if !isEnabled {
-            Text("OFF")
-                .font(.caption2.weight(.heavy))
-                .foregroundStyle(BoomColor.textSecondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(BoomColor.surfaceRaised, in: Capsule())
-                .padding(8)
-        }
-    }
-}
-
-private struct GraphDecibelScale: View {
-    var body: some View {
-        Canvas { context, size in
-            let scale = GraphScale(size: size)
-            for (decibels, label) in [(12.0, "+12"), (6, "+6"), (0, "0"), (-6, "−6"), (-12, "−12")] {
-                context.draw(
-                    Text(label).font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(decibels == 0 ? BoomColor.textSecondary : BoomColor.textTertiary),
-                    at: CGPoint(x: size.width - 5, y: scale.y(decibels)), anchor: .trailing)
+            case .parametric:
+                for (frequency, name) in Self.frequencies {
+                    let x = scale.x(frequency)
+                    var line = Path()
+                    line.move(to: CGPoint(x: x, y: plot.minY))
+                    line.addLine(to: CGPoint(x: x, y: plot.maxY))
+                    context.stroke(line, with: .color(.white.opacity(0.07)), lineWidth: 1)
+                    context.draw(label(name), at: CGPoint(x: x, y: plot.maxY + 16))
+                }
             }
         }
         .accessibilityHidden(true)
     }
-}
 
-private struct GraphGrid: View {
-    var body: some View {
-        Canvas { context, size in
-            let scale = GraphScale(size: size)
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color.white.opacity(0.035)))
-            var minor = Path()
-            for frequency in GraphScale.minorFrequencies {
-                minor.move(to: CGPoint(x: scale.x(frequency), y: 0))
-                minor.addLine(to: CGPoint(x: scale.x(frequency), y: size.height))
-            }
-            context.stroke(minor, with: .color(Color.white.opacity(0.04)), lineWidth: 1)
-            var major = Path()
-            for (frequency, _) in GraphScale.labelledFrequencies {
-                major.move(to: CGPoint(x: scale.x(frequency), y: 0))
-                major.addLine(to: CGPoint(x: scale.x(frequency), y: size.height))
-            }
-            for decibels in [-12.0, -6, 6, 12] {
-                major.move(to: CGPoint(x: 0, y: scale.y(decibels)))
-                major.addLine(to: CGPoint(x: size.width, y: scale.y(decibels)))
-            }
-            context.stroke(major, with: .color(Color.white.opacity(0.08)), lineWidth: 1)
-            var zero = Path()
-            zero.move(to: CGPoint(x: 0, y: scale.y(0)))
-            zero.addLine(to: CGPoint(x: size.width, y: scale.y(0)))
-            context.stroke(zero, with: .color(Color.white.opacity(0.22)), lineWidth: 1)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-private struct GraphFrequencyAxis: View {
-    var body: some View {
-        Canvas { context, size in
-            let scale = GraphScale(size: size)
-            for (frequency, label) in GraphScale.labelledFrequencies {
-                context.draw(
-                    Text(label).font(.system(size: 9, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(BoomColor.textTertiary),
-                    at: CGPoint(x: scale.x(frequency), y: size.height / 2))
-            }
-            context.draw(
-                Text("Hz").font(.system(size: 9, weight: .semibold)).foregroundStyle(BoomColor.textTertiary),
-                at: CGPoint(x: size.width - 1, y: size.height / 2), anchor: .trailing)
-        }
-        .accessibilityHidden(true)
+    private func label(_ text: String, isStrong: Bool = false) -> Text {
+        Text(text).font(.caption2.monospacedDigit().weight(isStrong ? .semibold : .regular))
+            .foregroundStyle(isStrong ? BoomColor.textPrimary : BoomColor.textSecondary)
     }
 }
 
 /// The live spectrum. The only part of the graph that reads the meter, so only it redraws thirty times a second.
-private struct SpectrumLayer: View {
+struct SpectrumLayer: View {
     let meter: LevelMeter
+
+    private static let frequencies: [Double] = (0..<LevelMeter.spectrumBands).map {
+        let range = LevelMeter.spectrumRange
+        return range.lowerBound * pow(range.upperBound / range.lowerBound, (Double($0) + 0.5) / Double(LevelMeter.spectrumBands))
+    }
 
     var body: some View {
         let bars = meter.spectrum
         Canvas { context, size in
-            guard bars.count == GraphScale.spectrumFrequencies.count, bars.contains(where: { $0 > LevelMeter.spectrumFloor + 1 })
-            else { return }
-            let scale = GraphScale(size: size)
-            let points = zip(GraphScale.spectrumFrequencies, bars).map { CGPoint(x: scale.x($0), y: scale.spectrumY($1)) }
-            var outline = Path()
-            outline.move(to: CGPoint(x: 0, y: points[0].y))
-            outline.addLine(to: points[0])
+            guard bars.count == Self.frequencies.count, bars.contains(where: { $0 > LevelMeter.spectrumFloor + 1 }) else { return }
+            let scale = GraphScale(size: size), plot = scale.plot
+            let points = zip(Self.frequencies, bars).map { CGPoint(x: scale.x($0), y: scale.spectrumY($1)) }
+            var area = Path()
+            area.move(to: CGPoint(x: plot.minX, y: plot.maxY))
+            area.addLine(to: CGPoint(x: plot.minX, y: points[0].y))
             // Through the midpoints between bars, with each bar as the control point: a smooth line, no overshoot.
             for index in 1..<points.count {
                 let middle = CGPoint(x: (points[index - 1].x + points[index].x) / 2, y: (points[index - 1].y + points[index].y) / 2)
-                outline.addQuadCurve(to: middle, control: points[index - 1])
+                area.addQuadCurve(to: middle, control: points[index - 1])
             }
-            outline.addLine(to: points[points.count - 1])
-            outline.addLine(to: CGPoint(x: size.width, y: points[points.count - 1].y))
-            var fill = outline
-            fill.addLine(to: CGPoint(x: size.width, y: size.height))
-            fill.addLine(to: CGPoint(x: 0, y: size.height))
-            fill.closeSubpath()
+            area.addLine(to: points[points.count - 1])
+            area.addLine(to: CGPoint(x: plot.maxX, y: points[points.count - 1].y))
+            area.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
+            area.closeSubpath()
             context.fill(
-                fill,
+                area,
                 with: .linearGradient(
-                    Gradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.03)]),
-                    startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: size.height)))
-            context.stroke(outline, with: .color(Color.white.opacity(0.32)), lineWidth: 1)
+                    Gradient(colors: [.white.opacity(0.22), .white.opacity(0.05)]),
+                    startPoint: CGPoint(x: 0, y: plot.minY), endPoint: CGPoint(x: 0, y: plot.maxY)))
         }
         .accessibilityHidden(true)
     }
 }
 
-private struct CurveLayer: View, @MainActor Animatable {
-    var curve: AnimatableValues
-    var points: AnimatableValues
-    let isLive: Bool
-    let activeBand: Int?
+extension SoundText {
+    /// What a listener hears around that frequency.
+    static func region(_ hertz: Double) -> String {
+        switch hertz {
+        case ..<45: DeviceText.title("Deep bass")
+        case ..<110: "Bass"
+        case ..<350: "Warmth"
+        case ..<1800: "Voice"
+        case ..<6000: "Clarity"
+        default: "Sparkle"
+        }
+    }
+}
 
-    var animatableData: AnimatablePair<AnimatableValues, AnimatableValues> {
-        get { AnimatablePair(curve, points) }
+/// Where the dots' names stand: beside their dot, clear of the other dots, the other names, the figures and the edge, and
+/// off the curve where there is room.
+enum DotNames {
+    /// The middle of each name, nil for one that fits nowhere. `first` chooses before the others do.
+    static func places(
+        dots: [CGPoint], sizes: [CGSize], radius: CGFloat, first: Int?, within bounds: CGRect, taken: [CGRect] = [],
+        curve: (CGFloat) -> CGFloat
+    ) -> [CGPoint?] {
+        var taken = taken + dots.map { CGRect(x: $0.x - radius, y: $0.y - radius, width: radius * 2, height: radius * 2) }
+        var places = [CGPoint?](repeating: nil, count: dots.count)
+        for index in dots.indices.sorted(by: { ($0 == first ? 0 : 1, dots[$0].x) < ($1 == first ? 0 : 1, dots[$1].x) }) {
+            let dot = dots[index], size = sizes[index]
+            let up = radius + 2 + size.height / 2, aside = radius + 4 + size.width / 2
+            let offsets: [(CGFloat, CGFloat)] = [
+                (0, -up), (0, up), (aside, 0), (-aside, 0), (aside * 0.7, -up), (-aside * 0.7, -up), (aside * 0.7, up), (-aside * 0.7, up),
+                (0, -up - size.height), (0, up + size.height), (0, -up - size.height * 2), (0, up + size.height * 2),
+            ]
+            var best: (cost: Int, frame: CGRect)?
+            for (order, offset) in offsets.enumerated() {
+                var frame = CGRect(
+                    x: dot.x + offset.0 - size.width / 2, y: dot.y + offset.1 - size.height / 2, width: size.width, height: size.height)
+                // At the edge a name slides along it.
+                frame.origin.x = min(max(frame.minX, bounds.minX), bounds.maxX - size.width)
+                guard bounds.contains(frame), !taken.contains(where: { $0.intersects(frame) }) else { continue }
+                let isCrossed = stride(from: frame.minX, through: frame.maxX, by: 4).contains { frame.minY - 1 < curve($0) && curve($0) < frame.maxY + 1 }
+                let cost = order + (isCrossed ? 12 : 0)
+                if cost < best?.cost ?? .max { best = (cost, frame) }
+            }
+            guard let best else { continue }
+            taken.append(best.frame.insetBy(dx: -3, dy: 0))
+            places[index] = CGPoint(x: best.frame.midX, y: best.frame.midY)
+        }
+        return places
+    }
+}
+
+/// The curve with its knobs: the ten faders' on their tracks, or the points with their names.
+struct CurveLayer: View, @MainActor Animatable {
+    /// What a knob says and how it looks; where it stands is animated, so that is kept apart.
+    struct Knob: Equatable {
+        enum Look { case plain, active, disabled }
+        var look = Look.plain
+        /// A point's name. A fader's knob has none.
+        var name: String?
+        /// What is shown over the knob while it moves.
+        var value: String?
+    }
+
+    /// The response at `GraphScale.frequencies`.
+    var curve: AnimatableValues
+    /// Each knob's place: octaves from 1 kHz, and decibels.
+    var octaves: AnimatableValues
+    var decibels: AnimatableValues
+    /// The chosen point's own part of the curve.
+    let share: [Double]?
+    let knobs: [Knob]
+    let range: Double
+    /// False: the sound passes as it was made, and all of this is grey.
+    let isLive: Bool
+
+    var animatableData: AnimatablePair<AnimatableValues, AnimatablePair<AnimatableValues, AnimatableValues>> {
+        get { AnimatablePair(curve, AnimatablePair(octaves, decibels)) }
         set {
             curve = newValue.first
-            points = newValue.second
+            octaves = newValue.second.first
+            decibels = newValue.second.second
         }
     }
 
     var body: some View {
         Canvas { context, size in
-            let scale = GraphScale(size: size)
-            let values = curve.values
-            guard values.count == GraphScale.frequencies.count else { return }
-            let tint = isLive ? BoomColor.accent : Color.white.opacity(0.4)
-            var line = Path()
-            for (index, frequency) in GraphScale.frequencies.enumerated() {
-                let point = CGPoint(x: scale.x(frequency), y: scale.y(values[index]))
-                index == 0 ? line.move(to: point) : line.addLine(to: point)
-            }
-            var fill = line
-            fill.addLine(to: CGPoint(x: size.width, y: scale.y(0)))
-            fill.addLine(to: CGPoint(x: 0, y: scale.y(0)))
-            fill.closeSubpath()
-            context.fill(
-                fill,
-                with: .linearGradient(
-                    Gradient(stops: [
-                        .init(color: tint.opacity(0.32), location: 0),
-                        .init(color: tint.opacity(0.03), location: 0.5),
-                        .init(color: tint.opacity(0.32), location: 1),
-                    ]),
-                    startPoint: CGPoint(x: 0, y: scale.y(12)), endPoint: CGPoint(x: 0, y: scale.y(-12))))
-            if isLive {
-                context.drawLayer { glow in
-                    glow.addFilter(.blur(radius: 4))
-                    glow.stroke(line, with: .color(tint.opacity(0.55)), lineWidth: 4)
+            let scale = GraphScale(size: size, range: range), plot = scale.plot
+            let tint = isLive ? BoomColor.accent : Color(white: 0.55)
+            let band = CGRect(x: plot.minX, y: plot.minY - 8, width: plot.width, height: plot.height + 16)
+            context.drawLayer { layer in
+                layer.clip(to: Path(band))
+                if let share, let line = line(share, on: scale) {
+                    layer.fill(closed(line, on: scale), with: .color(tint.opacity(0.16)))
+                    layer.stroke(line, with: .color(.white.opacity(0.45)), lineWidth: 1)
+                }
+                if let line = line(curve.values, on: scale) {
+                    layer.fill(closed(line, on: scale), with: .color(tint.opacity(0.14)))
+                    layer.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 }
             }
-            context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-
-            for (index, band) in EqualizerStore.bands.enumerated() where index < points.values.count {
-                let center = CGPoint(x: scale.x(band.frequency), y: scale.y(points.values[index]))
-                let isActive = index == activeBand
-                let radius: CGFloat = isActive ? 6 : 4
-                if isActive {
-                    let halo = Path(ellipseIn: CGRect(x: center.x - 13, y: center.y - 13, width: 26, height: 26))
-                    context.fill(halo, with: .color(tint.opacity(0.22)))
-                }
-                let dot = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-                context.fill(dot, with: .color(isActive ? tint : BoomColor.background))
-                context.stroke(dot, with: .color(tint), lineWidth: 2)
+            let count = min(knobs.count, octaves.values.count, decibels.values.count)
+            let places = (0..<count).map { CGPoint(x: scale.x(1000 * pow(2, octaves.values[$0])), y: scale.y(decibels.values[$0])) }
+            // The active one last, over its neighbours.
+            var figures: [CGRect] = []
+            for index in (0..<count).filter({ knobs[$0].look != .active }) + (0..<count).filter({ knobs[$0].look == .active }) {
+                if let figure = draw(knobs[index], at: places[index], in: &context) { figures.append(figure) }
             }
+            drawNames(of: Array(knobs.prefix(count)), at: places, clearOf: figures, on: scale, in: context)
         }
         .accessibilityHidden(true)
+    }
+
+    private func line(_ values: [Double], on scale: GraphScale) -> Path? {
+        guard values.count == GraphScale.frequencies.count else { return nil }
+        var line = Path()
+        line.addLines(zip(GraphScale.frequencies, values).map { CGPoint(x: scale.x($0), y: scale.y($1)) })
+        return line
+    }
+
+    private func closed(_ line: Path, on scale: GraphScale) -> Path {
+        var area = line
+        area.addLine(to: CGPoint(x: scale.plot.maxX, y: scale.plot.midY))
+        area.addLine(to: CGPoint(x: scale.plot.minX, y: scale.plot.midY))
+        area.closeSubpath()
+        return area
+    }
+
+    private static let dotRadius: CGFloat = 9
+
+    private func drawNames(
+        of knobs: [Knob], at places: [CGPoint], clearOf figures: [CGRect], on scale: GraphScale, in context: GraphicsContext
+    ) {
+        guard knobs.contains(where: { $0.name != nil }) else { return }
+        let words = knobs.map { knob in
+            context.resolve(
+                Text(knob.name ?? "").font(.caption2.weight(knob.look == .active ? .bold : .medium))
+                    .foregroundStyle(.white.opacity(knob.look == .active ? 1 : knob.look == .plain ? 0.85 : 0.5)))
+        }
+        let sizes = words.map { $0.measure(in: CGSize(width: 200, height: 40)) }
+        let plot = scale.plot, curve = curve.values
+        let middles = DotNames.places(
+            dots: places, sizes: sizes, radius: Self.dotRadius + 1, first: knobs.firstIndex { $0.look == .active },
+            within: CGRect(x: plot.minX + 2, y: 0, width: plot.width + 8, height: plot.maxY + 6), taken: figures
+        ) { x in
+            guard !curve.isEmpty else { return plot.midY }
+            let share = min(max((x - plot.minX) / plot.width, 0), 1)
+            return scale.y(curve[Int(share * CGFloat(curve.count - 1))])
+        }
+        var context = context
+        context.addFilter(.shadow(color: .black.opacity(0.8), radius: 2))
+        for (word, middle) in zip(words, middles) { if let middle { context.draw(word, at: middle) } }
+    }
+
+    /// The place its figures take, if it shows any.
+    private func draw(_ knob: Knob, at center: CGPoint, in context: inout GraphicsContext) -> CGRect? {
+        let radius: CGFloat = knob.name == nil ? (knob.look == .active ? 10 : 8) : Self.dotRadius
+        let circle = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        if knob.name != nil {
+            let isActive = knob.look == .active
+            let tint = isLive && knob.look != .disabled ? BoomColor.accent : Color(white: 0.55)
+            context.fill(circle, with: .color(isActive ? tint : Color(white: 0.13)))
+            context.stroke(circle, with: .color(isActive ? .white : tint), lineWidth: isActive ? 2 : 1.5)
+        } else {
+            context.drawLayer { layer in
+                layer.addFilter(.shadow(color: .black.opacity(0.45), radius: 2, y: 1))
+                layer.fill(circle, with: .color(isLive ? .white : Color(white: 0.7)))
+            }
+        }
+        guard let value = knob.value else { return nil }
+        // Over the knob, or under it when it stands at the top.
+        let above = center.y - radius - 12
+        let text = context.resolve(
+            Text(value).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(.white))
+        let size = text.measure(in: CGSize(width: 200, height: 40))
+        let bounds = context.clipBoundingRect
+        let x = min(max(center.x, bounds.minX + size.width / 2 + 6), bounds.maxX - size.width / 2 - 6)
+        let place = CGPoint(x: x, y: above - size.height / 2 < 0 ? center.y + radius + 12 : above)
+        let plate = CGRect(
+            x: place.x - size.width / 2 - 6, y: place.y - size.height / 2 - 2, width: size.width + 12, height: size.height + 4)
+        context.fill(Path(roundedRect: plate, cornerRadius: 6), with: .color(Color(white: 0.2)))
+        context.draw(text, at: place)
+        return plate
     }
 }

@@ -54,12 +54,8 @@ public actor ImagePipeline {
         if let running = inFlight[url] { return try await running.value }
         let task = Task<PlatformImage, Error> { [session] in
             let (data, _) = try await session.data(from: url)
-            guard let decoded = PlatformImage(data: data) else { throw URLError(.cannotDecodeContentData) }
-            #if canImport(UIKit)
-            return await decoded.byPreparingForDisplay() ?? decoded
-            #else
+            guard let decoded = await Self.decoded(data) else { throw URLError(.cannotDecodeContentData) }
             return decoded
-            #endif
         }
         inFlight[url] = task
         defer { inFlight[url] = nil }
@@ -71,6 +67,21 @@ public actor ImagePipeline {
         #endif
         memory.setObject(image, forKey: url as NSURL, cost: cost)
         return image
+    }
+
+    /// The picture ready to draw, its pixels already unpacked: a picture that still has to be unpacked does so on the
+    /// main thread, in the frame that first shows it, which is the middle of a scroll. Not on the actor either, so one
+    /// large picture does not hold up the others.
+    private nonisolated static func decoded(_ data: Data) async -> PlatformImage? {
+        #if canImport(UIKit)
+        guard let image = PlatformImage(data: data) else { return nil }
+        return await image.byPreparingForDisplay() ?? image
+        #else
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, options) else { return PlatformImage(data: data) }
+        return PlatformImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        #endif
     }
 
     /// The picture's overall colour, darkened so white text reads on it. For the player's background.

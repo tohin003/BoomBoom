@@ -48,6 +48,37 @@ public enum WindowSelfCheck {
         check("sidebar playlists: a failed read after a switch of account leaves none of the earlier account's",
               playlists.items.isEmpty, "\(playlists.items.count) shown")
 
+        // Folded headings come back over a relaunch, which reads the same words.
+        var folds = SidebarFolds()
+        folds.set(.playlists, expanded: false)
+        folds.set(.library, expanded: false)
+        folds.set(.library, expanded: true)
+        let relaunched = SidebarFolds(rawValue: folds.rawValue)
+        check("sidebar folds: a folded heading stays folded, an opened one open",
+              !relaunched.isExpanded(.playlists) && relaunched.isExpanded(.library), folds.rawValue)
+        check("sidebar folds: nothing stored leaves both open",
+              SidebarFolds(rawValue: "").isExpanded(.library) && SidebarFolds(rawValue: "").isExpanded(.playlists))
+
+        // A playlist's menu, and Delete from it.
+        check("sidebar menu: Liked Music can be played, not edited or deleted",
+              SidebarPlaylistAction.offered(for: "LM") == [.play, .shuffle, .playNext, .addToQueue])
+        check("sidebar menu: one's own playlist can be edited and deleted",
+              SidebarPlaylistAction.offered(for: "PL1") == [.play, .shuffle, .playNext, .addToQueue, .edit, .delete])
+        let api = PreviewMusicAPI(delays: false)
+        await playlists.load(api: api, signedIn: true, account: 3)
+        let before = playlists.items
+        if let first = before.first {
+            let refusing = PreviewMusicAPI(
+                delays: false, signedIn: true, failsBrowsing: false, delayOverride: nil,
+                failOverride: { call, _ in call == "deletePlaylist" })
+            let why = await playlists.delete(first, api: refusing)
+            check("sidebar menu: a refused delete puts the playlist back and says why",
+                  playlists.items == before && why != nil, "\(playlists.items.count) of \(before.count)")
+            let none = await playlists.delete(first, api: api)
+            check("sidebar menu: delete takes the playlist out of the list",
+                  none == nil && !playlists.items.contains(first), none ?? "still listed")
+        }
+
         // The first page is made afresh for another section or ⌘R, and Home keeps one model per making: the split
         // view's second making of the page as the window opens asks for nothing again.
         let router = WindowRouter(start: .tab(.home))

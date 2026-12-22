@@ -30,6 +30,7 @@ public struct ChipBar<Item: Hashable>: View {
         }
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
+        .sensoryFeedback(.selection, trigger: selection)
         #if os(macOS)
         .modifier(EdgeFade())
         .pagedByArrows()
@@ -75,6 +76,26 @@ private struct EdgeFade: ViewModifier {
 }
 #endif
 
+/// Grey pills in a `ChipBar`'s place while its pills are on their way.
+public struct ChipBarPlaceholder: View {
+    public init() {}
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            ForEach([88, 70, 92, 72, 100], id: \.self) { (width: CGFloat) in
+                SkeletonBox(width: width, height: BoomMetrics.chipHeight, radius: BoomMetrics.chipHeight / 2)
+            }
+        }
+        .padding(.horizontal, BoomMetrics.margin)
+        .frame(height: BoomMetrics.minimumTarget)
+        // Any width the page offers, asking for none.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .shimmering()
+        .accessibilityHidden(true)
+    }
+}
+
 /// One filter pill.
 public struct ChipPill: View {
     private let title: String
@@ -97,11 +118,11 @@ public struct ChipPill: View {
                 .frame(minHeight: BoomMetrics.chipHeight)
                 .background(
                     isSelected ? BoomColor.chipSelected : BoomColor.chip,
-                    in: RoundedRectangle(cornerRadius: 8))
+                    in: Capsule())
                 .frame(minHeight: BoomMetrics.minimumTarget)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressButtonStyle())
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .accessibilityIdentifier("chip")
     }

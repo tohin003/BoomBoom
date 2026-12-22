@@ -13,28 +13,17 @@ extension View {
         #endif
     }
 
-    /// The navigation bar's big title.
-    func largeTitle() -> some View {
+    /// The bar of a tab's first page: its large title and the account in one row. The Mac's first pages open with their
+    /// title themselves (`pageTitle`), and its sidebar has the account.
+    func tabRootBar(_ title: String) -> some View {
         #if os(iOS)
-        navigationBarTitleDisplayMode(.large)
-        #else
-        self
-        #endif
-    }
-
-    /// The navigation bar's background, once it shows.
-    func navigationBarBackground(_ color: Color) -> some View {
-        #if os(iOS)
-        toolbarBackground(color, for: .navigationBar)
-        #else
-        self
-        #endif
-    }
-
-    /// Hides the navigation bar of a screen that draws its own top bar.
-    func hidesNavigationBar() -> some View {
-        #if os(iOS)
-        toolbar(.hidden, for: .navigationBar)
+        navigationTitle(title)
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { AccountButton() }
+                    .sharedBackgroundVisibility(.hidden)
+            }
         #else
         self
         #endif

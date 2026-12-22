@@ -35,6 +35,7 @@ public enum BoomFont {
     public static let shelfTitle = Font.system(.title2, design: .default, weight: .bold)
     public static let strapline = Font.system(.footnote, design: .default, weight: .regular)
     public static let itemTitle = Font.system(.body, design: .default, weight: .regular)
+    public static let cardTitle = Font.system(.body, design: .default, weight: .regular)
     public static let itemSubtitle = Font.system(.callout, design: .default, weight: .regular)
     public static let button = Font.system(.body, design: .default, weight: .semibold)
     #else
@@ -42,10 +43,12 @@ public enum BoomFont {
     public static let pageTitle = Font.system(.title, design: .default, weight: .bold)
     /// Shelf headers ("Quick picks").
     public static let shelfTitle = Font.system(.title2, design: .default, weight: .bold)
-    /// The small capitals line above a shelf header.
+    /// The small line above a shelf header.
     public static let strapline = Font.system(.footnote, design: .default, weight: .regular)
-    /// A row's or card's first line.
-    public static let itemTitle = Font.system(.body, design: .default, weight: .medium)
+    /// A row's first line.
+    public static let itemTitle = Font.system(.body, design: .default, weight: .regular)
+    /// A card's first line.
+    public static let cardTitle = Font.system(.subheadline, design: .default, weight: .regular)
     /// A row's or card's second line.
     public static let itemSubtitle = Font.system(.subheadline, design: .default, weight: .regular)
     public static let button = Font.system(.subheadline, design: .default, weight: .semibold)
@@ -60,36 +63,36 @@ public enum BoomMetrics {
     // A Mac window is read from closer, with a pointer: denser lists, smaller covers in rows, controls of the Mac's
     // own heights. Top picks and the full Now Playing set their own, larger sizes.
     public static let margin: CGFloat = 20
-    public static let coverRadius: CGFloat = 4
+    public static let coverRadius: CGFloat = 6
     public static let cardRadius: CGFloat = 8
     public static let rowCover: CGFloat = 40
+    public static let rowHeight: CGFloat = 48
     public static let cardCover: CGFloat = 160
     public static let rowSpacing: CGFloat = 10
     public static let shelfSpacing: CGFloat = 28
-    public static let miniPlayerHeight: CGFloat = 64
-    public static let tabBarHeight: CGFloat = 56
     public static let minimumTarget: CGFloat = 28
     public static let pillHeight: CGFloat = 28
     public static let compactPillHeight: CGFloat = 24
     public static let chipHeight: CGFloat = 28
     public static let iconButton: CGFloat = 32
     #else
-    /// The gap between the screen's edge and content.
-    public static let margin: CGFloat = 16
+    /// The gap between the screen's edge and content: the system's own, so content lines up with its titles.
+    public static let margin: CGFloat = MainActor.assumeIsolated {
+        let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
+        return (scene?.screen.bounds.width ?? 402) < 414 ? 16 : 20
+    }
     /// Corner radius of covers.
-    public static let coverRadius: CGFloat = 4
+    public static let coverRadius: CGFloat = 6
     /// Corner radius of cards, sheets' inner boxes and large covers.
-    public static let cardRadius: CGFloat = 8
+    public static let cardRadius: CGFloat = 10
     /// A row's cover.
-    public static let rowCover: CGFloat = 56
+    public static let rowCover: CGFloat = 48
+    /// The least height of a row.
+    public static let rowHeight: CGFloat = 60
     /// A carousel card's cover.
     public static let cardCover: CGFloat = 160
     public static let rowSpacing: CGFloat = 12
-    public static let shelfSpacing: CGFloat = 28
-    /// The mini player bar's height. The frame leaves this much room above the tab bar while a song is loaded.
-    public static let miniPlayerHeight: CGFloat = 64
-    /// The tab bar's height above the home indicator.
-    public static let tabBarHeight: CGFloat = 56
+    public static let shelfSpacing: CGFloat = 32
     /// The least a tappable thing may measure.
     public static let minimumTarget: CGFloat = 44
     /// A pill button's height ("Play", "Shuffle", "Retry"), and the small header variant's ("More").

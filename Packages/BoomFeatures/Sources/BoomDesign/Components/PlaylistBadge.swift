@@ -1,17 +1,19 @@
 import BoomPlayer
 import SwiftUI
 
-/// The small sign that a song is already in one of the listener's own playlists. Sits where `DownloadBadge` sits, the
-/// same size, but is a list glyph in plain grey: the download mark is a yellow circle. Nothing when the song is not in
-/// a playlist.
+/// The small sign that a song is already in one of the listener's own playlists. Sits where `DownloadBadge` sits, in the
+/// same size and grey. Nothing when the song is not in a playlist.
 public struct PlaylistBadge: View {
     private let isSaved: Bool
-    private let size: CGFloat
+    private let baseSize: CGFloat
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     public init(_ isSaved: Bool, size: CGFloat = 13) {
         self.isSaved = isSaved
-        self.size = size
+        baseSize = size
     }
+
+    private var size: CGFloat { baseSize * min(scale, 1.6) }
 
     public var body: some View {
         if isSaved {

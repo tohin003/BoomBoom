@@ -12,50 +12,103 @@ extension View {
     }
 }
 
+#if os(macOS)
+import AppKit
+
 extension View {
-    /// On the Mac, a page's content takes no pointer while it scrolls and for 50 ms after: each row's
-    /// and card's hover tracking otherwise ran again on every frame of a scroll, for every one on screen. Put it on
-    /// the content inside the scroll view. Nothing on the iPhone.
-    public func restsPointerWhileScrolling() -> some View {
-        #if os(macOS)
-        modifier(PointerRest())
-        #else
-        self
-        #endif
+    /// `onHover` for everything on a page. While a page or a shelf scrolls, what passes under the resting pointer is
+    /// not told: each card and row lit up and went out again as it passed, and those frames came late. What lies under
+    /// the pointer when the scroll has stopped is told then; leaving is always told at once.
+    public func onPointerOver(_ action: @escaping @MainActor (Bool) -> Void) -> some View {
+        modifier(PointerOver(action: action))
     }
 }
 
-#if os(macOS)
-private struct PointerRest: ViewModifier {
-    /// When the content last moved, kept outside SwiftUI's state: it changes on every frame of a scroll.
-    private final class LastMove {
-        var at: TimeInterval = 0
-    }
-
-    /// How long the content must stay still before it takes the pointer again: three frames at 60 Hz, so a frame late
-    /// in a scroll does not count as a stop, and well under the 80 ms or more between a tap that stops a glide and its
-    /// click (a rest of 0.12 s lost those clicks).
-    private static let rest: TimeInterval = 0.05
-
-    @State private var isMoving = false
-    @State private var lastMove = LastMove()
+private struct PointerOver: ViewModifier {
+    let action: @MainActor (Bool) -> Void
+    @State private var ticket = ScrollRest.Ticket()
 
     func body(content: Content) -> some View {
-        content
-            .allowsHitTesting(!isMoving)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { _ in
-                lastMove.at = ProcessInfo.processInfo.systemUptime
-                if !isMoving { isMoving = true }
+        // It must watch from before the first scroll: made in the middle of one, it would take the page to be at rest.
+        let rest = ScrollRest.shared
+        content.onHover { isOver in
+            if isOver {
+                rest.atRest(ticket) { action(true) }
+            } else {
+                rest.forget(ticket)
+                action(false)
             }
-            .task(id: isMoving) {
-                guard isMoving else { return }
-                while !Task.isCancelled {
-                    let still = ProcessInfo.processInfo.systemUptime - lastMove.at
-                    if still >= Self.rest { break }
-                    try? await Task.sleep(for: .seconds(Self.rest - still))
-                }
-                if !Task.isCancelled { isMoving = false }
-            }
+        }
+    }
+}
+
+/// Returns once no page or shelf scrolls: at once while nothing moves.
+@MainActor
+public func scrollingToEnd() async {
+    let ticket = ScrollRest.Ticket()
+    await withCheckedContinuation { done in ScrollRest.shared.atRest(ticket) { done.resume() } }
+}
+
+/// Knows whether a hand (or its glide) is moving one of the app's scroll views, and keeps what waits for the end of it.
+@MainActor
+final class ScrollRest {
+    /// Who waits: one for each view that asks.
+    final class Ticket: Sendable {}
+
+    static let shared = ScrollRest(center: .default, pause: .milliseconds(120))
+
+    private struct Moving {
+        weak var scroll: NSScrollView?
+    }
+
+    /// How long nothing must have moved. A hand that flicks again catches the glide first, which ends that scroll for
+    /// an instant: marks drawn then made the next flick start late.
+    private let pause: Duration
+    private var moving: [ObjectIdentifier: Moving] = [:]
+    private var lastEnd: ContinuousClock.Instant?
+    private var waiting: [ObjectIdentifier: @MainActor () -> Void] = [:]
+    /// Looks again until nobody waits any more.
+    private var watch: Task<Void, Never>?
+
+    init(center: NotificationCenter, pause: Duration) {
+        self.pause = pause
+        center.addObserver(self, selector: #selector(began), name: NSScrollView.willStartLiveScrollNotification, object: nil)
+        center.addObserver(self, selector: #selector(ended), name: NSScrollView.didEndLiveScrollNotification, object: nil)
+    }
+
+    /// Runs the action now, or once nothing has scrolled for a moment.
+    func atRest(_ ticket: Ticket, do action: @escaping @MainActor () -> Void) {
+        guard !isAtRest else { return action() }
+        waiting[ObjectIdentifier(ticket)] = action
+        guard watch == nil else { return }
+        watch = Task {
+            repeat { try? await Task.sleep(for: pause / 2) } while !waiting.isEmpty && !isAtRest
+            watch = nil
+            let actions = waiting.values
+            waiting = [:]
+            for action in actions { action() }
+        }
+    }
+
+    func forget(_ ticket: Ticket) {
+        waiting[ObjectIdentifier(ticket)] = nil
+    }
+
+    private var isAtRest: Bool {
+        // A page closed in the middle of its scroll never says that it ended.
+        moving = moving.filter { $0.value.scroll?.window != nil }
+        return moving.isEmpty && lastEnd.map { .now - $0 >= pause } ?? true
+    }
+
+    @objc private func began(_ note: Notification) {
+        guard let scroll = note.object as? NSScrollView else { return }
+        moving[ObjectIdentifier(scroll)] = Moving(scroll: scroll)
+    }
+
+    @objc private func ended(_ note: Notification) {
+        guard let scroll = note.object as? NSScrollView else { return }
+        moving[ObjectIdentifier(scroll)] = nil
+        lastEnd = .now
     }
 }
 
@@ -73,7 +126,7 @@ private struct HoverHighlight: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-            .onHover { isHovered = $0 }
+            .onPointerOver { isHovered = $0 }
     }
 }
 #endif

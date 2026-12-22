@@ -72,6 +72,8 @@ private struct OnScreenReader: NSViewRepresentable {
             observers = []
             opened = nil
             if let window {
+                // Now and then macOS stores a picture of the window for the next launch: seconds of work. The app never uses it.
+                window.disableSnapshotRestoration()
                 let center = NotificationCenter.default
                 for (name, object) in [
                     (NSWindow.didChangeOcclusionStateNotification, window as AnyObject),

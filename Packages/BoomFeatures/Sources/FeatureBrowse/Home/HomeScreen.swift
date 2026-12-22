@@ -3,7 +3,7 @@ import BoomModels
 import BoomPlayer
 import SwiftUI
 
-/// Home: the brand bar, the mood chips, then the shelves.
+/// Home: the mood chips, Top picks, Recently played, then the feed's shelves.
 struct HomeScreen: View {
     @Environment(AppServices.self) private var services
     @Environment(\.tabReselect) private var reselect
@@ -26,7 +26,8 @@ struct HomeScreen: View {
                     LazyVStack { moreRow }
                 }
                 .padding(.bottom, 24)
-                .restsPointerWhileScrolling()
+                .pageTitle("Home")
+                .id("top")
                 #else
                 LazyVStack(alignment: .leading, spacing: 0) {
                     page(proxy)
@@ -40,13 +41,8 @@ struct HomeScreen: View {
                 withAnimation { proxy.scrollTo("top", anchor: .top) }
             }
         }
-        #if os(iOS)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            TopBar().background(BoomColor.background)
-        }
-        #endif
         .background(BoomColor.background.ignoresSafeArea())
-        .hidesNavigationBar()
+        .tabRootBar("Home")
         .task(id: services.session.revision) {
             model.sync(revision: services.session.revision, api: services.api)
         }
@@ -54,7 +50,9 @@ struct HomeScreen: View {
 
     @ViewBuilder
     private func page(_ proxy: ScrollViewProxy) -> some View {
+        #if os(iOS)
         Color.clear.frame(height: 0).id("top")
+        #endif
         if !model.chips.isEmpty {
             ChipBar(model.chips, selection: model.selectedChip.flatMap { selected in
                 model.chips.first { $0.title == selected.title }
@@ -63,21 +61,18 @@ struct HomeScreen: View {
                 withAnimation { proxy.scrollTo("top", anchor: .top) }
             }
             .padding(.vertical, 4)
+        } else if model.state == .loading {
+            ChipBarPlaceholder()
+                .padding(.vertical, 4)
         }
-        #if os(macOS)
-        // The Mac opens on Top picks, then Recently played, which keeps its place before the first play.
         TopPicksSection(feed: model.state) { model.loadMore(api: services.api) }
-            .padding(.top, 16)
-        RecentlyPlayedSection(shelf: recentlyPlayed)
-            .padding(.top, BoomMetrics.shelfSpacing)
-        #else
-        // From the phone's own counts: there while the feed loads or fails, and above its shelves. A tap
-        // plays that song with the service's recommendations, as a song tapped anywhere else does.
+            .padding(.top, BoomMetrics.shelfSpacing / 2)
+        // From the device's own counts: there while the feed loads or fails, and above its shelves. A tap plays that
+        // song with the service's recommendations, as a song tapped anywhere else does.
         if let recent = recentlyPlayed {
             ShelfView(recent)
-                .padding(.top, 16)
+                .padding(.top, BoomMetrics.shelfSpacing)
         }
-        #endif
         content
     }
 
@@ -87,21 +82,15 @@ struct HomeScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        #if os(macOS)
-        let hasRecent = true
-        #else
-        let hasRecent = recentlyPlayed != nil
-        #endif
         switch model.state {
         case .loading:
-            LoadingView(.shelves).padding(.top, hasRecent ? BoomMetrics.shelfSpacing : 16)
+            LoadingView(.shelves).padding(.top, BoomMetrics.shelfSpacing)
         case .failed(let message):
             PageErrorView(message) { model.retry(api: services.api) }
         case .loaded(let feed):
-            let shelves = feed.content
-            ForEach(shelves) { shelf in
+            ForEach(feed.content) { shelf in
                 ShelfView(shelf)
-                    .padding(.top, BoomMetrics.shelfSpacing - (shelf.id == shelves.first?.id && !hasRecent ? 12 : 0))
+                    .padding(.top, BoomMetrics.shelfSpacing)
             }
         }
     }

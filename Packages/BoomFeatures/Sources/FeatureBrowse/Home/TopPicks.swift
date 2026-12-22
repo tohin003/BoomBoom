@@ -3,7 +3,7 @@ import BoomModels
 import BoomPlayer
 import SwiftUI
 
-/// One card of the Mac Home's "Top picks".
+/// One card of Home's "Top picks".
 struct TopPick: Identifiable, Equatable {
     enum Content: Equatable {
         /// The listener's own most played songs (the first few, for the cover): opens My Top 100.
@@ -49,8 +49,7 @@ enum TopPicks {
     }
 }
 
-#if os(macOS)
-/// The Mac Home's opening row: large cards chosen by `TopPicks`. The feed's first part often holds only two or three
+/// Home's opening row: large cards chosen by `TopPicks`. The feed's first part often holds only two or three
 /// shelves, so while the row is short it asks for the next part, as scrolling to the end would. Until the cards come,
 /// grey cards of the same size hold their places; if the feed fails, only the listener's own card stays, and with no
 /// plays the row is left out (the error below says why).
@@ -101,7 +100,7 @@ struct TopPicksSection: View {
 }
 
 /// One Top picks card: a click does what a click on that item does anywhere else; the listener's own card opens
-/// My Top 100. Hovering shows Play.
+/// My Top 100.
 private struct TopPickCard: View {
     let pick: TopPick
     let width: CGFloat
@@ -123,18 +122,21 @@ private struct TopPickCard: View {
             }
             .buttonStyle(CardButtonStyle())
             .accessibilityHint("Opens \(ListeningShelves.topTitle)")
-            .hoverPlay(isHovered: $isHovered, side: width, title: ListeningShelves.topTitle) { playTop() }
+            .playsUnderPointer(isHovered: $isHovered, side: width, title: ListeningShelves.topTitle) { playTop() }
         case .item(let item):
             Button {
                 actions.tap(item)
             } label: {
-                card(title: item.title, subtitle: item.subtitle, tint: item.artwork) {
+                card(
+                    title: item.title, subtitle: item.subtitle, tint: item.artwork,
+                    isPlaying: services.player.isPlayingFrom(item)
+                ) {
                     ArtworkView(item.artwork, width: width, height: width, cornerRadius: 0)
                 }
             }
             .buttonStyle(CardButtonStyle())
             .accessibilityHint(item.song == nil ? "Opens" : "Plays")
-            .hoverPlay(isHovered: $isHovered, side: width, title: item.title) {
+            .playsUnderPointer(isHovered: $isHovered, side: width, title: item.title) {
                 if item.song != nil { actions.tap(item) } else { actions.play(item) }
             }
             .itemContextMenu(item, likeOverride: $likeOverride)
@@ -142,11 +144,11 @@ private struct TopPickCard: View {
     }
 
     private func card(
-        title: String, subtitle: String, tint: Artwork, @ViewBuilder cover: () -> some View
+        title: String, subtitle: String, tint: Artwork, isPlaying: Bool = false, @ViewBuilder cover: () -> some View
     ) -> some View {
         TallCard(
             caption: pick.caption, title: title, subtitle: subtitle, tint: tint, width: width, isHovered: isHovered,
-            cover: cover)
+            isPlaying: isPlaying, cover: cover)
             .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
     }
@@ -189,36 +191,19 @@ private struct MostPlayedCover: View {
 }
 
 private extension View {
-    /// The card's hover: Play over the cover's lower corner, and the same Play for VoiceOver as a named action.
-    func hoverPlay(isHovered: Binding<Bool>, side: CGFloat, title: String, play: @escaping () -> Void) -> some View {
+    /// Play over the card's cover while the Mac's pointer is on it, and the same Play for VoiceOver as a named action.
+    func playsUnderPointer(isHovered: Binding<Bool>, side: CGFloat, title: String, play: @escaping () -> Void) -> some View {
+        #if os(macOS)
         overlay(alignment: .topLeading) {
             if isHovered.wrappedValue {
                 CoverPlayButton(title: title, action: play)
                     .frame(width: side, height: TallCardLayout.coverTop + side, alignment: .bottomLeading)
             }
         }
-        .onHover { isHovered.wrappedValue = $0 }
+        .onPointerOver { isHovered.wrappedValue = $0 }
         .accessibilityAction(named: "Play", play)
+        #else
+        accessibilityAction(named: "Play", play)
+        #endif
     }
 }
-
-/// "Recently played" on the Mac: the listener's latest songs, or, before the first play, a quiet line saying they
-/// will show up here (the iPhone leaves the shelf out instead).
-struct RecentlyPlayedSection: View {
-    let shelf: Shelf?
-
-    var body: some View {
-        if let shelf {
-            ShelfView(shelf)
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                ShelfHeader(title: DeviceText.title("Recently played"))
-                Text("The songs you play will show up here.")
-                    .font(BoomFont.itemSubtitle)
-                    .foregroundStyle(BoomColor.textSecondary)
-                    .padding(.horizontal, BoomMetrics.margin)
-            }
-        }
-    }
-}
-#endif

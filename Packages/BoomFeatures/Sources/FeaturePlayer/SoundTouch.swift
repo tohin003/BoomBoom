@@ -5,49 +5,23 @@ import UIKit
 import AppKit
 #endif
 
-// The sound screen's controls sit inside a scroll view inside a sheet, where three things want the same finger: the
-// control, the scroll view and the sheet's pull-to-dismiss. SwiftUI gestures cannot say who wins reliably there, so
-// the controls take their touches through a UIKit recognizer that makes the scroll view and the sheet wait for it.
+// The graph sits in a sheet that is pulled down by the same finger that moves a fader down. SwiftUI gestures cannot say
+// reliably who wins there, so the graph takes its touches through a UIKit recognizer that owns the finger at once.
 
 /// What a finger did on a `TouchSurface`, in the surface's own coordinates.
 enum FingerEvent {
-    /// The control owns the finger from here: at touch-down (`.immediate`), or once a drag turned out sideways
-    /// (`.horizontal`, with the point where the finger first came down).
     case began(CGPoint)
     case moved(CGPoint)
     case ended(CGPoint)
-    /// The system took the touch away (a call, Control Center).
+    /// The system took the touch away (a call, Control Center), or a second finger made it a pinch.
     case cancelled
-    /// `.horizontal` only: the finger came down and lifted without moving.
-    case tapped(CGPoint)
 }
 
 #if os(iOS)
-/// One finger, tracked for a sound control.
+/// One finger, tracked from the moment it comes down: nothing behind the graph scrolls or moves meanwhile.
 final class FingerRecognizer: UIGestureRecognizer {
-    enum Mode {
-        /// Takes every touch at once: nothing behind it scrolls or moves while the finger is down (the band faders,
-        /// the "Original" button).
-        case immediate
-        /// Takes a drag only when it starts sideways; a vertical one is left to the scroll view (horizontal sliders).
-        case horizontal
-    }
-
-    var mode: Mode
     var onEvent: @MainActor (FingerEvent) -> Void = { _ in }
-
     private weak var finger: UITouch?
-    private var start: CGPoint = .zero
-    private var startTime: TimeInterval = 0
-    /// How far a finger travels before a `.horizontal` surface decides whose drag it is: about UIKit's own slop.
-    private let slop: CGFloat = 8
-
-    init(mode: Mode) {
-        self.mode = mode
-        super.init(target: nil, action: nil)
-        cancelsTouchesInView = false
-        delaysTouchesBegan = false
-    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         guard finger == nil, let touch = touches.first else {
@@ -55,63 +29,26 @@ final class FingerRecognizer: UIGestureRecognizer {
             return
         }
         finger = touch
-        start = touch.location(in: view)
-        startTime = touch.timestamp
-        if mode == .immediate {
-            state = .began
-            onEvent(.began(start))
-        }
+        state = .began
+        onEvent(.began(touch.location(in: view)))
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let finger, touches.contains(finger) else { return }
-        let point = finger.location(in: view)
-        switch state {
-        case .possible:
-            let dx = point.x - start.x, dy = point.y - start.y
-            guard hypot(dx, dy) >= slop else { return }
-            if abs(dx) > abs(dy) {
-                state = .began
-                onEvent(.began(start))
-                onEvent(.moved(point))
-            } else {
-                self.finger = nil
-                state = .failed
-            }
-        case .began, .changed:
-            state = .changed
-            onEvent(.moved(point))
-        default:
-            break
-        }
+        state = .changed
+        onEvent(.moved(finger.location(in: view)))
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let finger, touches.contains(finger) else { return }
-        let point = finger.location(in: view)
-        switch state {
-        case .possible:
-            if finger.timestamp - startTime < 0.5 { onEvent(.tapped(point)) }
-            self.finger = nil
-            state = .failed
-        case .began, .changed:
-            self.finger = nil
-            state = .ended
-            onEvent(.ended(point))
-        default:
-            break
-        }
+        state = .ended
+        onEvent(.ended(finger.location(in: view)))
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let finger, touches.contains(finger) else { return }
-        switch state {
-        case .began, .changed:
-            state = .cancelled
-            onEvent(.cancelled)
-        default:
-            state = .failed
-        }
+        state = .cancelled
+        onEvent(.cancelled)
     }
 
     override func reset() {
@@ -119,47 +56,41 @@ final class FingerRecognizer: UIGestureRecognizer {
         finger = nil
     }
 
-    /// A sideways slider makes the scroll view's and the sheet's pans (both ancestors) wait until it gives the finger
-    /// up. Only pans: SwiftUI's own tap handling also lives on an ancestor, and making it wait cost the next tap on
-    /// any other control. An `.immediate` surface needs none of this: it owns the finger from touch-down.
-    override func shouldBeRequiredToFail(by other: UIGestureRecognizer) -> Bool {
-        guard mode == .horizontal, other !== self, other is UIPanGestureRecognizer,
-              let mine = view, let theirs = other.view else { return false }
-        return mine !== theirs && mine.isDescendant(of: theirs)
-    }
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { !(other is PinchRecognizer) }
 }
 
-/// UIKit's own double tap, for the sliders: two quick taps that do not move.
-final class DoubleTapRecognizer: UITapGestureRecognizer {
-    var onDoubleTap: @MainActor () -> Void = {}
+final class PinchRecognizer: UIPinchGestureRecognizer {
+    var onSharpen: @MainActor (Double) -> Void = { _ in }
+    var onStart: @MainActor () -> Void = {}
 
     init() {
         super.init(target: nil, action: nil)
-        numberOfTapsRequired = 2
-        cancelsTouchesInView = false
-        addTarget(self, action: #selector(fire))
+        addTarget(self, action: #selector(pinched))
     }
 
-    @objc private func fire() {
-        if state == .ended { onDoubleTap() }
+    @objc private func pinched() {
+        if state == .began { onStart() }
+        // Fingers apart make the bell wider.
+        if state == .changed, scale > 0 { onSharpen(1 / Double(scale)) }
+        scale = 1
     }
+
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { !(other is FingerRecognizer) }
 }
 
-/// A clear surface that reports a finger's moves. Lay it over a control's drawing; give the control its accessibility
+/// A clear surface that reports a finger's moves and pinches. Lay it over the drawing; give the drawing its accessibility
 /// separately (the surface is hidden from VoiceOver).
 struct TouchSurface: UIViewRepresentable {
-    let mode: FingerRecognizer.Mode
-    var onDoubleTap: (@MainActor () -> Void)?
+    let onSharpen: @MainActor (Double) -> Void
     let onEvent: @MainActor (FingerEvent) -> Void
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .clear
-        view.isMultipleTouchEnabled = false
-        view.isAccessibilityElement = false
+        view.isMultipleTouchEnabled = true
         view.accessibilityElementsHidden = true
-        view.addGestureRecognizer(FingerRecognizer(mode: mode))
-        if onDoubleTap != nil { view.addGestureRecognizer(DoubleTapRecognizer()) }
+        view.addGestureRecognizer(FingerRecognizer(target: nil, action: nil))
+        view.addGestureRecognizer(PinchRecognizer())
         updateUIView(view, context: context)
         return view
     }
@@ -167,10 +98,10 @@ struct TouchSurface: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {
         for recognizer in view.gestureRecognizers ?? [] {
             if let finger = recognizer as? FingerRecognizer {
-                finger.mode = mode
                 finger.onEvent = onEvent
-            } else if let double = recognizer as? DoubleTapRecognizer, let onDoubleTap {
-                double.onDoubleTap = onDoubleTap
+            } else if let pinch = recognizer as? PinchRecognizer {
+                pinch.onSharpen = onSharpen
+                pinch.onStart = { onEvent(.cancelled) }
             }
         }
     }
@@ -198,16 +129,10 @@ enum SoundHaptics {
 }
 
 #elseif os(macOS)
-/// The Mac's pointer on the same controls: the press is the finger coming down, the drag its moves, the release its
-/// lifting. A mouse drag never scrolls, so both modes own the pointer from the press; a double click is the double tap.
+/// The Mac's pointer on the graph: the press is the finger coming down, the drag its moves, the release its lifting. A
+/// scroll or a pinch on the trackpad changes the sharpness.
 struct TouchSurface: NSViewRepresentable {
-    enum Mode {
-        case immediate
-        case horizontal
-    }
-
-    let mode: Mode
-    var onDoubleTap: (@MainActor () -> Void)?
+    let onSharpen: @MainActor (Double) -> Void
     let onEvent: @MainActor (FingerEvent) -> Void
 
     func makeNSView(context: Context) -> PointerView {
@@ -218,45 +143,39 @@ struct TouchSurface: NSViewRepresentable {
 
     func updateNSView(_ view: PointerView, context: Context) {
         view.onEvent = onEvent
-        view.onDoubleTap = onDoubleTap
+        view.onSharpen = onSharpen
     }
 
     final class PointerView: NSView {
         var onEvent: @MainActor (FingerEvent) -> Void = { _ in }
-        var onDoubleTap: (@MainActor () -> Void)?
-        private var isDown = false
+        var onSharpen: @MainActor (Double) -> Void = { _ in }
 
         override var isFlipped: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func isAccessibilityElement() -> Bool { false }
 
-        override func mouseDown(with event: NSEvent) {
-            if event.clickCount == 2, let onDoubleTap { onDoubleTap() }
-            isDown = true
-            onEvent(.began(point(of: event)))
+        override func mouseDown(with event: NSEvent) { onEvent(.began(point(of: event))) }
+        override func mouseDragged(with event: NSEvent) { onEvent(.moved(point(of: event))) }
+        override func mouseUp(with event: NSEvent) { onEvent(.ended(point(of: event))) }
+
+        override func scrollWheel(with event: NSEvent) {
+            let lines = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / 10 : event.scrollingDeltaY
+            if lines != 0 { onSharpen(exp(Double(lines) * 0.08)) }
         }
 
-        override func mouseDragged(with event: NSEvent) {
-            guard isDown else { return }
-            onEvent(.moved(point(of: event)))
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            guard isDown else { return }
-            isDown = false
-            onEvent(.ended(point(of: event)))
-        }
+        override func magnify(with event: NSEvent) { onSharpen(1 / max(1 + Double(event.magnification), 0.2)) }
 
         private func point(of event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
     }
 }
 
-/// The Mac has no haptics for these controls.
+/// The trackpad's tap as a slider meets its resting value or an end. Buttons and strokes stay quiet: the trackpad
+/// already answers a click.
 @MainActor
 enum SoundHaptics {
     static func prepare() {}
-    static func detent() {}
-    static func limit() {}
+    static func detent() { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+    static func limit() { detent() }
     static func tick() {}
 }
 #endif

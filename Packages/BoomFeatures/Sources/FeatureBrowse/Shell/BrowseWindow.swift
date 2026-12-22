@@ -1,4 +1,5 @@
 #if os(macOS)
+import AppKit
 import BoomDesign
 import BoomModels
 import BoomPlayer
@@ -22,18 +23,6 @@ enum WindowSection: Hashable {
         default: String(describing: self)
         }
     }
-
-    /// The toolbar's title over a section's first page, for the pages that have no heading of their own. The others
-    /// name themselves, and so do the pages pushed on top: the toolbar shows a page's name once its heading has
-    /// scrolled away, so the name never shows twice.
-    var title: String? {
-        switch self {
-        case .home: "Home"
-        case .explore: "Explore"
-        case .library(let section): section.title
-        case .downloads, .topSongs, .history, .playlist, .search: nil
-        }
-    }
 }
 
 /// The Mac window's navigation: the section the sidebar shows and the one stack of pages over it.
@@ -52,7 +41,7 @@ final class WindowRouter {
         case .tab(.home), .settings: section = .home; path = []
         case .tab(.explore): section = .explore; path = []
         case .tab(.library): section = .library(.playlists); path = []
-        case .search: section = .search; path = []
+        case .search, .tab(.search): section = .search; path = []
         case .page(let endpoint): section = .home; path = [.page(endpoint)]
         case .charts: section = .explore; path = [.charts]
         case .moods: section = .explore; path = [.moods]
@@ -124,11 +113,179 @@ enum SidebarState: Equatable {
     var columns: NavigationSplitViewVisibility { self == .shown ? .all : .detailOnly }
 }
 
+/// How far the app's full Now Playing covers the window. Changed only by `next(_:)`.
+public enum WindowCover: Equatable, Sendable {
+    /// The pages are in use (Now Playing may still be sliding away over them).
+    case none
+    /// Sliding up: the pages are still drawn around it, and already out of reach.
+    case rising
+    /// Over every pixel: nothing behind it is drawn.
+    case full
+
+    public enum Event: Sendable {
+        case asked(open: Bool)
+        /// Now Playing has finished sliding up.
+        case arrived
+    }
+
+    public func next(_ event: Event) -> WindowCover {
+        switch (self, event) {
+        case (.none, .asked(open: true)): .rising
+        case (.rising, .arrived): .full
+        case (_, .asked(open: false)): .none
+        case (.rising, .asked), (.full, .asked), (.none, .arrived), (.full, .arrived): self
+        }
+    }
+}
+
+/// The side panel's place at the window's right edge.
+enum SidePanelRoom {
+    /// The gap between the floating panel and the window's edges, as the system leaves round the sidebar.
+    static let margin: CGFloat = 8
+    static let widths: ClosedRange<CGFloat> = 280...420
+    /// From this width the sidebar and the panel both fit beside the pages.
+    static let forBoth: CGFloat = 1100
+    /// What the pages keep, as long as the panel can give way.
+    static let pagesLeast: CGFloat = 400
+
+    /// The panel's width for the one the listener chose, in a window `window` wide with `sidebar` of it taken.
+    static func width(chosen: CGFloat, window: CGFloat, sidebar: CGFloat) -> CGFloat {
+        let most = window - sidebar - margin - pagesLeast
+        return max(min(chosen, widths.upperBound, most), widths.lowerBound)
+    }
+}
+
+/// Takes the size it is offered and asks for none: an unspecified size is answered with zero. What the pages' column
+/// shows sits in it, so no page can give the window a least size, which AppKit answered by widening the window, or by
+/// aborting the app when the layout never settled.
+struct AsksForNothing: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+    }
+}
+
+/// What SwiftUI cannot tell the split view it sits in:
+/// - `isHidden` hides it whole. SwiftUI only makes a covered view transparent and disables it: its lists still took the
+///   keyboard with Tab, and each column still drew its background in the title bar. A hidden view does neither, and
+///   keeps its pages as they are.
+/// - The sidebar folds and comes back at its holding priority, which is below what keeps a window's size, so its room
+///   comes from the pages. Any other way AppKit widens the window, "prefer resizing siblings" included.
+private struct SplitViewRules: NSViewRepresentable {
+    let isHidden: Bool
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.hidesSplit = isHidden
+        probe.apply()
+    }
+
+    final class Probe: NSView {
+        var hidesSplit = false
+        private let backgrounds = TitlebarBackgrounds()
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else { return backgrounds.apply(covered: false, in: nil) }
+            // AppKit makes and moves the title bar's views later than the cover changes.
+            for name in [NSWindow.didUpdateNotification, NSWindow.didEnterFullScreenNotification,
+                         NSWindow.didExitFullScreenNotification] {
+                center.addObserver(self, selector: #selector(windowChanged), name: name, object: window)
+            }
+            apply()
+        }
+
+        func apply() {
+            applyToTitlebar()
+            guard let split = sequence(first: superview, next: \.?.superview).lazy.compactMap({ $0 as? NSSplitView }).first
+            else { return }
+            split.isHidden = hidesSplit
+            (split.delegate as? NSSplitViewController)?.splitViewItems.first?.collapseBehavior =
+                .useConstraints
+        }
+
+        @objc private func windowChanged() {
+            if hidesSplit { applyToTitlebar() }
+        }
+
+        private func applyToTitlebar() {
+            backgrounds.apply(covered: hidesSplit,
+                              in: window?.standardWindowButton(.closeButton)?.superview?.superview)
+        }
+    }
+}
+
+/// The dark bands AppKit draws behind a split view's title bar. In full screen it moves them out of the split view, so
+/// hiding that leaves them over the cover when the strip slides down.
+@MainActor
+final class TitlebarBackgrounds {
+    /// The ones hidden here, and only those, are shown again.
+    private let hidden = NSHashTable<NSView>.weakObjects()
+
+    func apply(covered: Bool, in container: NSView?) {
+        guard covered else {
+            for view in hidden.allObjects { view.isHidden = false }
+            return hidden.removeAllObjects()
+        }
+        // Known by class name only: a macOS that renames it just brings the band back.
+        for view in container?.subviews ?? [] where view.className == "NSTitlebarBackgroundView" && !view.isHidden {
+            view.isHidden = true
+            hidden.add(view)
+        }
+    }
+}
+
+/// Keeps the toolbar's buttons off the side panel, which runs up beside them: an empty accessory at the title bar's
+/// right end, as wide as the panel. (An empty toolbar item would not do: a page's own items come after it.)
+private struct ToolbarRoom: NSViewRepresentable {
+    let width: CGFloat
+
+    func makeNSView(context: Context) -> Holder { Holder() }
+
+    func updateNSView(_ holder: Holder, context: Context) {
+        holder.width = width
+        holder.apply()
+    }
+
+    final class Holder: NSView {
+        var width: CGFloat = 0
+        private let room = NSTitlebarAccessoryViewController()
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        func apply() {
+            guard let window, width > 0 else { return room.removeFromParent() }
+            if room.parent == nil {
+                room.layoutAttribute = .trailing
+                room.view = Clear()
+                room.view.frame.size = NSSize(width: width, height: 1)
+                window.addTitlebarAccessoryViewController(room)
+            }
+            if room.view.frame.width != width { room.view.setFrameSize(NSSize(width: width, height: room.view.frame.height)) }
+        }
+    }
+
+    /// Lets the pointer through to the panel.
+    private final class Clear: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 /// What the app's menus can ask of the window in front (see `BrowseCommands`).
 struct WindowActions {
     var canGoBack: Bool
     var back: @MainActor () -> Void
-    var reload: @MainActor () -> Void
+    /// Nil while Now Playing covers the pages.
+    var reload: (@MainActor () -> Void)?
     var search: @MainActor () -> Void
     /// Nil while signed out: a playlist needs an account.
     var newPlaylist: (@MainActor () -> Void)?
@@ -139,17 +296,20 @@ extension FocusedValues {
 }
 
 /// The Mac app's window: a sidebar (search, Home, Explore, the library, the listener's playlists, the account) and
-/// one navigation stack beside it, with the player floating over the bottom of the pages.
+/// one navigation stack beside it, with the player floating over the bottom of the pages and the app's side panel at
+/// their right.
 ///
 /// Like `BrowseShell`, it reads the `boomNavigator` the app set and hands its pages a copy whose `open` pushes onto
 /// the stack; the other actions (equaliser, save to playlist, sign-in) pass through untouched.
-public struct BrowseWindow<PlayerBar: View>: View {
+public struct BrowseWindow<PlayerBar: View, SidePanel: View>: View {
     private let start: BrowseStart
     private let willOpen: (@MainActor () -> Void)?
-    private let isCrowded: Bool
-    private let isCovered: Bool
+    private let isPanelOpen: Bool
+    private let cover: WindowCover
     private let playerBar: () -> PlayerBar
-    @Binding private var request: BrowseEndpoint?
+    private let sidePanel: () -> SidePanel
+    /// Not a binding of the window's own: see `OpensRequests`.
+    private let request: () -> Binding<BrowseEndpoint?>
 
     @Environment(AppServices.self) private var services
     @Environment(\.boomNavigator) private var incoming
@@ -161,8 +321,12 @@ public struct BrowseWindow<PlayerBar: View>: View {
     @State private var isMakingPlaylist = false
     @State private var barHeight: CGFloat = 0
     @State private var sidebar = SidebarState.shown
-    /// The sidebar's width, which the player bar over the pages keeps clear of.
-    @State private var sidebarWidth: CGFloat = 0
+    /// Where the pages begin, right of the sidebar: the player bar over them begins there too. Measured on the pages:
+    /// the sidebar's own width still said its least after it had folded and come back wider.
+    @State private var pagesStart: CGFloat = 0
+    @State private var windowWidth: CGFloat = 0
+    /// The side panel's width as the listener last dragged it.
+    @AppStorage("sidePanelWidth") private var chosenPanelWidth = 330.0
     @FocusState private var isSearchFocused: Bool
     /// Says when an album or playlist could not be collected for downloading, or was cut at the song limit.
     private var collector: DownloadCollector { DownloadCollector.shared }
@@ -174,25 +338,30 @@ public struct BrowseWindow<PlayerBar: View>: View {
     ///   - start: The section or page shown first.
     ///   - request: A page asked for from outside the window (another window, the menu bar): the window opens it
     ///     and sets this back to nil.
-    ///   - willOpen: Called before `navigator.open` pushes a page, so the app can close a player that covers it.
-    ///   - isCrowded: True while something beside the window (the app's side panel) leaves the pages too little
-    ///     room: the sidebar hides, and comes back when it turns false unless the listener hid it meanwhile. The
-    ///     sidebar's button still shows it.
-    ///   - isCovered: True while the app's full Now Playing lies over the whole window: the toolbar keeps only the
-    ///     window's own buttons, so no page title, sidebar button or Back shows over it.
+    ///   - willOpen: Called before `navigator.open` pushes a page or ⌘F goes to the search field, so the app can
+    ///     close a player that covers them.
+    ///   - isPanelOpen: Shows `sidePanel` at the window's right. In a window too narrow for both, the sidebar hides
+    ///     meanwhile, and comes back with the panel's closing unless the listener hid it. Its button still shows it.
+    ///   - cover: How far the app's full Now Playing, laid over this view, covers it. From the first moment the
+    ///     search field gives up the keyboard, nothing here can be reached, and the toolbar keeps only the window's
+    ///     own buttons; once it is full, nothing here is drawn.
     ///   - playerBar: Always drawn, floating over the bottom of the pages; it draws its own glass, and its own look
     ///     for when nothing is loaded. The pages keep their last rows clear of whatever height it takes.
+    ///   - sidePanel: The side panel's content, below the toolbar (which takes the clicks on its own height), on glass
+    ///     of its own that runs up beside it, as the sidebar's does. It takes its width from the pages, never from
+    ///     the window, and the listener drags its left edge.
     public init(
         start: BrowseStart = .tab(.home), request: Binding<BrowseEndpoint?> = .constant(nil),
-        willOpen: (@MainActor () -> Void)? = nil, isCrowded: Bool = false, isCovered: Bool = false,
-        @ViewBuilder playerBar: @escaping () -> PlayerBar
+        willOpen: (@MainActor () -> Void)? = nil, isPanelOpen: Bool = false, cover: WindowCover = .none,
+        @ViewBuilder playerBar: @escaping () -> PlayerBar, @ViewBuilder sidePanel: @escaping () -> SidePanel
     ) {
         self.start = start
-        _request = request
+        self.request = { request }
         self.willOpen = willOpen
-        self.isCrowded = isCrowded
-        self.isCovered = isCovered
+        self.isPanelOpen = isPanelOpen
+        self.cover = cover
         self.playerBar = playerBar
+        self.sidePanel = sidePanel
         _router = State(initialValue: WindowRouter(start: start))
     }
 
@@ -203,18 +372,34 @@ public struct BrowseWindow<PlayerBar: View>: View {
                 // The split view opens the column at its own narrow default otherwise (144 points), cutting the
                 // section names and the account.
                 .frame(minWidth: 220, idealWidth: 230)
-                .onGeometryChange(for: CGFloat.self, of: \.size.width) { sidebarWidth = $0 }
                 .toolbar(removing: isCovered ? .sidebarToggle : nil)
         } detail: {
-            detail
+            AsksForNothing { detail }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { pagesStart = $0 }
+                .background { ToolbarRoom(width: isCovered ? 0 : panelRoom) }
+                .background { SplitViewRules(isHidden: cover == .full) }
                 .toolbar(removing: isCovered ? .title : nil)
         }
         // Over the whole split view, beside the sidebar: inside the pages' column, a pushed page is drawn over
         // anything laid over the stack, and the bar was hidden on every page but the first.
         .overlay(alignment: .bottomTrailing) {
             floatingBar
-                .padding(.leading, sidebar == .shown ? sidebarWidth : 0)
+                .padding(.leading, shownSidebarWidth)
+                .padding(.trailing, panelRoom)
+                .animation(Self.panelSlide, value: isPanelOpen)
         }
+        .overlay(alignment: .trailing) {
+            // Slides over the pages, which have already taken their new width: laying a page out again on every
+            // frame of the slide held the frames up.
+            ZStack(alignment: .trailing) {
+                if isPanelOpen, cover != .full {
+                    floatingPanel
+                        .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(Self.panelSlide, value: isPanelOpen)
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { windowWidth = $0 }
         .onChange(of: isCrowded, initial: true) { _, crowded in
             withAnimation { sidebar = sidebar.next(.crowded(crowded)) }
         }
@@ -229,6 +414,9 @@ public struct BrowseWindow<PlayerBar: View>: View {
         .onChange(of: isSearchFocused) { _, isFocused in
             if isFocused { router.show(.search) }
         }
+        .disabled(isCovered)
+        .accessibilityHidden(isCovered)
+        .opacity(cover == .full ? 0 : 1)
         .environment(\.boomNavigator, navigator)
         .focusedSceneValue(\.browseWindow, actions)
         .task {
@@ -245,10 +433,12 @@ public struct BrowseWindow<PlayerBar: View>: View {
             await playlists.load(
                 api: services.api, signedIn: services.session.isSignedIn, account: services.session.revision)
         }
-        .onChange(of: request, initial: true) { _, wanted in
-            guard let wanted else { return }
-            request = nil
-            navigator.open(wanted)
+        .modifier(OpensRequests(request: request(), open: navigator.open))
+        .onChange(of: DownloadsRequest.shared.isWanted, initial: true) { _, wanted in
+            guard wanted else { return }
+            DownloadsRequest.shared.isWanted = false
+            willOpen?()
+            router.show(.downloads)
         }
         .sheet(isPresented: $isMakingPlaylist) {
             NewPlaylistSheet { id in
@@ -273,19 +463,67 @@ public struct BrowseWindow<PlayerBar: View>: View {
         .preferredColorScheme(.dark)
     }
 
+    // MARK: Room
+
+    private var isCovered: Bool { cover != .none }
+
+    /// Before the window has a width there is nothing to fold the sidebar for.
+    private var isCrowded: Bool { isPanelOpen && windowWidth > 0 && windowWidth < SidePanelRoom.forBoth }
+
+    private var shownSidebarWidth: CGFloat { sidebar == .shown ? pagesStart : 0 }
+
+    private var panelWidth: CGFloat {
+        SidePanelRoom.width(chosen: chosenPanelWidth, window: windowWidth, sidebar: shownSidebarWidth)
+    }
+
+    /// What the side panel takes from the pages and the player bar.
+    private var panelRoom: CGFloat { isPanelOpen ? panelWidth + SidePanelRoom.margin : 0 }
+
+    private static var panelSlide: Animation { .spring(duration: 0.35, bounce: 0) }
+
+    private var floatingPanel: some View {
+        sidePanel()
+            .frame(width: panelWidth)
+            .overlay(alignment: .leading) { panelEdge }
+            .padding([.bottom, .trailing], SidePanelRoom.margin)
+    }
+
+    /// The panel's left edge, which the pointer drags.
+    private var panelEdge: some View {
+        Color.clear
+            .frame(width: 10)
+            .contentShape(Rectangle())
+            .pointerStyle(.columnResize)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { drag in
+                choosePanelWidth(windowWidth - SidePanelRoom.margin - drag.location.x)
+            })
+            .offset(x: -5)
+            .accessibilityElement()
+            .accessibilityLabel("Side panel width")
+            .accessibilityValue("\(Int(panelWidth)) points")
+            .accessibilityAdjustableAction { direction in
+                choosePanelWidth(panelWidth + (direction == .increment ? 20 : -20))
+            }
+    }
+
+    private func choosePanelWidth(_ width: CGFloat) {
+        chosenPanelWidth = min(max(width, SidePanelRoom.widths.lowerBound), SidePanelRoom.widths.upperBound)
+    }
+
     // MARK: The pages
 
     private var detail: some View {
         NavigationStack(path: router.pathBinding) {
             root
                 .id(RootIdentity(key: router.section.rootKey, version: router.rootVersion))
-                .modifier(SectionTitle(title: router.section.title))
                 .reservesShellBars()
+                .padding(.trailing, panelRoom)
                 .pageControls()
                 .navigationDestination(for: BrowseRoute.self) { route in
                     RouteScreen(route: route)
                         .id(router.reloads[route, default: 0])
                         .reservesShellBars()
+                        .padding(.trailing, panelRoom)
                         .pageControls()
                         .navigationBarBackButtonHidden(isCovered)
                 }
@@ -329,10 +567,10 @@ public struct BrowseWindow<PlayerBar: View>: View {
     }
 
     /// The split view's columns, from `sidebar`. The split view writes here only for the sidebar's button and menu
-    /// item; a write that changes nothing is not a press.
+    /// item; a write that changes nothing is not a press, and under Now Playing neither does anything.
     private var columns: Binding<NavigationSplitViewVisibility> {
         Binding(get: { sidebar.columns }, set: { new in
-            guard new != sidebar.columns else { return }
+            guard new != sidebar.columns, !isCovered else { return }
             sidebar = sidebar.next(.button(show: new != .detailOnly))
         })
     }
@@ -363,12 +601,16 @@ public struct BrowseWindow<PlayerBar: View>: View {
     private var actions: WindowActions {
         let router = router
         let isMakingPlaylist = $isMakingPlaylist
+        let reload: @MainActor () -> Void = { router.reload() }
         let newPlaylist: (@MainActor () -> Void)? = { isMakingPlaylist.wrappedValue = true }
         return WindowActions(
-            canGoBack: !router.path.isEmpty,
+            canGoBack: !router.path.isEmpty && !isCovered,
             back: { router.back() },
-            reload: { router.reload() },
-            search: { isSearchFocused = true },
+            reload: isCovered ? nil : reload,
+            search: {
+                willOpen?()
+                isSearchFocused = true
+            },
             newPlaylist: services.session.isSignedIn ? newPlaylist : nil)
     }
 }
@@ -383,12 +625,19 @@ extension View {
     }
 }
 
-/// The toolbar's title for a first page that does not name itself.
-private struct SectionTitle: ViewModifier {
-    let title: String?
+/// Opens the pages asked for from outside the window. Apart from the window's own view, because SwiftUI counts a
+/// binding into an observable object as changed on every update: held by the window, it made the window and its page
+/// again for each row that scrolled into view, 10 to 20 ms each time.
+private struct OpensRequests: ViewModifier {
+    @Binding var request: BrowseEndpoint?
+    let open: @MainActor (BrowseEndpoint) -> Void
 
     func body(content: Content) -> some View {
-        if let title { content.navigationTitle(title) } else { content }
+        content.onChange(of: request, initial: true) { _, wanted in
+            guard let wanted else { return }
+            request = nil
+            open(wanted)
+        }
     }
 }
 
@@ -447,6 +696,23 @@ final class SidebarPlaylists {
 
     var items: [PlaylistItem] { shown.items }
 
+    /// Takes the playlist out of the list at once and asks for its deletion; a refusal puts it back and returns why.
+    func delete(_ playlist: PlaylistItem, api: any MusicAPI) async -> String? {
+        let account = shown.account
+        guard let index = shown.items.firstIndex(of: playlist) else { return nil }
+        shown.items.remove(at: index)
+        do {
+            try await api.deletePlaylist(id: playlist.id)
+            return nil
+        } catch {
+            // Not into another account's list, should the listener have switched meanwhile.
+            if account == shown.account, !shown.items.contains(playlist) {
+                shown.items.insert(playlist, at: min(index, shown.items.count))
+            }
+            return userMessage(for: error) + " The playlist is still in your library."
+        }
+    }
+
     /// - Parameter account: The session's `revision`. A new one drops the earlier account's playlists at once, so a
     ///   read that fails shows none rather than theirs.
     func load(api: any MusicAPI, signedIn: Bool, account: Int) async {
@@ -469,11 +735,23 @@ private struct WindowSidebar: View {
     let onNewPlaylist: () -> Void
 
     @Environment(AppServices.self) private var services
+    @Environment(\.boomNavigator) private var navigator
+    @AppStorage("sidebar.folded") private var folds = SidebarFolds()
+    @State private var isOverPlaylistsHeading = false
+    @State private var editing: PlaylistItem?
+    @State private var deleting: PlaylistItem?
+    @State private var refusal: String?
+
+    private static let likedMusic = PlaylistItem(id: "LM", title: "Liked Music")
 
     private var selection: Binding<WindowSection?> {
         Binding(get: { router.section == .search ? nil : router.section }, set: { new in
             if let new { router.show(new) }
         })
+    }
+
+    private func isExpanded(_ heading: SidebarFolds.Heading) -> Binding<Bool> {
+        Binding(get: { folds.isExpanded(heading) }, set: { folds.set(heading, expanded: $0) })
     }
 
     var body: some View {
@@ -482,19 +760,19 @@ private struct WindowSidebar: View {
                 row("Home", "house", .home)
                 row("Explore", "safari", .explore)
             }
-            Section("Library") {
+            Section("Library", isExpanded: isExpanded(.library)) {
                 ForEach(LibrarySection.allCases, id: \.self) { section in
-                    row(section.title, symbol(section), .library(section))
+                    row(section.title, section.symbol, .library(section))
                 }
                 row("Downloads", "arrow.down.circle", .downloads)
                 row(ListeningShelves.topTitle, "chart.bar", .topSongs)
                 row("History", "clock.arrow.circlepath", .history)
             }
             if services.session.isSignedIn {
-                Section {
-                    row("Liked Music", "hand.thumbsup", .playlist("LM"))
+                Section(isExpanded: isExpanded(.playlists)) {
+                    playlistRow(Self.likedMusic, symbol: "hand.thumbsup")
                     ForEach(playlists.items) { playlist in
-                        row(playlist.title, "music.note.list", .playlist(playlist.id))
+                        playlistRow(playlist)
                     }
                 } header: {
                     HStack {
@@ -504,14 +782,40 @@ private struct WindowSidebar: View {
                             .labelStyle(.iconOnly)
                             .buttonStyle(.borderless)
                             .help("Make a new playlist")
+                            .opacity(isOverPlaylistsHeading ? 1 : 0)
                     }
+                    .contentShape(Rectangle())
+                    .onHover { isOverPlaylistsHeading = $0 }
                 }
             }
         }
+        // Yellow glyphs beside names in the label colour; the system greys them while the window is not in front.
+        .listItemTint(.fixed(BoomColor.accent))
         .safeAreaBar(edge: .bottom) {
             SidebarAccount()
                 .padding(.horizontal, 10)
                 .padding(.bottom, 10)
+        }
+        .sheet(item: $editing, onDismiss: reloadPlaylists) { playlist in
+            PlaylistEditorLoader(playlist: playlist, onChanged: {})
+                .environment(services)
+        }
+        .confirmationDialog(
+            deleting.map { "Delete “\($0.title)”?" } ?? "Delete this playlist?",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            titleVisibility: .visible, presenting: deleting
+        ) { playlist in
+            Button("Delete", role: .destructive) { delete(playlist) }
+        } message: { _ in
+            Text("The playlist and the order of its songs will be gone. The songs themselves stay on BoomBoom.")
+        }
+        .alert(
+            "Couldn't delete the playlist",
+            isPresented: Binding(get: { refusal != nil }, set: { if !$0 { refusal = nil } }), presenting: refusal
+        ) { _ in
+            Button("OK") {}
+        } message: {
+            Text($0)
         }
     }
 
@@ -521,13 +825,81 @@ private struct WindowSidebar: View {
             .tag(section)
     }
 
-    private func symbol(_ section: LibrarySection) -> String {
-        switch section {
-        case .playlists: "music.note.list"
-        case .songs: "music.note"
-        case .albums: "square.stack"
-        case .artists: "music.microphone"
-        case .subscriptions: "person.2"
+    /// A playlist: its cover in the glyph's place (`symbol` for one that has none of its own), and the moving bars
+    /// while its songs are what plays.
+    private func playlistRow(_ playlist: PlaylistItem, symbol: String = "music.note.list") -> some View {
+        let player = services.player
+        let source = player.source?.endpoint
+        let isPlayingThis = player.current != nil && source?.pageType == .playlist && source?.browseId == playlist.id
+        return Label {
+            HStack(spacing: 6) {
+                Text(playlist.title)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if isPlayingThis {
+                    NowPlayingBars(isAnimating: player.isPlayingOrAboutTo, color: BoomColor.accent)
+                        .frame(width: 12, height: 12)
+                }
+            }
+        } icon: {
+            if playlist.artwork == .empty {
+                Image(systemName: symbol)
+            } else {
+                ArtworkView(playlist.artwork, width: 18, cornerRadius: 4)
+            }
+        }
+        .contextMenu {
+            ForEach(SidebarPlaylistAction.offered(for: playlist.id), id: \.self) { action in
+                menuItem(action, playlist)
+            }
+        }
+        .tag(WindowSection.playlist(playlist.id))
+    }
+
+    @ViewBuilder
+    private func menuItem(_ action: SidebarPlaylistAction, _ playlist: PlaylistItem) -> some View {
+        let actions = ItemActions(services: services, navigator: navigator)
+        let item = MusicItem.playlist(playlist)
+        switch action {
+        case .play: Button("Play", systemImage: "play") { actions.play(item) }
+        case .shuffle: Button("Shuffle", systemImage: "shuffle") { actions.play(item, shuffled: true) }
+        case .playNext:
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                actions.enqueue(item, next: true)
+            }
+        case .addToQueue:
+            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") {
+                actions.enqueue(item, next: false)
+            }
+        case .edit:
+            Divider()
+            Button("Edit…", systemImage: "pencil") { editing = playlist }
+        case .delete:
+            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = playlist }
+        }
+    }
+
+    private func reloadPlaylists() {
+        Task {
+            await playlists.load(
+                api: services.api, signedIn: services.session.isSignedIn, account: services.session.revision)
+            guard case .playlist(let shown) = router.section, shown != "LM",
+                  !playlists.items.contains(where: { $0.id == shown }) else { return }
+            router.show(.library(.playlists))
+        }
+    }
+
+    private func delete(_ playlist: PlaylistItem) {
+        Task {
+            refusal = await playlists.delete(playlist, api: services.api)
+            guard refusal == nil else { return }
+            // Its songs may no longer be in any playlist.
+            await services.playlists.refresh()
+            if router.section == .playlist(playlist.id) {
+                router.show(.library(.playlists))
+            } else if router.section == .library(.playlists) {
+                router.reload()
+            }
         }
     }
 }
@@ -651,43 +1023,11 @@ public struct BrowseCommands: Commands {
             Button("Back") { window?.back() }
                 .keyboardShortcut("[")
                 .disabled(window?.canGoBack != true)
-            Button("Reload Page") { window?.reload() }
+            Button("Reload Page") { window?.reload?() }
                 .keyboardShortcut("r")
-                .disabled(window == nil)
+                .disabled(window?.reload == nil)
             Divider()
         }
-    }
-}
-
-/// Settings, as the Mac app's Settings window (⌘,) shows it. Its Downloads entry opens in the window.
-public struct BrowseSettings: View {
-    private let extra: SettingsExtra?
-
-    public init() {
-        extra = nil
-    }
-
-    /// - Parameters:
-    ///   - title: The heading of a section of the app's own, after Playback (the notch's, which this package
-    ///     cannot import).
-    ///   - rows: That section's rows.
-    public init(section title: String, @ViewBuilder rows: () -> some View) {
-        extra = SettingsExtra(title: title, rows: AnyView(rows()))
-    }
-
-    public var body: some View {
-        NavigationStack {
-            SettingsScreen(extra: extra)
-                .pageControls()
-                .navigationDestination(for: BrowseRoute.self) { RouteScreen(route: $0).pageControls() }
-        }
-        // A fixed width, as Mac settings windows have; without it the form asks for 900 points.
-        .frame(width: 600)
-        .frame(minHeight: 560, idealHeight: 680)
-        .toggleStyle(SwitchRowToggleStyle())
-        .background(BoomColor.background)
-        .tint(BoomColor.accent)
-        .preferredColorScheme(.dark)
     }
 }
 #endif

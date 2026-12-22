@@ -10,7 +10,7 @@ public enum ShelfSongMode: Equatable, Sendable {
     case tracklist(QueueSource?)
 }
 
-/// A `Shelf`, drawn by its `layout`, under a header with an optional strapline, round picture and "More" pill.
+/// A `Shelf`, drawn by its `layout`, under a header with an optional strapline and round picture, which opens the rest.
 public struct ShelfView: View {
     private let shelf: Shelf
     private let songMode: ShelfSongMode
@@ -21,8 +21,8 @@ public struct ShelfView: View {
 
     /// - Parameters:
     ///   - songMode: Whether songs play alone or as the shelf's list.
-    ///   - rowLimit: For list layouts, shows at most this many rows and a "Show all" button under them.
-    ///   - onShowAll: Applies a search shelf's `moreFilter`. Without it, only `more` endpoints get a button.
+    ///   - rowLimit: For list layouts, shows at most this many rows; the header opens the rest.
+    ///   - onShowAll: Applies a search shelf's `moreFilter`. Without it, only shelves with a `more` endpoint open.
     public init(
         _ shelf: Shelf, songMode: ShelfSongMode = .radio, rowLimit: Int? = nil,
         onShowAll: ((SearchFilter) -> Void)? = nil
@@ -54,11 +54,6 @@ public struct ShelfView: View {
 
     private var songs: [Song] { shelf.items.compactMap(\.song) }
 
-    /// All plain songs ("Top songs"), so the rows need not say "Song" each time.
-    private var isOneKind: Bool {
-        shelf.items.allSatisfy { $0.song?.kind == .song }
-    }
-
     private var context: PlayContext {
         switch songMode {
         case .radio: .single
@@ -74,7 +69,7 @@ public struct ShelfView: View {
         case .columns:
             ShelfColumns(items: shelf.items, context: context)
         case .list:
-            rows(leading: { _ in .cover }, showsKind: !isOneKind)
+            rows(leading: { _ in .cover }, showsKind: !MusicItem.areOneKind(shelf.items))
         case .ranked:
             rows(leading: { .rank($0 + 1) }, showsKind: false)
         case .grid:
@@ -83,8 +78,10 @@ public struct ShelfView: View {
             if let first = shelf.items.first {
                 TopResultCard(item: first)
                     .padding(.horizontal, BoomMetrics.margin)
-                ForEach(shelf.items.dropFirst()) { item in
-                    ItemRow(item, context: context)
+                VStack(spacing: 0) {
+                    ForEach(shelf.items.dropFirst()) { item in
+                        ItemRow(item, context: context, showsSeparator: item.id != shelf.items.last?.id)
+                    }
                 }
             }
         case .text:
@@ -95,24 +92,20 @@ public struct ShelfView: View {
         }
     }
 
-    @ViewBuilder
     private func rows(leading: @escaping (Int) -> RowLeading, showsKind: Bool) -> some View {
-        let limit = rowLimit ?? shelf.items.count
-        let shown = Array(shelf.items.prefix(limit).enumerated())
-        VStack(spacing: 4) {
+        let shown = Array(shelf.items.prefix(rowLimit ?? shelf.items.count).enumerated())
+        return VStack(spacing: 0) {
             ForEach(shown, id: \.element.id) { index, item in
-                ItemRow(item, leading: leading(index), context: context, showsKind: showsKind)
+                ItemRow(
+                    item, leading: leading(index), context: context, showsKind: showsKind,
+                    showsSeparator: index < shown.count - 1)
             }
-        }
-        if let rowLimit, shelf.items.count > rowLimit || shelf.more != nil, let moreAction {
-            Button(DeviceText.title("Show all"), action: moreAction)
-                .buttonStyle(OutlinePillButtonStyle())
-                .padding(.horizontal, BoomMetrics.margin)
         }
     }
 }
 
-/// A shelf's header: strapline, round picture, title and the "More" pill.
+/// A shelf's header: a small line above, a round picture, and the title. With an action, a chevron follows the title and
+/// the whole header opens the rest of the shelf.
 public struct ShelfHeader: View {
     private let title: String
     private let strapline: String?
@@ -131,61 +124,129 @@ public struct ShelfHeader: View {
     }
 
     public var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        Group {
+            if let action {
+                Button(action: action) {
+                    // A finger needs more than the title's own height.
+                    label.contentShape(Rectangle().inset(by: -8))
+                }
+                .buttonStyle(PressButtonStyle())
+                .accessibilityLabel("More \(title)")
+            } else {
+                label.accessibilityElement(children: .combine)
+            }
+        }
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("shelf.header")
+        .padding(.horizontal, BoomMetrics.margin)
+    }
+
+    private var label: some View {
+        HStack(spacing: 12) {
             if let artwork {
-                ArtworkView(artwork, width: 48, isCircle: true)
+                ArtworkView(artwork, width: 44, isCircle: true)
             }
             VStack(alignment: .leading, spacing: 2) {
                 if let strapline, !strapline.isEmpty {
-                    Text(strapline.uppercased())
+                    Text(sentenceCased(strapline))
                         .font(BoomFont.strapline)
                         .foregroundStyle(BoomColor.textSecondary)
-                        .lineLimit(1)
                 }
-                Text(title)
+                titleText
                     .font(BoomFont.shelfTitle)
                     .foregroundStyle(BoomColor.textPrimary)
-                    .lineLimit(2)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("shelf.header")
-            Spacer(minLength: 8)
-            if let action {
-                Button("More", action: action)
-                    .buttonStyle(OutlinePillButtonStyle(isCompact: true))
-                    .accessibilityLabel("More \(title)")
-            }
+            .multilineTextAlignment(.leading)
+            .lineLimit(2)
         }
-        .padding(.horizontal, BoomMetrics.margin)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The chevron is part of the text, so it follows the last word of a title of two lines.
+    private var titleText: Text {
+        guard action != nil else { return Text(title) }
+        let chevron = Text(Image(systemName: "chevron.forward"))
+            .font(.system(.subheadline, weight: .bold))
+            .foregroundStyle(BoomColor.textSecondary)
+        return Text("\(Text(title)) \(chevron)")
     }
 }
 
-/// Side-scrolling cards.
+/// Between a shelf's cards or columns. On the Mac the page's margin, so that what comes after the last whole one stays
+/// out of sight.
+#if os(macOS)
+private let shelfGap = BoomMetrics.margin
+#else
+private let shelfGap: CGFloat = 12
+#endif
+
+/// Side-scrolling cards. On the Mac their covers share the page's width, so a whole number of them always shows; on
+/// the iPhone the next one peeks in.
 struct ShelfCarousel: View {
     var items: [MusicItem]
     var context: PlayContext
+    #if os(macOS)
+    @State private var width: CGFloat = 900
+    #else
+    @Environment(\.dynamicTypeSize) private var textSize
+    #endif
 
     var body: some View {
+        let showsKind = !MusicItem.areOneKind(items)
+        let (cover, gap) = layout
         ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: 12) {
+            LazyHStack(alignment: .top, spacing: gap) {
                 ForEach(items) { item in
-                    ItemCard(item, context: context)
+                    ItemCard(item, width: cover, context: context, showsKind: showsKind)
                 }
             }
             .scrollTargetLayout()
         }
         .contentMargins(.horizontal, BoomMetrics.margin, for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
-        .pagedByArrows()
+        .settlesOnCards()
+        #if os(macOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { new in
+            // Never animated: an animated width would size the covers afresh on every frame.
+            withTransaction(Transaction(animation: nil)) { width = new }
+        }
+        #else
+        // A title of two lines further along makes its card taller than the row was measured for.
+        .scrollClipDisabled()
+        #endif
+    }
+
+    private var layout: (cover: CGFloat, gap: CGFloat) {
+        #if os(macOS)
+        let isAllVideos = items.allSatisfy(\.isVideo)
+        let (card, gap) = CarouselLayout.cards(in: width - BoomMetrics.margin * 2, spacing: shelfGap, ideal: isAllVideos ? 250 : 150)
+        return (isAllVideos ? card * 9 / 16 : card, gap)
+        #else
+        // Under a wider cover the largest text sizes get whole words on a line.
+        (BoomMetrics.cardCover * (textSize.isAccessibilitySize ? 1.5 : 1), shelfGap)
+        #endif
     }
 }
+
+#if os(macOS)
+/// How wide a shelf's cards are: as many as fit at the ideal width or more, up to eight, share the room.
+/// Covers are whole points; the points left over go into the gaps, or the next card would show at the edge.
+enum CarouselLayout {
+    static func cards(in room: CGFloat, spacing: CGFloat, ideal: CGFloat) -> (width: CGFloat, gap: CGFloat) {
+        let count = CGFloat(min(8, max(2, Int((room + spacing) / (ideal + spacing)))))
+        let card = max(80, ((room - spacing * (count - 1)) / count).rounded(.down))
+        return (card, max(spacing, (room - card * count) / (count - 1)))
+    }
+}
+#endif
 
 /// "Quick picks": rows in columns of four that scroll sideways and snap to a column.
 struct ShelfColumns: View {
     var items: [MusicItem]
     var context: PlayContext
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var showsKind: Bool { !MusicItem.areOneKind(items) }
 
     private var columns: [[MusicItem]] {
         stride(from: 0, to: items.count, by: 4).map { Array(items[$0..<min($0 + 4, items.count)]) }
@@ -193,33 +254,37 @@ struct ShelfColumns: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: 0) {
+            LazyHStack(alignment: .top, spacing: shelfGap) {
                 ForEach(columns, id: \.first?.id) { column in
-                    VStack(spacing: 4) {
+                    VStack(spacing: 0) {
                         ForEach(column) { item in
-                            ItemRow(item, context: context, showsKind: false)
+                            ItemRow(item, context: context, showsKind: showsKind, showsSeparator: item.id != column.last?.id)
                                 .environment(\.boomRowInset, 0)
-                                .padding(.trailing, 14)
                         }
                     }
-                    .containerRelativeFrame(.horizontal) { width, _ in Self.columnWidth(in: width) }
+                    .containerRelativeFrame(.horizontal) { width, _ in Self.columnWidth(in: width, textSize: textSize) }
                 }
             }
             .scrollTargetLayout()
         }
         .contentMargins(.horizontal, BoomMetrics.margin, for: .scrollContent)
-        .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
-        .pagedByArrows()
+        .settlesOnCards()
+        #if os(iOS)
+        // Where the container pads the shelf (Related in the player), the next column is not cut at the padding.
+        .scrollClipDisabled()
+        #endif
     }
 
     /// Nearly the screen's width on the iPhone, so the next column peeks in; on the Mac as many whole columns of
     /// about a row's width as the window holds, so none is cut at its edge.
-    private static func columnWidth(in width: CGFloat) -> CGFloat {
+    private static func columnWidth(in width: CGFloat, textSize: DynamicTypeSize) -> CGFloat {
         #if os(macOS)
-        (width / CGFloat(max(1, Int(width / 300)))).rounded(.down)
+        let count = CGFloat(max(1, Int(width / 300)))
+        return (width - shelfGap * (count - 1)) / count
         #else
-        (width * 0.88).rounded()
+        // The largest text sizes need the whole width for a title.
+        (width * (textSize.isAccessibilitySize ? 1 : 0.85)).rounded()
         #endif
     }
 }
@@ -232,6 +297,7 @@ struct ShelfGrid: View {
 
     var body: some View {
         let spacing: CGFloat = 12
+        let showsKind = !MusicItem.areOneKind(items)
         #if os(macOS)
         let layout = GridLayout(width: width, spacing: spacing)
         let cover = layout.cover
@@ -242,7 +308,7 @@ struct ShelfGrid: View {
         #endif
         LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
             ForEach(items) { item in
-                ItemCard(item, width: item.isVideo ? cover * 9 / 16 : cover, context: context)
+                ItemCard(item, width: item.isVideo ? cover * 9 / 16 : cover, context: context, showsKind: showsKind)
             }
         }
         .padding(.horizontal, BoomMetrics.margin)
@@ -285,7 +351,7 @@ public struct TopResultCard: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(item.title)
-                                .font(.system(.title3, weight: .bold))
+                                .font(.system(.title3, weight: .semibold))
                                 .foregroundStyle(BoomColor.textPrimary)
                                 .lineLimit(2)
                             if item.isExplicit { ExplicitBadge() }
@@ -299,7 +365,7 @@ public struct TopResultCard: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CardButtonStyle())
             .accessibilityElement(children: .combine)
 
             HStack(spacing: 10) {
@@ -337,7 +403,7 @@ public struct TopResultCard: View {
             .labelStyle(.titleAndIcon)
         }
         .padding(14)
-        .background(BoomColor.surface, in: RoundedRectangle(cornerRadius: BoomMetrics.cardRadius))
+        .background(BoomColor.surface, in: RoundedRectangle(cornerRadius: BoomMetrics.cardRadius, style: .continuous))
         .itemContextMenu(item, likeOverride: $likeOverride)
         #if os(macOS)
         // A card of its own size at the window's left, as the Mac's Music shows its top result.
@@ -363,6 +429,8 @@ public struct ExpandableText: View {
     private let text: String
     private let collapsedLines: Int
     @State private var isExpanded = false
+    @State private var shownHeight: CGFloat = 0
+    @State private var fullHeight: CGFloat = 0
 
     public init(_ text: String, collapsedLines: Int = 3) {
         self.text = text
@@ -375,14 +443,24 @@ public struct ExpandableText: View {
                 .font(BoomFont.itemSubtitle)
                 .foregroundStyle(BoomColor.textSecondary)
                 .lineLimit(isExpanded ? nil : collapsedLines)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+                .background(alignment: .top) {
+                    Text(text)
+                        .font(BoomFont.itemSubtitle)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(isExpanded ? "Less" : "More") {
-                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+            if isExpanded || fullHeight > shownHeight + 1 {
+                Button(isExpanded ? "Less" : "More") {
+                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                }
+                .font(BoomFont.button)
+                .foregroundStyle(BoomColor.textPrimary)
+                .frame(minHeight: BoomMetrics.minimumTarget)
+                .accessibilityLabel(isExpanded ? "Show less" : "Show more")
             }
-            .font(BoomFont.button)
-            .foregroundStyle(BoomColor.textPrimary)
-            .frame(minHeight: BoomMetrics.minimumTarget)
-            .accessibilityLabel(isExpanded ? "Show less" : "Show more")
         }
     }
 }
@@ -417,23 +495,79 @@ extension View {
         self
         #endif
     }
+
+    /// A shelf of cards that comes to rest with a card at its start: on the iPhone always, on the Mac only where the
+    /// glide was going past one anyway (`CardRest`), and there with the arrows of `pagedByArrows`.
+    func settlesOnCards() -> some View {
+        #if os(macOS)
+        modifier(ArrowPaging(settles: true))
+        #else
+        scrollTargetBehavior(.viewAligned)
+        #endif
+    }
 }
 
 #if os(macOS)
+/// Where a shelf comes to rest when two fingers let go of it. The system's own rule takes the nearest card, which may
+/// lie behind the hand: a shelf let go in the middle of a card then slid back under the fingers.
+struct CardRest: ScrollTargetBehavior {
+    /// How far the shelf has scrolled at this moment, from its first card.
+    let hand: @MainActor () -> CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let glide = target.rect.minX
+        ViewAlignedScrollTargetBehavior(limitBehavior: .never).updateTarget(&target, context: context)
+        let hand = MainActor.assumeIsolated { self.hand() }
+        target.rect.origin.x = Self.place(hand: hand, glide: glide, card: target.rect.minX)
+    }
+
+    /// The nearest card if the glide reaches it going on the way it goes; otherwise where the glide ends by itself.
+    static func place(hand: CGFloat, glide: CGFloat, card: CGFloat) -> CGFloat {
+        (glide - hand) * (card - hand) > 0 ? card : glide
+    }
+}
+
 private struct ArrowPaging: ViewModifier {
-    /// Where the shelf stands: how far it has scrolled, how far it can, and how much shows at once.
+    var settles = false
+
+    /// Where the shelf stands: how far it has scrolled, how far it can, and how much shows at once. Kept outside
+    /// SwiftUI's state: it changes on every frame of a sideways scroll, and only a press on an arrow or a hand letting
+    /// go asks for it.
+    @MainActor
+    private final class Place {
+        var extent = Extent()
+    }
+
     private struct Extent: Equatable {
         var offset: CGFloat = 0
         var minimum: CGFloat = 0
         var maximum: CGFloat = 0
         var page: CGFloat = 0
+
+        var ends: Ends { Ends(before: offset > minimum + 1, after: offset < maximum - 1) }
+    }
+
+    /// Which ends have more beyond them.
+    private struct Ends: Equatable {
+        var before = false
+        var after = false
     }
 
     @State private var position = ScrollPosition(edge: .leading)
-    @State private var extent = Extent()
+    @State private var place = Place()
+    @State private var ends = Ends()
     @State private var isHovered = false
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if settles {
+            paged(content.scrollTargetBehavior(CardRest(hand: { [place] in place.extent.offset - place.extent.minimum })))
+        } else {
+            paged(content)
+        }
+    }
+
+    private func paged(_ content: some View) -> some View {
         content
             .scrollPosition($position)
             .onScrollGeometryChange(for: Extent.self) { geometry in
@@ -442,32 +576,30 @@ private struct ArrowPaging: ViewModifier {
                     maximum: geometry.contentSize.width + geometry.contentInsets.trailing - geometry.containerSize.width,
                     page: geometry.containerSize.width * 0.8)
             } action: { _, new in
-                extent = new
+                place.extent = new
+                if new.ends != ends { ends = new.ends }
             }
-            .onHover { isHovered = $0 }
+            .onPointerOver { isHovered = $0 }
             .overlay(alignment: .leading) {
-                if isHovered, extent.offset > extent.minimum + 1 {
-                    arrow("chevron.left", label: "Back") { max(extent.minimum, extent.offset - extent.page) }
+                if isHovered, ends.before {
+                    arrow("chevron.left", label: "Back") { max($0.minimum, $0.offset - $0.page) }
                 }
             }
             .overlay(alignment: .trailing) {
-                if isHovered, extent.offset < extent.maximum - 1 {
-                    arrow("chevron.right", label: "Forward") { min(extent.maximum, extent.offset + extent.page) }
+                if isHovered, ends.after {
+                    arrow("chevron.right", label: "Forward") { min($0.maximum, $0.offset + $0.page) }
                 }
             }
             .animation(.easeOut(duration: 0.15), value: isHovered)
     }
 
-    private func arrow(_ symbol: String, label: String, to target: @escaping () -> CGFloat) -> some View {
+    private func arrow(_ symbol: String, label: String, to target: @escaping (Extent) -> CGFloat) -> some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.35)) { position.scrollTo(x: target()) }
+            withAnimation(.easeInOut(duration: 0.35)) { position.scrollTo(x: target(place.extent)) }
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .frame(width: 24, height: 24)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        .buttonStyle(CoverGlyphButtonStyle(diameter: 36))
         .padding(.horizontal, 6)
         .accessibilityLabel(label)
         .transition(.opacity)

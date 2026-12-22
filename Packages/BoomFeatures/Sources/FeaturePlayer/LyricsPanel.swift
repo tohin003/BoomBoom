@@ -23,10 +23,10 @@ struct LyricsPanel: View {
                     Task { await extras.loadLyrics(player) }
                 }
             case .loaded(nil):
-                PanelMessage(systemImage: "text.quote", text: "No lyrics for this song")
+                PanelMessage(text: "There are no lyrics for this song.")
             case .loaded(let lyrics?):
                 if lyrics.lines.isEmpty {
-                    PanelMessage(systemImage: "text.quote", text: "No lyrics for this song")
+                    PanelMessage(text: "There are no lyrics for this song.")
                 } else if lyrics.isTimed {
                     TimedLyrics(lyrics: lyrics, player: player, isLarge: isLarge)
                 } else {
@@ -46,18 +46,27 @@ private struct PlainLyrics: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text(lyrics.lines.map(\.text).joined(separator: "\n"))
-                    .font(isLarge ? .system(size: 26, weight: .bold) : .system(.title3, weight: .semibold))
-                    .lineSpacing(isLarge ? 12 : 8)
+                    .font(lyricsFont(isLarge: isLarge))
+                    .lineSpacing(10)
                     .foregroundStyle(BoomColor.textPrimary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 SourceLine(source: lyrics.source)
             }
-            .padding(.horizontal, BoomMetrics.margin + 4)
+            .padding(.horizontal, 24)
             .padding(.vertical, 20)
         }
         .scrollIndicators(.hidden)
     }
+}
+
+/// The same type for lyrics that follow the song and for plain ones.
+private func lyricsFont(isLarge: Bool) -> Font {
+    #if os(macOS)
+    isLarge ? .system(size: 30, weight: .bold) : .system(.title2, weight: .bold)
+    #else
+    .system(.title, weight: .bold)
+    #endif
 }
 
 private struct SourceLine: View {
@@ -67,14 +76,14 @@ private struct SourceLine: View {
         if let source {
             Text(source)
                 .font(BoomFont.caption)
-                .foregroundStyle(BoomColor.textTertiary)
+                .foregroundStyle(BoomColor.textSecondary)
                 .padding(.top, 28)
                 .padding(.bottom, 40)
         }
     }
 }
 
-/// Timed lyrics: the current line lit, held in the upper third, a tap on a line seeks there. Scrolling by hand
+/// Timed lyrics: the current line lit and the others softer the further away, held in the upper third, a tap on a line seeks there. Scrolling by hand
 /// pauses the following for a few seconds.
 private struct TimedLyrics: View {
     let lyrics: Lyrics
@@ -108,14 +117,14 @@ private struct TimedLyrics: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: isLarge ? 26 : 18) {
+                LazyVStack(alignment: .leading, spacing: isLarge ? 26 : 20) {
                     ForEach(Array(lyrics.lines.enumerated()), id: \.offset) { index, line in
                         lineView(index: index, line: line)
                             .id(index)
                     }
                     SourceLine(source: lyrics.source)
                 }
-                .padding(.horizontal, BoomMetrics.margin + 4)
+                .padding(.horizontal, 24)
                 .padding(.top, 24)
                 .padding(.bottom, 240)
             }
@@ -162,7 +171,8 @@ private struct TimedLyrics: View {
 
     private func lineView(index: Int, line: Lyrics.Line) -> some View {
         let isActive = index == activeLine
-        let isPast = activeLine.map { index < $0 } ?? false
+        // Sharp all over while the listener reads along by hand.
+        let distance = follow == .following ? abs(index - (activeLine ?? index)) : 0
         return Button {
             if let start = line.start {
                 follow = .following
@@ -171,16 +181,17 @@ private struct TimedLyrics: View {
             }
         } label: {
             Text(line.text.isEmpty ? "♪" : line.text)
-                .font(isLarge ? .system(size: 32, weight: .bold) : .system(.title2, weight: .bold))
-                .foregroundStyle(
-                    isActive ? BoomColor.textPrimary : (isPast ? BoomColor.textTertiary : Color.white.opacity(0.38)))
+                .font(lyricsFont(isLarge: isLarge))
+                .foregroundStyle(.white.opacity(isActive ? 1 : 0.6))
+                .blur(radius: CGFloat(min(distance, 4)) * 0.5)
                 .scaleEffect(isActive ? 1.0 : 0.96, anchor: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .multilineTextAlignment(.leading)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressButtonStyle())
         .animation(.easeOut(duration: 0.25), value: isActive)
+        .animation(.easeOut(duration: 0.25), value: distance)
         .accessibilityHint(line.start == nil ? "" : "Plays from this line")
     }
 }

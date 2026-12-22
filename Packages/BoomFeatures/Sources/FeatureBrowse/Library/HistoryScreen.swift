@@ -95,7 +95,6 @@ final class HistoryModel {
 public struct HistoryScreen: View {
     @Environment(AppServices.self) private var services
     @State private var model = HistoryModel()
-    @State private var isTitleShown = false
     @State private var retryCount = 0
 
     public init() {}
@@ -106,14 +105,19 @@ public struct HistoryScreen: View {
                 signedIn
             } else {
                 ScrollView {
-                    pageTitle
                     SignedOutView(
                         title: "Sign in to see your history",
                         message: "The songs you play are kept in your own account, so there is nothing to show yet.")
+                        #if os(macOS)
+                        .pageTitle("History")
+                        #endif
                 }
             }
         }
-        .collapsingTitle("History", isShown: isTitleShown)
+        #if os(iOS)
+        .navigationTitle("History")
+        .navigationBarTitleDisplayMode(.large)
+        #endif
         .background(BoomColor.background.ignoresSafeArea())
         .task(id: [services.session.revision, retryCount]) {
             model.sync(revision: services.session.revision)
@@ -123,53 +127,75 @@ public struct HistoryScreen: View {
         .onDisappear { model.cancelLoadingMore() }
     }
 
-    private var pageTitle: some View {
-        Text("History")
-            .font(BoomFont.pageTitle)
-            .foregroundStyle(BoomColor.textPrimary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, BoomMetrics.margin)
-            .padding(.top, 4)
-            .accessibilityAddTraits(.isHeader)
-    }
-
+    #if os(macOS)
     private var signedIn: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                pageTitle
-                switch model.state {
-                case .loading:
-                    LoadingView(.list).padding(.top, 16)
-                case .failed(let message):
-                    ErrorView(message) { retryCount += 1 }
-                case .loaded(let days):
-                    if days.isEmpty {
-                        MessageView(
-                            "Nothing played yet", message: "Songs you play show up here, newest first.",
-                            systemImage: "clock.arrow.circlepath")
-                    }
-                    ForEach(days) { day in
-                        VStack(alignment: .leading, spacing: 14) {
-                            ShelfHeader(title: day.title)
-                            // The same song may be played twice in a day, so rows are keyed by position.
-                            VStack(spacing: 4) {
-                                ForEach(Array(day.items.enumerated()), id: \.offset) { _, item in
-                                    ItemRow(item, showsKind: false)
-                                }
-                            }
-                        }
-                        .padding(.top, BoomMetrics.shelfSpacing)
-                    }
-                    if model.continuation != nil {
-                        LoadMoreRow(token: model.continuation, isLoading: model.isLoadingMore) {
-                            model.loadMore(api: services.api)
-                        }
-                    }
-                }
+            VStack(alignment: .leading, spacing: 0) {
+                content
             }
+            .pageTitle("History")
             .padding(.bottom, 24)
         }
         .refreshable { await model.refresh(api: services.api) }
-        .onScrolledPast(40) { isTitleShown = $0 }
+    }
+    #else
+    private var signedIn: some View {
+        List { content }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 1)
+            .refreshable { await model.refresh(api: services.api) }
+    }
+    #endif
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.state {
+        case .loading:
+            LoadingView(.list).padding(.top, 16).plainListRow()
+        case .failed(let message):
+            ErrorView(message) { retryCount += 1 }.plainListRow()
+        case .loaded(let days):
+            if days.isEmpty {
+                MessageView(
+                    "Nothing played yet", message: "Songs you play show up here, newest first.",
+                    systemImage: "clock.arrow.circlepath")
+                    .plainListRow()
+            }
+            #if os(macOS)
+            // One table for all days, so one selection.
+            let songs = days.map { $0.items.compactMap(\.song) }
+            let all = songs.flatMap(\.self)
+            TrackTable(
+                all, groups: zip(days, songs).map { TrackGroup(title: $0.title, count: $1.count) }, source: nil,
+                play: { services.player.play(all[$0]) })
+            #else
+            ForEach(days) { day in
+                Section {
+                    // The same song may be played twice in a day, so rows are keyed by position.
+                    ForEach(Array(day.items.enumerated()), id: \.offset) { _, item in
+                        ItemRow(item, showsKind: false).plainListRow()
+                    }
+                } header: {
+                    Text(day.title)
+                        .font(BoomFont.shelfTitle)
+                        .foregroundStyle(BoomColor.textPrimary)
+                        .textCase(nil)
+                        .listRowInsets(EdgeInsets(
+                            top: 8, leading: BoomMetrics.margin, bottom: 8, trailing: BoomMetrics.margin))
+                }
+            }
+            #endif
+            if model.continuation != nil {
+                let loadMore = LoadMoreRow(token: model.continuation, isLoading: model.isLoadingMore) {
+                    model.loadMore(api: services.api)
+                }
+                #if os(macOS)
+                LazyVStack { loadMore }
+                #else
+                loadMore.plainListRow()
+                #endif
+            }
+        }
     }
 }

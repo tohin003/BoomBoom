@@ -3,15 +3,20 @@ import BoomModels
 import BoomPlayer
 import SwiftUI
 
-/// A playlist: cover, title, author, description, Play and Shuffle, the songs (more as you scroll), then shelves.
+/// A playlist: the cover over its own colours, title, author, Play and Shuffle, the songs (more as you scroll), then
+/// shelves.
 struct PlaylistScreen: View {
     let id: String
 
     @Environment(AppServices.self) private var services
     @Environment(\.boomNavigator) private var navigator
     @State private var model: PlaylistModel
+    @State private var songs = SongList()
+    #if os(macOS)
     @State private var tracker = ScrollTracker()
-    @State private var isTitleShown = false
+    #else
+    @State private var width: CGFloat = 0
+    #endif
     /// The editor is up (the listener's own playlists only).
     @State private var isEditing = false
     @Environment(\.dismiss) private var dismiss
@@ -22,23 +27,47 @@ struct PlaylistScreen: View {
     }
 
     var body: some View {
+        page
+            .task { model.loadIfNeeded(api: services.api) }
+            .sheet(isPresented: $isEditing) {
+                if let page = model.state.value?.content {
+                    PlaylistEditorSheet(
+                        page: page,
+                        onChanged: { Task { await model.refresh(api: services.api) } },
+                        // The playlist is gone: leave its page.
+                        onDeleted: { dismiss() })
+                }
+            }
+    }
+
+    #if os(macOS)
+    private var page: some View {
         LoadStateView(state: model.state, style: .collection, retry: { model.retry(api: services.api) }) { list in
             let page = list.content
             ZStack(alignment: .top) {
                 CollectionBackdrop(artwork: page.playlist.artwork, tracker: tracker)
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    TrackPageStack {
                         header(page, continuation: list.more.token)
                         let source = ItemActions.source(for: page.playlist)
-                        let context = PlayContext.list(page.tracks, source: source)
+                        #if os(macOS)
+                        TrackTable(page.tracks, source: source)
+                        #else
+                        let context = PlayContext.growing(songs.holding(page.tracks), source: source)
                         // Append-only, and songs may repeat: rows are keyed by position.
                         ForEach(Array(page.tracks.enumerated()), id: \.offset) { _, track in
                             SongRow(track, context: context, showsKind: false)
                         }
+                        #endif
                         if list.more != .end {
-                            LoadMoreRow(more: list.more) {
+                            let loadMore = LoadMoreRow(more: list.more) {
                                 model.loadMore(api: services.api)
                             }
+                            #if os(macOS)
+                            LazyVStack { loadMore }
+                            #else
+                            loadMore
+                            #endif
                         } else if page.tracks.isEmpty {
                             MessageView("This playlist is empty")
                         }
@@ -50,78 +79,133 @@ struct PlaylistScreen: View {
                 }
                 .refreshable { await model.refresh(api: services.api) }
                 .onScrollOffset { tracker.offset = $0 }
-                .onScrolledPast(330) { isTitleShown = $0 }
+                .onScrolledPast(330) { tracker.isTitleShown = $0 }
             }
         }
-        .collapsingTitle(model.state.value?.content.playlist.title ?? "", isShown: isTitleShown)
-        .task { model.loadIfNeeded(api: services.api) }
-        .sheet(isPresented: $isEditing) {
-            if let page = model.state.value?.content {
-                PlaylistEditorSheet(
-                    page: page,
-                    onChanged: { Task { await model.refresh(api: services.api) } },
-                    // The playlist is gone: leave its page.
-                    onDeleted: { dismiss() })
-            }
-        }
+        .modifier(TrackedTitle(title: model.state.value?.content.playlist.title ?? "", tracker: tracker))
     }
 
-    private var actions: ItemActions { ItemActions(services: services, navigator: navigator) }
-
     private func header(_ page: PlaylistPage, continuation: String?) -> some View {
-        let playlist = page.playlist
-        let item = MusicItem.playlist(playlist)
-        let source = ItemActions.source(for: playlist)
-        return CollectionHeader(artwork: playlist.artwork, title: playlist.title, description: page.description) {
-            if let author = page.authorName {
-                HStack(spacing: 6) {
-                    if let artwork = page.authorArtwork {
-                        ArtworkView(artwork, width: 22, isCircle: true)
-                    }
-                    Text(author)
-                        .font(.system(.subheadline, weight: .semibold))
-                        .foregroundStyle(BoomColor.textPrimary)
-                }
-                .frame(minHeight: 28)
-            }
-            if let stats = page.statsText {
-                Text(stats)
-            } else if let detail = playlist.detailText {
-                Text(detail)
-            }
+        CollectionHeader(artwork: page.playlist.artwork, title: page.playlist.title, description: page.description) {
+            lines(page)
         } actions: {
-            let download = CollectionDownloadSource(
-                kind: .playlist, entry: DownloadCollector.entry(for: page), songs: page.tracks,
-                continuation: continuation)
+            let download = download(page, continuation: continuation)
             VStack(spacing: 0) {
-                CollectionActions(play: {
-                    actions.playList(page.tracks, shuffled: false, source: source)
-                }) {
+                CollectionActions(play: { play(page, shuffled: $0) }) {
                     if page.isEditable {
                         CircleIconButton("pencil", label: "Edit playlist") { isEditing = true }
                     } else {
                         CircleIconButton(
-                            model.saved.isOn ? "checkmark" : "plus",
-                            label: model.saved.isOn ? "Remove from library" : "Save to library",
-                            isActive: model.saved.isOn
-                        ) {
-                            if services.session.isSignedIn {
-                                model.toggleSaved(api: services.api)
-                            } else {
-                                navigator.signIn()
-                            }
-                        }
+                            model.saved.isOn ? "checkmark" : "plus", label: savedLabel, isActive: model.saved.isOn,
+                            action: toggleSaved)
                     }
                     CollectionDownloadButton(source: download)
-                } trailing: {
-                    // Share lives in the menu: the row keeps two buttons a side.
-                    CircleIconButton("shuffle", label: "Shuffle") {
-                        actions.playList(page.tracks, shuffled: true, source: source)
-                    }
-                    CircleMenuButton(item: item)
+                    CircleMenuButton(item: .playlist(page.playlist))
                 }
                 CollectionDownloadStatus(source: download)
             }
+        }
+    }
+    #else
+    private var page: some View {
+        LoadStateView(state: model.state, style: .collection, retry: { model.retry(api: services.api) }) { list in
+            let page = list.content
+            let download = download(page, continuation: list.more.token)
+            CollectionList(
+                artwork: page.playlist.artwork, title: page.playlist.title, description: page.description,
+                shelves: page.shelves, closing: list.more == .end && !page.tracks.isEmpty ? closing(page) : nil,
+                download: download, width: width, play: { play(page, shuffled: $0) }
+            ) {
+                lines(page)
+            } songs: {
+                let context = PlayContext.growing(
+                    songs.holding(page.tracks), source: ItemActions.source(for: page.playlist))
+                // Songs may repeat: rows are keyed by position.
+                ForEach(Array(page.tracks.enumerated()), id: \.offset) { index, track in
+                    CollectionSongRow(song: track, context: context, editable: page.isEditable ? model : nil)
+                        .onAppear {
+                            // Asked for before the end shows, so that a flick runs on; `LoadMoreRow` has the rest.
+                            if index + 25 >= page.tracks.count, case .ready = list.more {
+                                model.loadMore(api: services.api)
+                            }
+                        }
+                }
+                if list.more != .end {
+                    LoadMoreRow(more: list.more) { model.loadMore(api: services.api) }
+                        .clearListRow()
+                } else if page.tracks.isEmpty {
+                    MessageView("This playlist is empty")
+                        .clearListRow()
+                }
+            }
+            .refreshable { await model.refresh(api: services.api) }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if page.isEditable {
+                        Button("Edit playlist", systemImage: "pencil") { isEditing = true }
+                    } else {
+                        Button(savedLabel, systemImage: model.saved.isOn ? "checkmark" : "plus", action: toggleSaved)
+                            .tint(model.saved.isOn ? BoomColor.accent : BoomColor.textPrimary)
+                    }
+                    CollectionDownloadButton(source: download)
+                    Menu("More actions", systemImage: "ellipsis") { ItemMenu(.playlist(page.playlist)) }
+                }
+            }
+        }
+        .inlineTitle()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .alert(
+            "Couldn't remove the song", isPresented: Binding(
+                get: { model.removalNotice != nil }, set: { if !$0 { model.removalNotice = nil } }),
+            presenting: model.removalNotice
+        ) { _ in
+            Button("OK") {}
+        } message: { notice in
+            Text(notice)
+        }
+    }
+
+    /// "50 songs, 3 hours, 2 minutes".
+    private func closing(_ page: PlaylistPage) -> String? {
+        page.statsText?.replacingOccurrences(of: " • ", with: ", ")
+    }
+    #endif
+
+    @ViewBuilder
+    private func lines(_ page: PlaylistPage) -> some View {
+        if let author = page.authorName {
+            HStack(spacing: 6) {
+                if let artwork = page.authorArtwork {
+                    ArtworkView(artwork, width: 22, isCircle: true)
+                }
+                Text(author)
+                    .font(.system(.subheadline))
+                    .foregroundStyle(BoomColor.textPrimary)
+            }
+            .frame(minHeight: 28)
+        }
+        if let facts = page.statsText ?? page.playlist.detailText {
+            Text(facts)
+        }
+    }
+
+    private func download(_ page: PlaylistPage, continuation: String?) -> CollectionDownloadSource {
+        CollectionDownloadSource(
+            kind: .playlist, entry: DownloadCollector.entry(for: page), songs: page.tracks, continuation: continuation)
+    }
+
+    private func play(_ page: PlaylistPage, shuffled: Bool) {
+        ItemActions(services: services, navigator: navigator)
+            .playList(page.tracks, shuffled: shuffled, source: ItemActions.source(for: page.playlist))
+    }
+
+    private var savedLabel: String { model.saved.isOn ? "Remove from library" : "Save to library" }
+
+    private func toggleSaved() {
+        if services.session.isSignedIn {
+            model.toggleSaved(api: services.api)
+        } else {
+            navigator.signIn()
         }
     }
 }

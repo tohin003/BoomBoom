@@ -3,64 +3,24 @@ import BoomModels
 import BoomPlayer
 import SwiftUI
 
-/// The tab's top bar: the title, then history, search and the account. Home's `TopBar` has no room for a third
-/// button, so this one repeats its layout.
-struct LibraryTopBar: View {
-    @Environment(AppServices.self) private var services
-    @Environment(\.isShellTabActive) private var isTabActive
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Text("Library")
-                .font(BoomFont.pageTitle)
-                .foregroundStyle(BoomColor.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            NavigationLink {
-                HistoryScreen()
-                    .reservesShellBars()
-            } label: {
-                barIcon("clock.arrow.circlepath", size: 20)
+extension View {
+    /// The hairline between two rows: from `start` (where the words begin) to the margin. The last row of a list has none.
+    func hairline(from start: CGFloat, isShown: Bool = true) -> some View {
+        overlay(alignment: .bottom) {
+            if isShown {
+                BoomColor.separator
+                    .frame(height: 0.5)
+                    .padding(.leading, start)
+                    .padding(.trailing, BoomMetrics.margin)
+                    .allowsHitTesting(false)
             }
-            .accessibilityLabel("History")
-            NavigationLink(value: BrowseRoute.search(query: nil)) {
-                barIcon("magnifyingglass", size: 20)
-            }
-            .accessibilityLabel("Search")
-            accountButton
         }
-        .foregroundStyle(BoomColor.textPrimary)
-        .padding(.leading, BoomMetrics.margin)
-        .padding(.trailing, 8)
-        .frame(height: 52)
-        .outOfVoiceOversReach(!isTabActive)
     }
 
-    private func barIcon(_ name: String, size: CGFloat) -> some View {
-        Image(systemName: name)
-            .font(.system(size: size, weight: .medium))
-            .frame(width: BoomMetrics.minimumTarget, height: BoomMetrics.minimumTarget)
-            .contentShape(Rectangle())
-    }
-
-    /// Straight to Settings, signed in or not: the accounts, the sound, the cache and downloads are all there, and
-    /// signed out the page itself offers the sign-in.
-    private var accountButton: some View {
-        NavigationLink(value: BrowseRoute.settings) {
-            Group {
-                if let account = services.session.account {
-                    ArtworkView(account.artwork, width: 30, isCircle: true)
-                } else if services.session.isSignedIn {
-                    Image(systemName: "person.crop.circle.fill").font(.system(size: 26))
-                } else {
-                    Image(systemName: "person.crop.circle").font(.system(size: 24))
-                }
-            }
-            .frame(width: BoomMetrics.minimumTarget, height: BoomMetrics.minimumTarget)
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel("Account and settings")
-        .accessibilityIdentifier("library.account")
+    /// The hairline under a row with a cover.
+    func rowHairline(isShown: Bool = true, isVideo: Bool = false) -> some View {
+        let cover = isVideo ? BoomMetrics.rowCover * 16 / 9 : BoomMetrics.rowCover
+        return hairline(from: BoomMetrics.margin + cover + BoomMetrics.rowSpacing, isShown: isShown)
     }
 }
 
@@ -96,20 +56,6 @@ struct SignedOutView: View {
     }
 }
 
-/// A row that darkens a little while pressed, like `ItemRow`.
-struct LibraryRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background {
-                if configuration.isPressed {
-                    BoomColor.surfaceRaised.opacity(0.6)
-                        .padding(.horizontal, -BoomMetrics.margin)
-                        .padding(.vertical, -4)
-                }
-            }
-    }
-}
-
 /// The two rows pinned above the playlists: "New playlist" and "Liked music".
 struct PinnedRow: View {
     enum Kind {
@@ -121,6 +67,7 @@ struct PinnedRow: View {
     let action: () -> Void
 
     @Environment(\.boomRowInset) private var inset
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
@@ -130,17 +77,17 @@ struct PinnedRow: View {
                     Text(title)
                         .font(BoomFont.itemTitle)
                         .foregroundStyle(BoomColor.textPrimary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     Text(subtitle)
                         .font(BoomFont.itemSubtitle)
                         .foregroundStyle(BoomColor.textSecondary)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(LibraryRowStyle())
+        .buttonStyle(RowButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityHint(kind == .newPlaylist ? "Opens a form" : "Opens")
         .padding(.horizontal, inset)
@@ -149,7 +96,7 @@ struct PinnedRow: View {
     }
 
     private var title: String {
-        kind == .newPlaylist ? "New playlist" : "Liked music"
+        kind == .newPlaylist ? "New playlist" : DeviceText.title("Liked music")
     }
 
     private var subtitle: String {
@@ -180,6 +127,14 @@ struct PinnedRow: View {
     }
 }
 
+private extension PlaylistItem {
+    /// The second line among other playlists, where "Playlist" says nothing: whose it is and how long.
+    var libraryLine: String {
+        let line = MusicItem.playlist(self).subtitle, kind = "Playlist • "
+        return line.hasPrefix(kind) ? String(line.dropFirst(kind.count)) : line
+    }
+}
+
 /// A playlist of the listener's own as a row: the menu adds Edit and Delete to the usual entries.
 struct OwnPlaylistRow: View {
     let playlist: PlaylistItem
@@ -189,6 +144,7 @@ struct OwnPlaylistRow: View {
     @Environment(AppServices.self) private var services
     @Environment(\.boomNavigator) private var navigator
     @Environment(\.boomRowInset) private var inset
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var item: MusicItem { .playlist(playlist) }
 
@@ -203,17 +159,17 @@ struct OwnPlaylistRow: View {
                         Text(playlist.title)
                             .font(BoomFont.itemTitle)
                             .foregroundStyle(BoomColor.textPrimary)
-                            .lineLimit(1)
-                        Text(item.subtitle)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        Text(playlist.libraryLine)
                             .font(BoomFont.itemSubtitle)
                             .foregroundStyle(BoomColor.textSecondary)
-                            .lineLimit(1)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     }
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(LibraryRowStyle())
+            .buttonStyle(RowButtonStyle())
             .accessibilityElement(children: .combine)
             .accessibilityHint("Opens")
 
@@ -222,7 +178,6 @@ struct OwnPlaylistRow: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 17, weight: .semibold))
-                    .moreGlyphTurn()
                     .foregroundStyle(BoomColor.textSecondary)
                     .frame(width: BoomMetrics.minimumTarget, height: BoomMetrics.minimumTarget)
                     .contentShape(Rectangle())
@@ -259,11 +214,11 @@ struct OwnPlaylistCard: View {
                 ArtworkView(playlist.artwork, width: width, cornerRadius: BoomMetrics.cardRadius)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playlist.title)
-                        .font(BoomFont.itemTitle)
+                        .font(BoomFont.cardTitle)
                         .foregroundStyle(BoomColor.textPrimary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(item.subtitle)
+                    Text(playlist.libraryLine)
                         .font(BoomFont.itemSubtitle)
                         .foregroundStyle(BoomColor.textSecondary)
                         .lineLimit(2)
@@ -274,7 +229,7 @@ struct OwnPlaylistCard: View {
             .frame(width: width, alignment: .top)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens")
         .contextMenu {

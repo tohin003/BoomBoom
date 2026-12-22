@@ -50,6 +50,7 @@ public struct MacPlayerBar: View {
         .glassEffect(.regular, in: ConcentricRectangle(corners: .concentric(minimum: .fixed(16)), isUniform: true))
         .environment(\.colorScheme, .dark)
         .animation(.snappy(duration: 0.25), value: fit)
+        .task(id: player.current?.artwork) { await CoverColors.shared.load(player.current?.artwork) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Player")
     }

@@ -2,86 +2,87 @@ import BoomDesign
 import BoomPlayer
 import SwiftUI
 
-/// The equaliser and amplifier. The iPhone shows it as a sheet, the Mac in a window of its own. Every change applies
-/// to the sound at once.
+/// The equaliser and amplifier: the graph, which is the equaliser itself, and under it the rest of the sound in groups.
+/// Every change applies to the sound at once. The iPhone shows it as a sheet whose graph stays while the groups scroll,
+/// the Mac in a window that holds all of it.
 ///
-/// The header (Done, Reset, the master switch, "Original") stays put; the graph, faders and sections scroll under it.
-/// Only the meter views read the store's live levels, so the rest redraws only when a setting changes.
+/// Only the spectrum and the meters read the store's live levels, so the rest redraws only when a setting changes.
 public struct EqualizerScreen: View {
     @Environment(AppServices.self) private var services
     @Environment(\.dismiss) private var dismiss
-    /// The band a finger is on, if any: lights its point on the graph and stops the sheet from being pulled down.
-    @State private var activeBand: Int?
-    @State private var isConfirmingReset = false
+    @State private var chosen: UUID?
+    @State private var isGraphTouched = false
+    @State private var prompt: SoundPrompt?
     #if os(macOS)
     @Environment(\.isOnScreen) private var isOnScreen
+    @State private var isDropTarget = false
+    #else
+    @State private var height: CGFloat = 800
     #endif
-    private let showsDone: Bool
 
-    /// - Parameter showsDone: The sheet's Done button. A window closes with its own close button: pass false there.
-    public init(showsDone: Bool = true) {
-        self.showsDone = showsDone
-    }
+    public init() {}
+
+    private var equalizer: EqualizerStore { services.equalizer }
 
     public var body: some View {
-        let equalizer = services.equalizer
+        frame
+            .modifier(SoundPrompts(prompt: $prompt, equalizer: equalizer) { take(file: $0) })
+            .onChange(of: equalizer.settings.points.map(\.id)) { _, ids in
+                if let chosen, !ids.contains(chosen) { self.chosen = nil }
+            }
+    }
+
+    // MARK: The Mac's window
+
+    #if os(macOS)
+    private var frame: some View {
         let settings = equalizer.settings
-        VStack(spacing: 0) {
-            SoundHeader(
-                isEnabled: settings.isEnabled, isComparing: equalizer.isComparing, equalizer: equalizer,
-                onDone: showsDone ? { dismiss() } : nil,
-                onReset: {
-                    if Self.hasChanges(settings) {
-                        isConfirmingReset = true
-                    } else {
-                        equalizer.reset()
-                    }
-                })
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    VStack(spacing: 14) {
-                        graph(equalizer, settings: settings)
-                        SoundFaders(gains: settings.gains, isEnabled: settings.isEnabled, equalizer: equalizer, activeBand: $activeBand)
-                    }
-                    .padding(.top, 6)
-                    SoundPresets(
-                        presets: equalizer.presets, favoriteIDs: equalizer.favoritePresetIDs,
-                        selectedID: equalizer.selectedPresetID, equalizer: equalizer)
-                    SoundSectionsLayout {
-                        SoundToneSection(bass: settings.bass, treble: settings.treble, isEnabled: settings.isEnabled, equalizer: equalizer)
-                        SoundAmplifierSection(
-                            boost: settings.boost, preamp: settings.preamp, headroom: settings.headroom,
-                            isEnabled: settings.isEnabled, isLimiterOn: settings.isLimiterEnabled,
-                            isAutoHeadroomOn: settings.isAutoHeadroomEnabled,
-                            isNormalising: settings.isLoudnessNormalizationEnabled, equalizer: equalizer)
-                        SoundEnhanceSection(deepBass: settings.deepBass, air: settings.air, isEnabled: settings.isEnabled, equalizer: equalizer)
-                        SoundStereoSection(
-                            width: settings.width, balance: settings.balance, crossfeed: settings.crossfeed,
-                            isSpatial: settings.isSpatialEnabled, isHeadTracking: settings.isHeadTrackingEnabled,
-                            isHeadTrackingAvailable: equalizer.isHeadTrackingAvailable,
-                            isEnabled: settings.isEnabled, equalizer: equalizer)
-                        SoundOutputSection(meter: equalizer.meter)
-                    }
+        return VStack(spacing: 14) {
+            graph(settings)
+                .frame(maxHeight: .infinity)
+            if settings.mode == .parametric {
+                SoundPointRow(points: settings.points, equalizer: equalizer, chosen: $chosen)
+                    .padding(.horizontal, 6)
+            }
+            HStack(alignment: .top, spacing: 12) {
+                VStack(spacing: 12) {
+                    fullSound(settings)
+                    amplifier(settings)
                 }
-                .padding(.horizontal, BoomMetrics.margin)
-                .padding(.bottom, 40)
+                VStack(spacing: 12) {
+                    tone(settings)
+                    enhance(settings)
+                }
+                stereo(settings)
             }
-            .scrollIndicators(.hidden)
-            .accessibilityIdentifier("sound.scroll")
+            .fixedSize(horizontal: false, vertical: true)
+            output(settings)
         }
-        .background(BoomColor.background.ignoresSafeArea())
-        .environment(\.colorScheme, .dark)
-        .interactiveDismissDisabled(activeBand != nil)
-        .confirmationDialog("Reset the sound?", isPresented: $isConfirmingReset, titleVisibility: .visible) {
-            Button(DeviceText.title("Reset everything"), role: .destructive) {
-                withAnimation(.snappy(duration: 0.35)) { equalizer.reset() }
+        .controlSize(.small)
+        .font(.callout)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 20)
+        .toolbar {
+            ToolbarItem(placement: .principal) { modePicker(settings).fixedSize() }
+            ToolbarItem(placement: .primaryAction) { menu }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) { compare(settings) }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+            ToolbarItem(placement: .primaryAction) { master(settings).controlSize(.small).padding(.trailing, 6) }
+                .sharedBackgroundVisibility(.hidden)
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first else { return false }
+            take(file: url)
+            return true
+        } isTargeted: { isDropTarget = $0 }
+        .overlay {
+            if isDropTarget {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(BoomColor.accent, lineWidth: 3).padding(6).allowsHitTesting(false)
             }
-            .accessibilityIdentifier("sound.reset.confirm")
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Bands, tone, amplifier, enhance, stereo and Spatial go back to their defaults. The master switch and loudness normalising stay as they are.")
         }
-        #if os(macOS)
+        .onPasteCommand(of: [.plainText, .fileURL]) { _ in paste() }
         // The meters run while the window can be seen (its scene `watchesOnScreen`): not while it is closed,
         // minimised, covered whole, on another Space or hidden with the app. The task ends, and lets go of the
         // meter, as soon as that changes or the screen goes.
@@ -92,195 +93,167 @@ public struct EqualizerScreen: View {
             equalizer.stopMetering()
         }
         .onDisappear { equalizer.setComparing(false) }
-        #else
+    }
+    #else
+
+    // MARK: The iPhone's sheet
+
+    private var frame: some View {
+        let settings = equalizer.settings
+        return NavigationStack {
+            // Over the list and not a bar in it: rows sliding by behind the curve would be read as part of it.
+            VStack(spacing: 0) {
+                VStack(spacing: 10) {
+                    HStack {
+                        menu.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
+                        Spacer()
+                        compare(settings).glassEffect(.regular.interactive(), in: .capsule)
+                    }
+                    // Any larger and the sound's name is cut off; the form below grows all the way.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    graph(settings)
+                        .frame(height: min(max(height * 0.3, 170), 270))
+                        .padding(.horizontal, -8)
+                    modePicker(settings)
+                    if settings.mode == .parametric {
+                        SoundPointRow(points: settings.points, equalizer: equalizer, chosen: $chosen)
+                    }
+                }
+                .padding(.horizontal, BoomMetrics.margin)
+                .padding(.bottom, 10)
+                Form {
+                    fullSound(settings)
+                    amplifier(settings)
+                    tone(settings)
+                    enhance(settings)
+                    stereo(settings)
+                    output(settings)
+                }
+                .contentMargins(.top, 6, for: .scrollContent)
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .accessibilityIdentifier("sound.scroll")
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("Equaliser")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done", role: .close) { dismiss() }
+                        .tint(.primary)
+                        .accessibilityIdentifier("sound.done")
+                }
+                ToolbarItem(placement: .primaryAction) { master(settings) }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        .interactiveDismissDisabled(isGraphTouched)
         .onAppear { equalizer.startMetering() }
         .onDisappear {
             equalizer.setComparing(false)
             equalizer.stopMetering()
         }
-        #endif
+    }
+    #endif
+
+    // MARK: The parts, the same on both
+
+    private func graph(_ settings: SoundSettings) -> some View {
+        SoundInstrument(
+            settings: settings, isComparing: equalizer.isComparing, equalizer: equalizer, chosen: $chosen, isTouched: $isGraphTouched)
     }
 
-    private func graph(_ equalizer: EqualizerStore, settings: SoundSettings) -> some View {
-        // Flat while off: the sound then passes untouched, whatever the faders say.
-        let isLive = settings.isEnabled
-        let curve = isLive ? settings.response(at: GraphScale.frequencies) : Self.flatCurve
-        let points = isLive ? settings.response(at: EqualizerStore.bands.map(\.frequency)) : Self.flatPoints
-        return SoundGraph(
-            curve: curve, points: points, isEnabled: isLive, isComparing: equalizer.isComparing,
-            meter: equalizer.meter, activeBand: activeBand)
+    private var menu: some View {
+        SoundMenu(
+            presets: equalizer.presets, favoriteIDs: equalizer.favoritePresetIDs, selectedID: equalizer.selectedPresetID,
+            hasPoints: !equalizer.settings.points.isEmpty, hasOwnPoints: equalizer.settings.hasOwnPoints, equalizer: equalizer, prompt: $prompt, onPaste: paste)
     }
 
-    private static let flatCurve = [Double](repeating: 0, count: GraphScale.frequencies.count)
-    private static let flatPoints = [Double](repeating: 0, count: EqualizerStore.bands.count)
-
-    /// True when Reset would undo something worth asking about.
-    static func hasChanges(_ settings: SoundSettings) -> Bool {
-        var plain = SoundSettings()
-        plain.isEnabled = settings.isEnabled
-        plain.isLoudnessNormalizationEnabled = settings.isLoudnessNormalizationEnabled
-        return settings != plain
-    }
-}
-
-/// The sections under the presets: one column on the iPhone (a Group, so they stack in the screen's own column as
-/// before), and side by side in a Mac window wide enough for two.
-private struct SoundSectionsLayout<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        #if os(macOS)
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 340), spacing: 24, alignment: .top)], alignment: .leading,
-            spacing: 28
+    private func modePicker(_ settings: SoundSettings) -> some View {
+        Picker("Equaliser", selection: Binding(
+            get: { settings.mode }, set: { mode in withAnimation(.snappy(duration: 0.3)) { equalizer.setMode(mode) } })
         ) {
-            content
+            Text("Graphic").tag(EqualizerMode.graphic)
+            Text("Parametric").tag(EqualizerMode.parametric)
         }
-        #else
-        Group { content }
-        #endif
-    }
-}
-
-/// Done, the title and Reset; under them the master switch and the press-and-hold "Original" button.
-private struct SoundHeader: View {
-    let isEnabled: Bool
-    let isComparing: Bool
-    let equalizer: EqualizerStore
-    /// Nil hides Done (the Mac's window).
-    let onDone: (() -> Void)?
-    let onReset: () -> Void
-
-    var body: some View {
-        VStack(spacing: 10) {
-            ZStack {
-                Text("Sound")
-                    .font(.system(.headline, weight: .bold))
-                    .foregroundStyle(BoomColor.textPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                HStack {
-                    if let onDone {
-                        Button("Done", action: onDone)
-                            .font(.system(.body, weight: .semibold))
-                            .foregroundStyle(BoomColor.accent)
-                            .frame(minWidth: BoomMetrics.minimumTarget, minHeight: BoomMetrics.minimumTarget)
-                            .accessibilityIdentifier("sound.done")
-                    }
-                    Spacer()
-                    Button(action: onReset) {
-                        Label("Reset", systemImage: "arrow.counterclockwise")
-                            .labelStyle(.titleOnly)
-                    }
-                    .font(.system(.body))
-                    .foregroundStyle(BoomColor.textPrimary)
-                    .frame(minWidth: BoomMetrics.minimumTarget, minHeight: BoomMetrics.minimumTarget)
-                    .accessibilityHint("Sets every band, the tone, the amplifier and stereo back to flat")
-                    .accessibilityIdentifier("sound.reset")
-                }
-            }
-            HStack(spacing: 10) {
-                MasterSwitch(isOn: isEnabled, equalizer: equalizer)
-                OriginalButton(isComparing: isComparing, isEnabled: isEnabled, equalizer: equalizer)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, BoomMetrics.margin)
-        .padding(.top, 10)
-        .padding(.bottom, 10)
-        .background(BoomColor.background)
-        .overlay(alignment: .bottom) { Rectangle().fill(BoomColor.separator).frame(height: 0.5) }
-    }
-}
-
-private struct MasterSwitch: View {
-    let isOn: Bool
-    let equalizer: EqualizerStore
-
-    var body: some View {
-        Toggle(isOn: Binding(get: { isOn }, set: { equalizer.setEnabled($0) })) {
-            HStack(spacing: 10) {
-                Image(systemName: "power")
-                    .font(.system(size: 15, weight: .heavy))
-                    .foregroundStyle(isOn ? BoomColor.onAccent : BoomColor.textSecondary)
-                    .frame(width: 30, height: 30)
-                    .background(isOn ? BoomColor.accent : BoomColor.surfaceRaised, in: Circle())
-                    .shadow(color: isOn ? BoomColor.accent.opacity(0.55) : .clear, radius: 6)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Equaliser")
-                        .font(BoomFont.button)
-                        .foregroundStyle(BoomColor.textPrimary)
-                    Text(isOn ? "On" : "Off: untouched")
-                        .font(BoomFont.caption.weight(.semibold))
-                        .foregroundStyle(isOn ? BoomColor.accent : BoomColor.textTertiary)
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            }
-        }
-        .toggleStyle(SoundToggleStyle())
-        .padding(.leading, 8)
-        .padding(.trailing, 12)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(BoomColor.surface, in: .rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(isOn ? BoomColor.accent.opacity(0.4) : Color.white.opacity(0.06)))
-        .sensoryFeedback(.impact(weight: .medium), trigger: isOn)
-        .accessibilityLabel("Equaliser")
-        .accessibilityIdentifier("sound.master")
-        .animation(.snappy(duration: 0.25), value: isOn)
-    }
-}
-
-/// Press and hold to hear the song as it was made; let go to hear the settings again.
-private struct OriginalButton: View {
-    let isComparing: Bool
-    let isEnabled: Bool
-    let equalizer: EqualizerStore
-
-    var body: some View {
-        VStack(spacing: 1) {
-            HStack(spacing: 5) {
-                Image(systemName: isComparing ? "ear.fill" : "ear")
-                    .font(.system(size: 13, weight: .bold))
-                Text("Original")
-                    .font(BoomFont.button)
-            }
-            Text(isComparing ? "Hearing original" : "Hold to compare")
-                .font(.caption2.weight(.semibold))
-                .opacity(0.8)
-                .lineLimit(2)
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.75)
-        .multilineTextAlignment(.center)
-        .foregroundStyle(isComparing ? BoomColor.onAccent : BoomColor.textPrimary)
-        .padding(.horizontal, 12)
-        .frame(width: 132)
-        .frame(maxHeight: .infinity)
-        .background(isComparing ? BoomColor.accent : BoomColor.surface, in: .rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(isComparing ? 0 : 0.12)))
-        .scaleEffect(isComparing ? 0.96 : 1)
-        .opacity(isEnabled ? 1 : 0.5)
-        .animation(.snappy(duration: 0.15), value: isComparing)
-        .overlay { TouchSurface(mode: .immediate) { handle($0) } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Original")
-        .accessibilityValue(isComparing ? "Hearing the original" : "Off")
-        .accessibilityHint("Hold to hear the song as it was made, without these settings")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { equalizer.setComparing(!equalizer.isComparing) }
-        .accessibilityIdentifier("sound.original")
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityIdentifier("sound.mode")
     }
 
-    private func handle(_ event: FingerEvent) {
-        switch event {
-        case .began:
-            SoundHaptics.tick()
-            equalizer.setComparing(true)
-        case .ended, .cancelled:
-            equalizer.setComparing(false)
-        case .moved, .tapped:
-            break
+    private func compare(_ settings: SoundSettings) -> some View {
+        CompareButton(isComparing: equalizer.isComparing, isEnabled: settings.isEnabled || settings.isFullSoundEnabled, equalizer: equalizer)
+    }
+
+    private func master(_ settings: SoundSettings) -> some View {
+        Toggle("Equaliser", isOn: Binding(get: { settings.isEnabled }, set: { equalizer.setEnabled($0) }))
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .tint(BoomColor.accent)
+            .help("Turns the whole sound processing on and off")
+            .sensoryFeedback(.impact(weight: .medium), trigger: settings.isEnabled)
+            .accessibilityIdentifier("sound.master")
+    }
+
+    private func fullSound(_ settings: SoundSettings) -> some View {
+        SoundFullGroup(isOn: settings.isFullSoundEnabled, equalizer: equalizer)
+    }
+
+    private func amplifier(_ settings: SoundSettings) -> some View {
+        SoundAmplifierGroup(
+            boost: settings.boost, preamp: settings.preamp, headroom: settings.headroom, isEnabled: settings.isEnabled,
+            isLimiterOn: settings.isLimiterEnabled, isAutoHeadroomOn: settings.isAutoHeadroomEnabled, equalizer: equalizer)
+    }
+
+    private func tone(_ settings: SoundSettings) -> some View {
+        SoundToneGroup(bass: settings.bass, treble: settings.treble, isEnabled: settings.isEnabled, equalizer: equalizer)
+    }
+
+    private func enhance(_ settings: SoundSettings) -> some View {
+        SoundEnhanceGroup(deepBass: settings.deepBass, air: settings.air, isEnabled: settings.isEnabled, equalizer: equalizer)
+    }
+
+    private func stereo(_ settings: SoundSettings) -> some View {
+        SoundStereoGroup(
+            width: settings.width, balance: settings.balance, crossfeed: settings.crossfeed, isSpatial: settings.isSpatialEnabled,
+            isHeadTracking: settings.isHeadTrackingEnabled, isHeadTrackingAvailable: equalizer.isHeadTrackingAvailable,
+            isEnabled: settings.isEnabled, equalizer: equalizer)
+    }
+
+    private func output(_ settings: SoundSettings) -> some View {
+        SoundOutputGroup(
+            outputName: equalizer.output?.name, keepsSoundPerOutput: equalizer.keepsSoundPerOutput,
+            isNormalising: settings.isLoudnessNormalizationEnabled, equalizer: equalizer)
+    }
+
+    // MARK: Import
+
+    private func take(file: URL) {
+        let isScoped = file.startAccessingSecurityScopedResource()
+        defer { if isScoped { file.stopAccessingSecurityScopedResource() } }
+        do {
+            take(try Data(contentsOf: file, options: .mappedIfSafe), named: file.lastPathComponent)
+        } catch {
+            prompt = .notice(title: "The file could not be opened", message: error.localizedDescription)
+        }
+    }
+
+    private func paste() {
+        // Also empty when the listener does not allow the paste.
+        guard let text = SoundClipboard.text, !text.isEmpty else {
+            prompt = .notice(title: "Nothing to paste", message: "Copy the text of a ParametricEq file first.")
+            return
+        }
+        take(Data(text.utf8), named: nil)
+    }
+
+    private func take(_ data: Data, named name: String?) {
+        do {
+            let taken = try withAnimation(.snappy(duration: 0.35)) { try equalizer.importPreset(from: data, named: name) }
+            chosen = nil
+            if let note = taken.note { prompt = .notice(title: "Imported “\(taken.preset.name)”", message: note) }
+        } catch {
+            prompt = .notice(title: "This could not be imported", message: error.localizedDescription)
         }
     }
 }

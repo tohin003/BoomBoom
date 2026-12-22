@@ -2,17 +2,13 @@ import BoomDesign
 import BoomPlayer
 import SwiftUI
 
-// The only views that read `LevelMeter`. It changes thirty times a second; anything that reads it redraws that
-// often, so each meter is its own small view and the screen around them never touches it.
+// The only views besides the spectrum that read `LevelMeter`. It changes thirty times a second; anything that reads it
+// redraws that often, so each is its own small view and the screen around them never touches it.
 
-/// Left and right output, −60…0 dBFS: the average (RMS) level solid, the peak as the bar's lighter tip, a peak-hold
-/// mark, and a clip light.
+/// Left and right output, −60…0 dBFS: the average (RMS) level solid, the peak lighter, a mark that holds the peak. Past
+/// full scale the end of the bar turns red.
 struct SoundOutputMeters: View {
     let meter: LevelMeter
-
-    private static let marks: [Float] = [-60, -40, -30, -20, -12, -6, -3, 0]
-    private static let labelWidth: CGFloat = 16
-    private static let lightWidth: CGFloat = 30
 
     var body: some View {
         let channels = [
@@ -20,26 +16,14 @@ struct SoundOutputMeters: View {
             Channel(name: "R", peak: meter.right, rms: meter.rmsRight, hold: meter.holdRight),
         ]
         let isClipping = meter.isClipping
-        VStack(spacing: 6) {
+        ZStack {
+            MeterWords()
             Canvas { context, size in
                 draw(&context, size: size, channels: channels, isClipping: isClipping)
             }
-            .frame(height: 38)
-            Canvas { context, size in
-                let width = size.width - Self.labelWidth - Self.lightWidth
-                for mark in Self.marks {
-                    context.draw(
-                        Text(mark == 0 ? "0" : "\(Int(mark))".replacingOccurrences(of: "-", with: "−"))
-                            .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(BoomColor.textTertiary),
-                        at: CGPoint(x: Self.labelWidth + Self.position(mark) * width, y: size.height / 2))
-                }
-                context.draw(
-                    Text("CLIP").font(.system(size: 8, weight: .heavy)).foregroundStyle(BoomColor.textTertiary),
-                    at: CGPoint(x: size.width - Self.lightWidth / 2 + 3, y: size.height / 2))
-            }
-            .frame(height: 10)
         }
+        .frame(height: 36)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement()
         .accessibilityLabel("Output level")
         .accessibilityValue(
@@ -61,160 +45,99 @@ struct SoundOutputMeters: View {
     }
 
     private func draw(_ context: inout GraphicsContext, size: CGSize, channels: [Channel], isClipping: Bool) {
-        let barHeight: CGFloat = 14
-        let width = size.width - Self.labelWidth - Self.lightWidth
         for (row, channel) in channels.enumerated() {
-            let top = CGFloat(row) * (size.height - barHeight)
-            context.draw(
-                Text(channel.name).font(.system(size: 10, weight: .heavy)).foregroundStyle(BoomColor.textTertiary),
-                at: CGPoint(x: 5, y: top + barHeight / 2))
-            let track = CGRect(x: Self.labelWidth, y: top, width: width, height: barHeight)
-            context.fill(Path(roundedRect: track, cornerRadius: 3), with: .color(Color.white.opacity(0.07)))
-
+            let track = Self.track(row, in: size)
             var bar = context
             bar.clip(to: Path(roundedRect: track, cornerRadius: 3))
-            let colours = MeterColours.gradient
-            let peakX = Self.position(channel.peak) * width
-            if peakX > 0.5 {
-                bar.opacity = 0.42
+            func fill(_ level: Float, _ opacity: Double) {
                 bar.fill(
-                    Path(CGRect(x: track.minX, y: top, width: peakX, height: barHeight)),
-                    with: .linearGradient(colours, startPoint: CGPoint(x: track.minX, y: 0), endPoint: CGPoint(x: track.maxX, y: 0)))
-                bar.opacity = 1
+                    Path(CGRect(x: track.minX, y: track.minY, width: Self.position(level) * track.width, height: track.height)),
+                    with: .color(.white.opacity(opacity)))
             }
-            let rmsX = Self.position(channel.rms) * width
-            if rmsX > 0.5 {
-                bar.fill(
-                    Path(CGRect(x: track.minX, y: top, width: rmsX, height: barHeight)),
-                    with: .linearGradient(colours, startPoint: CGPoint(x: track.minX, y: 0), endPoint: CGPoint(x: track.maxX, y: 0)))
-            }
-            // Segment gaps give the bar its hardware look.
-            var gaps = Path()
-            var x = track.minX + 5
-            while x < track.maxX {
-                gaps.addRect(CGRect(x: x, y: top, width: 1.5, height: barHeight))
-                x += 5
-            }
-            bar.fill(gaps, with: .color(BoomColor.surface.opacity(0.75)))
-
+            fill(0, 0.1)
+            fill(channel.peak, 0.3)
+            fill(channel.rms, 0.55)
             if channel.hold > LevelMeter.floor + 1 {
-                let holdX = track.minX + Self.position(channel.hold) * width
-                context.fill(
-                    Path(CGRect(x: min(holdX, track.maxX - 2) - 1, y: top - 1, width: 2, height: barHeight + 2)),
-                    with: .color(channel.hold >= -0.5 ? BoomColor.destructive : BoomColor.textPrimary))
+                bar.fill(
+                    Path(CGRect(x: track.minX + Self.position(channel.hold) * track.width - 2, y: track.minY, width: 2, height: track.height)),
+                    with: .color(.white))
             }
-            let light = CGRect(x: size.width - Self.lightWidth + 8, y: top, width: Self.lightWidth - 10, height: barHeight)
-            context.fill(
-                Path(roundedRect: light, cornerRadius: 3),
-                with: .color(isClipping ? BoomColor.destructive : Color.white.opacity(0.08)))
+            if isClipping {
+                bar.fill(
+                    Path(CGRect(x: track.maxX - 14, y: track.minY, width: 14, height: track.height)), with: .color(BoomColor.destructive))
+            }
+        }
+    }
+
+    fileprivate static func track(_ row: Int, in size: CGSize) -> CGRect {
+        CGRect(x: 16, y: 2 + CGFloat(row) * 10, width: max(size.width - 24, 1), height: 6)
+    }
+}
+
+/// The meters' letters and scale: apart, since they never change while the bars do thirty times a second.
+private struct MeterWords: View {
+    private static let marks: [Float] = [-60, -30, -18, -12, -6, -3, 0]
+
+    var body: some View {
+        Canvas { context, size in
+            for (row, name) in ["L", "R"].enumerated() {
+                context.draw(
+                    Text(name).font(.caption2.weight(.medium)).foregroundStyle(BoomColor.textSecondary),
+                    at: CGPoint(x: 0, y: SoundOutputMeters.track(row, in: size).midY), anchor: .leading)
+            }
+            let track = SoundOutputMeters.track(0, in: size)
+            for mark in Self.marks {
+                context.draw(
+                    Text(mark == 0 ? "0" : SoundText.whole(Double(mark))).font(.caption2.monospacedDigit())
+                        .foregroundStyle(BoomColor.textSecondary),
+                    at: CGPoint(x: track.minX + SoundOutputMeters.position(mark) * track.width, y: size.height - 6),
+                    anchor: mark == LevelMeter.floor ? .leading : .center)
+            }
         }
     }
 }
 
-private enum MeterColours {
-    /// Green-free on purpose: the app's yellow up to −6 dB, deepening to amber, red at full scale.
-    static let gradient = Gradient(stops: [
-            .init(color: BoomColor.accent.opacity(0.75), location: 0),
-            .init(color: BoomColor.accent, location: 0.72),
-            .init(color: BoomColor.accentDeep, location: 0.9),
-            .init(color: BoomColor.destructive, location: 1),
-    ])
-}
-
-/// How hard the limiter is working: a bar that grows downward from 0 to −12 dB, and the figure. Beside the boost so
-/// the listener sees the boost being caught.
-struct LimiterMeter: View {
+/// What the amplifier really gives, measured over the last three seconds: after it against before it, so the preamp and
+/// the bands are not part of the figure, and the words do not claim it.
+struct LoudnessReading: View {
     let meter: LevelMeter
-    let isLimiterOn: Bool
-    let isEnabled: Bool
-
-    private static let scale: Float = 12
 
     var body: some View {
-        let reduction = isEnabled && isLimiterOn ? meter.gainReduction : 0
-        let isActive = reduction >= 0.1
-        VStack(spacing: 6) {
-            Text("LIMITER")
-                .font(.system(size: 9, weight: .heavy))
-                .foregroundStyle(BoomColor.textTertiary)
-                .fixedSize()
-            HStack(alignment: .top, spacing: 4) {
-                Canvas { context, size in
-                    let track = CGRect(origin: .zero, size: size)
-                    context.fill(Path(roundedRect: track, cornerRadius: 4), with: .color(Color.white.opacity(0.07)))
-                    let depth = CGFloat(min(reduction, Self.scale) / Self.scale) * size.height
-                    if depth > 0.5 {
-                        context.fill(
-                            Path(roundedRect: CGRect(x: 0, y: 0, width: size.width, height: depth), cornerRadius: 4),
-                            with: .linearGradient(
-                                Gradient(colors: [BoomColor.accentDeep, BoomColor.destructive]),
-                                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-                    }
-                    var ticks = Path()
-                    for decibels in stride(from: 3, to: Self.scale, by: 3) {
-                        let y = CGFloat(Float(decibels) / Self.scale) * size.height
-                        ticks.addRect(CGRect(x: 0, y: y, width: size.width, height: 1))
-                    }
-                    context.fill(ticks, with: .color(BoomColor.surface.opacity(0.8)))
+        Text(Self.words(gain: meter.loudness.map { Float($0.gain) }))
+            .monospacedDigit()
+            .accessibilityIdentifier("sound.loudness")
+    }
+
+    static func words(gain: Float?) -> String {
+        guard let gain else { return "Loudness is measured while music plays" }
+        let size = (abs(gain) * 10).rounded() / 10
+        if size == 0 { return "The amplifier adds nothing" }
+        // The sound is kept under full scale with the limiter's switch off, too, so the words do not name it.
+        return String(format: gain > 0 ? "The amplifier adds %.1f dB" : "%.1f dB taken off to stay clean", size)
+    }
+}
+
+/// How much the amplifier and the limiter hold back right now: turned down or rounded off.
+struct LimiterReading: View {
+    let meter: LevelMeter
+
+    var body: some View {
+        let reduction = meter.gainReduction
+        HStack(spacing: 8) {
+            // Whole decibels: a figure that changes thirty times a second cannot be read. The bar shows the rest.
+            Text(reduction < 0.5 ? "Nothing held back" : "\(Int(reduction.rounded())) dB held back")
+                .monospacedDigit()
+            Spacer(minLength: 0)
+            Capsule().fill(.white.opacity(0.1))
+                .frame(width: 72, height: 6)
+                .overlay(alignment: .trailing) {
+                    Capsule().fill(.white.opacity(0.7)).frame(width: 72 * CGFloat(min(reduction / 12, 1)))
                 }
-                .frame(width: 14)
-                Canvas { context, size in
-                    for decibels in [0, 3, 6, 9, 12] {
-                        context.draw(
-                            Text(decibels == 0 ? "0" : "−\(decibels)")
-                                .font(.system(size: 8, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(BoomColor.textTertiary),
-                            at: CGPoint(x: 0, y: min(max(CGFloat(Float(decibels) / Self.scale) * size.height, 5), size.height - 5)),
-                            anchor: .leading)
-                    }
-                }
-                .frame(width: 18)
-            }
-            .frame(maxHeight: .infinity)
-            Text(!isLimiterOn ? "Off" : isActive ? String(format: "−%.1f", reduction) : "Idle")
-                .font(BoomFont.time.weight(.bold))
-                .foregroundStyle(isActive ? BoomColor.accent : BoomColor.textTertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .clipShape(.capsule)
         }
-        .frame(width: 46)
         .accessibilityElement()
         .accessibilityLabel("Limiter")
-        .accessibilityValue(
-            !isLimiterOn ? "Off" : isActive ? String(format: "Holding back %.1f dB", reduction) : "Idle")
+        .accessibilityValue(reduction < 0.1 ? "Idle" : String(format: "Holding back %.1f dB", reduction))
         .accessibilityIdentifier("sound.limiterMeter")
-    }
-}
-
-/// A red warning while the output goes past full scale (possible only with clip protection off).
-struct ClipWarning: View {
-    let meter: LevelMeter
-    let isLimiterOn: Bool
-
-    var body: some View {
-        let isClipping = !isLimiterOn && meter.isClipping
-        if !isLimiterOn {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: isClipping ? "exclamationmark.triangle.fill" : "exclamationmark.triangle")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(isClipping ? BoomColor.onAccent : BoomColor.destructive)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isClipping ? "Clipping: the sound is distorting" : "Clip protection is off")
-                        .font(BoomFont.button)
-                    Text("Loud passages can distort. Turn clip protection on, or lower the boost or preamp.")
-                        .font(BoomFont.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(isClipping ? BoomColor.onAccent : BoomColor.textPrimary)
-                Spacer(minLength: 0)
-            }
-            .padding(12)
-            .background(
-                isClipping ? BoomColor.destructive : BoomColor.destructive.opacity(0.14),
-                in: .rect(cornerRadius: BoomMetrics.cardRadius + 2))
-            .animation(.easeOut(duration: 0.12), value: isClipping)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("sound.clipWarning")
-        }
     }
 }

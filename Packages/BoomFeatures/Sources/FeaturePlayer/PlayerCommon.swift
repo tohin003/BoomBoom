@@ -34,54 +34,8 @@ struct PressScaleStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .animation(.snappy(duration: 0.18), value: configuration.isPressed)
-    }
-}
-
-/// A turning arc, drawn around a play button while the song loads or buffers. Still while the window cannot be seen.
-struct SpinnerRing: View {
-    var color: Color = BoomColor.accent
-    var lineWidth: CGFloat = 3
-
-    @Environment(\.isOnScreen) private var isOnScreen
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: nil, paused: !isOnScreen)) { context in
-            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
-            Circle()
-                .trim(from: 0, to: 0.28)
-                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(turn * 360))
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// Three bouncing bars marking the entry that is playing. Still while paused, and while the window cannot be seen.
-struct PlayingBars: View {
-    var isPlaying: Bool
-    var color: Color = BoomColor.accent
-
-    @Environment(\.isOnScreen) private var isOnScreen
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying || !isOnScreen)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
-            Canvas { graphics, size in
-                let barWidth = size.width / 5
-                for bar in 0..<3 {
-                    let speed = [5.1, 6.7, 4.3][bar]
-                    let level = isPlaying ? 0.35 + 0.65 * abs(sin(time * speed + Double(bar) * 1.3)) : [0.5, 0.8, 0.35][bar]
-                    let height = size.height * level
-                    let rect = CGRect(
-                        x: CGFloat(bar) * barWidth * 2, y: size.height - height, width: barWidth, height: height)
-                    graphics.fill(Path(roundedRect: rect, cornerRadius: barWidth / 2), with: .color(color))
-                }
-            }
-        }
-        .accessibilityHidden(true)
+            .lightensUnderPointer()
+            .answersPress(configuration.isPressed, scale: scale)
     }
 }
 
@@ -191,6 +145,16 @@ extension Song {
     var firstLinkedArtist: ArtistRef? { artists.first { $0.id != nil } }
 
     var shareURL: URL? { URL(string: "https://music.youtube.com/watch?v=\(videoId)") }
+}
+
+extension PlayerStore {
+    /// Where the song plays from, for the line at the top of the player.
+    var playingFrom: String {
+        guard current != nil else { return "Not playing" }
+        guard let source else { return "Playing from your queue" }
+        // A radio is named after the song or artist it began with.
+        return "Playing from \(source.title)" + (source.kind == .radio ? " radio" : "")
+    }
 }
 
 extension PlaybackStatus {

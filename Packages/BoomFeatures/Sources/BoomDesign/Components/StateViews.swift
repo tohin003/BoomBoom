@@ -34,11 +34,11 @@ public struct LoadingView: View {
                     SkeletonBox(width: 240, height: 240, radius: BoomMetrics.cardRadius)
                     SkeletonBox(width: 200, height: 22)
                     SkeletonBox(width: 140, height: 14)
-                    HStack(spacing: 20) {
-                        ForEach(0..<2, id: \.self) { _ in SkeletonBox(width: 44, height: 44, radius: 22) }
-                        SkeletonBox(width: 64, height: 64, radius: 32)
-                        ForEach(0..<2, id: \.self) { _ in SkeletonBox(width: 44, height: 44, radius: 22) }
+                    HStack(spacing: 12) {
+                        ForEach(0..<2, id: \.self) { _ in SkeletonBox(height: 48, radius: 24) }
                     }
+                    .frame(maxWidth: 400)
+                    .padding(.horizontal, BoomMetrics.margin)
                     .padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity)
@@ -89,20 +89,20 @@ struct SkeletonRows: View {
     var covers = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: BoomMetrics.rowSpacing) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(0..<count, id: \.self) { index in
                 HStack(spacing: BoomMetrics.rowSpacing) {
                     if covers {
                         SkeletonBox(width: BoomMetrics.rowCover, height: BoomMetrics.rowCover)
                     } else {
-                        SkeletonBox(width: 16, height: 14).padding(.horizontal, 6)
+                        SkeletonBox(width: 28, height: 14)
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         SkeletonBox(width: [180, 140, 210, 160][index % 4], height: 14)
                         SkeletonBox(width: [120, 160, 100, 140][index % 4], height: 12)
                     }
                 }
-                .frame(height: BoomMetrics.rowCover + 4)
+                .frame(height: BoomMetrics.rowHeight)
             }
         }
         .padding(.horizontal, BoomMetrics.margin)
@@ -139,7 +139,6 @@ struct SkeletonCarousel: View {
 struct SkeletonColumns: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SkeletonBox(width: 90, height: 11).padding(.horizontal, BoomMetrics.margin)
             SkeletonBox(width: 150, height: 22).padding(.horizontal, BoomMetrics.margin)
             SkeletonRows(count: 4)
         }
@@ -179,7 +178,7 @@ private struct Shimmer: ViewModifier {
     }
 }
 
-/// A message with a Retry button, for a page that could not load.
+/// A page that could not load: what went wrong, what to do about it, and Retry.
 public struct ErrorView: View {
     private let message: String
     private let retry: (() -> Void)?
@@ -189,24 +188,28 @@ public struct ErrorView: View {
         self.retry = retry
     }
 
+    /// The message's first sentence is the heading, the rest goes under it.
+    private var parts: (title: String, advice: String?) {
+        guard let end = message.range(of: ". ") else {
+            return (message.hasSuffix(".") ? String(message.dropLast()) : message, nil)
+        }
+        return (String(message[..<end.lowerBound]), String(message[end.upperBound...]))
+    }
+
     public var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 36, weight: .regular))
-                .foregroundStyle(BoomColor.textTertiary)
-                .accessibilityHidden(true)
-            Text(message)
-                .font(BoomFont.itemTitle)
-                .foregroundStyle(BoomColor.textSecondary)
-                .multilineTextAlignment(.center)
+        ContentUnavailableView {
+            Label(parts.title, systemImage: "wifi.exclamationmark")
+        } description: {
+            if let advice = parts.advice { Text(advice) }
+        } actions: {
             if let retry {
                 Button("Retry", action: retry)
                     .buttonStyle(OutlinePillButtonStyle())
             }
         }
-        .padding(32)
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity)
-        .padding(.top, 80)
+        .padding(.top, 60)
     }
 }
 
@@ -223,25 +226,11 @@ public struct MessageView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 36))
-                .foregroundStyle(BoomColor.textTertiary)
-                .accessibilityHidden(true)
-            // A heading: title case on the Mac, as written on the iPhone.
-            Text(DeviceText.title(title))
-                .font(.system(.title3, weight: .semibold))
-                .foregroundStyle(BoomColor.textPrimary)
-                .multilineTextAlignment(.center)
-            if let message {
-                Text(message)
-                    .font(BoomFont.itemSubtitle)
-                    .foregroundStyle(BoomColor.textSecondary)
-                    .multilineTextAlignment(.center)
-            }
-        }
-        .padding(32)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
+        // A heading: title case on the Mac, as written on the iPhone.
+        ContentUnavailableView(
+            DeviceText.title(title), systemImage: systemImage, description: message.map { Text($0) })
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 60)
     }
 }

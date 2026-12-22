@@ -3,7 +3,8 @@ import BoomModels
 import BoomPlayer
 import SwiftUI
 
-/// An artist: a wide banner with the name over it, the audience, Shuffle / Radio / Subscribe, the shelves, About.
+/// An artist: the picture edge to edge with the name and Play at its foot, the audience, Subscribe / Shuffle / Radio, the
+/// shelves, About.
 struct ArtistScreen: View {
     let id: String
 
@@ -50,52 +51,65 @@ struct ArtistScreen: View {
     }
 
     private func header(_ page: ArtistPage) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(page.artist.name)
-                .font(.system(size: 40, weight: .heavy))
-                .tracking(-0.5)
-                .foregroundStyle(BoomColor.textPrimary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.6)
-                .shadow(color: .black.opacity(0.5), radius: 12)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                #if os(macOS)
+                // Before the name: the window's far edge is a long way from it.
+                playButton(page)
+                #endif
+                Text(page.artist.name)
+                    .font(.system(.largeTitle, weight: .bold))
+                    .foregroundStyle(BoomColor.textPrimary)
+                    .lineLimit(3)
+                    .shadow(color: .black.opacity(0.4), radius: 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                #if os(iOS)
+                playButton(page)
+                #endif
+            }
+            .frame(minHeight: Self.bannerHeight - 40, alignment: .bottom)
             let audience = [page.monthlyListenersText, page.subscribersText].compactMap { $0 }
             if !audience.isEmpty {
                 Text(audience.joined(separator: " • "))
                     .font(BoomFont.itemSubtitle)
                     .foregroundStyle(BoomColor.textSecondary)
             }
-            HStack(spacing: 10) {
-                Button {
-                    if services.session.isSignedIn {
-                        model.toggleSubscription(api: services.api)
-                    } else {
-                        navigator.signIn()
-                    }
-                } label: {
-                    Text(model.subscription.isOn ? "Subscribed" : "Subscribe")
-                }
-                .buttonStyle(OutlinePillButtonStyle())
-                .accessibilityAddTraits(model.subscription.isOn ? [.isSelected] : [])
-                Button {
-                    if let radio = page.radio { services.player.play(radio, source: source) }
-                } label: {
-                    Label("Radio", systemImage: "dot.radiowaves.left.and.right")
-                }
-                .buttonStyle(TonalPillButtonStyle())
-                .disabled(page.radio == nil)
-                Spacer(minLength: 0)
-                CircleIconButton("shuffle", label: "Shuffle") {
-                    if let shuffle = page.shuffle { services.player.play(shuffle, source: source, shuffled: true) }
-                }
-                .disabled(page.shuffle == nil)
-                AccentPlayButton(size: 56) { playTopSongs(page) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { buttons(page).fixedSize() }
+                VStack(alignment: .leading, spacing: 4) { buttons(page).fixedSize() }
             }
-            .padding(.top, 6)
+            .buttonStyle(TonalPillButtonStyle())
+            #if os(iOS)
+            .labelStyle(.titleOnly)
+            #endif
+            .padding(.top, 4)
         }
         .padding(.horizontal, BoomMetrics.margin)
-        .padding(.top, Self.bannerHeight - 190)
-        .padding(.bottom, 4)
+    }
+
+    private func playButton(_ page: ArtistPage) -> some View {
+        AccentPlayButton(size: BoomMetrics.iconButton + 8) { playTopSongs(page) }
+    }
+
+    @ViewBuilder
+    private func buttons(_ page: ArtistPage) -> some View {
+        Button(model.subscription.isOn ? "Subscribed" : "Subscribe") {
+            if services.session.isSignedIn {
+                model.toggleSubscription(api: services.api)
+            } else {
+                navigator.signIn()
+            }
+        }
+        .accessibilityAddTraits(model.subscription.isOn ? [.isSelected] : [])
+        Button("Shuffle", systemImage: "shuffle") {
+            if let shuffle = page.shuffle { services.player.play(shuffle, source: source, shuffled: true) }
+        }
+        .disabled(page.shuffle == nil)
+        Button("Radio", systemImage: "dot.radiowaves.left.and.right") {
+            if let radio = page.radio { services.player.play(radio, source: source) }
+        }
+        .disabled(page.radio == nil)
     }
 
     private func playTopSongs(_ page: ArtistPage) {
@@ -125,16 +139,14 @@ struct ArtistScreen: View {
         if let description = page.description, !description.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 ShelfHeader(title: "About")
-                VStack(alignment: .leading, spacing: 10) {
+                Group {
+                    #if os(macOS)
                     ExpandableText(description, collapsedLines: 4)
-                    if let subscribers = page.subscribersText {
-                        Text(subscribers)
-                            .font(.system(.subheadline, weight: .semibold))
-                            .foregroundStyle(BoomColor.textPrimary)
-                    }
+                        .frame(maxWidth: 640, alignment: .leading)
+                    #else
+                    ShortenedText(description, title: page.artist.name, lines: 4)
+                    #endif
                 }
-                .padding(16)
-                .background(BoomColor.surface, in: RoundedRectangle(cornerRadius: BoomMetrics.cardRadius))
                 .padding(.horizontal, BoomMetrics.margin)
             }
             .padding(.top, BoomMetrics.shelfSpacing)

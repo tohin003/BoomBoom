@@ -23,47 +23,12 @@ struct DownloadsScreen: View {
     }
 
     var body: some View {
-        List {
-            if !store.items.isEmpty {
-                header.plainListRow()
-            }
-            if store.items.isEmpty {
-                MessageView(
-                    "No downloads yet",
-                    message: "Choose Download in a song's menu, or \(DeviceText.tap) the download button beside Play on an "
-                        + "album or playlist. Downloads stay on this \(DeviceText.device) until you remove them, and play "
-                        + "without a connection.",
-                    systemImage: "arrow.down.circle"
-                )
-                .plainListRow()
-            } else {
-                ChipBar(DownloadsView.allCases, selection: view, title: \.title) { chosen in
-                    guard chosen != view else { return }
-                    // A selection belongs to one view: song ids and collection ids do not mix.
-                    mode = .browsing
-                    view = chosen
-                }
-                .padding(.vertical, 4)
-                .plainListRow()
-                switch view {
-                case .songs: songs
-                case .collections: collections
-                }
-                if !mode.isSelecting {
-                    removeAllButton
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 24)
-                        .plainListRow()
-                }
-            }
-        }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListRowHeight, 0)
+        page
         .background(BoomColor.background.ignoresSafeArea())
+        #if os(iOS)
         .navigationTitle("Downloads")
-        .largeTitle()
-        .navigationBarBackground(BoomColor.background)
+        .navigationBarTitleDisplayMode(.large)
+        #endif
         .navigationBarBackButtonHidden(mode.isSelecting)
         .toolbar { toolbar }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -71,7 +36,9 @@ struct DownloadsScreen: View {
         }
         .navigationDestination(item: $openedCollection) { id in
             DownloadedCollectionScreen(id: id)
+                #if os(macOS)
                 .reservesShellBars()
+                #endif
         }
         .onChange(of: store.items.isEmpty) { _, isEmpty in
             if isEmpty { mode = .browsing }
@@ -91,38 +58,90 @@ struct DownloadsScreen: View {
         Binding(get: { question == kind }, set: { if !$0, question == kind { question = nil } })
     }
 
-    // MARK: Header
+    // MARK: The page
+
+    #if os(macOS)
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                content
+            }
+            .pageTitle("Downloads")
+            .padding(.bottom, 24)
+        }
+    }
+    #else
+    private var page: some View {
+        List { content }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 1)
+    }
+    #endif
+
+    @ViewBuilder
+    private var content: some View {
+        if store.items.isEmpty {
+            MessageView(
+                "No downloads yet",
+                message: "Choose Download in a song's menu, or on an album or playlist. Downloads stay on this "
+                    + "\(DeviceText.device) until you remove them, and play without a connection.",
+                systemImage: "arrow.down.circle"
+            )
+            .plainListRow()
+        } else {
+            header.plainListRow()
+            ChipBar(DownloadsView.allCases, selection: view, title: \.title) { chosen in
+                guard chosen != view else { return }
+                // A selection belongs to one view: song ids and collection ids do not mix.
+                mode = .browsing
+                view = chosen
+            }
+            .padding(.vertical, 8)
+            .plainListRow()
+            switch view {
+            case .songs: songs
+            case .collections: collections
+            }
+            if !mode.isSelecting {
+                removeAllButton
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+                    .plainListRow()
+            }
+        }
+    }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(DownloadSize.text(store.totalBytes))
-                    .font(.system(size: 34, weight: .bold).monospacedDigit())
-                    .foregroundStyle(BoomColor.accent)
-                Text("on this \(DeviceText.device)")
-                    .font(BoomFont.itemSubtitle)
-                    .foregroundStyle(BoomColor.textSecondary)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 0) {
+                Text(DownloadsMath.songs(store.downloaded.count))
+                    .accessibilityIdentifier("downloads.count")
+                Text(" · ").accessibilityHidden(true)
+                Text("\(DownloadSize.text(store.totalBytes)) on this \(DeviceText.device)")
+                    .accessibilityIdentifier("downloads.space")
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("downloads.space")
-            Text(countLine)
-                .font(BoomFont.itemSubtitle)
-                .foregroundStyle(BoomColor.textSecondary)
-                .accessibilityIdentifier("downloads.count")
-            if store.pendingCount > 0 {
-                HStack(spacing: 8) {
-                    // Held for Wi-Fi, nothing is moving: a pause sign rather than a spinner.
-                    if store.isWaitingForWiFi {
-                        Image(systemName: "pause.circle.fill").foregroundStyle(BoomColor.textSecondary)
-                    } else {
-                        ProgressView().controlSize(.mini).tint(BoomColor.accent)
+            .font(BoomFont.itemSubtitle.monospacedDigit())
+            .foregroundStyle(BoomColor.textSecondary)
+            if !store.downloaded.isEmpty && !mode.isSelecting {
+                ListPlayButtons(name: "downloads", play: playAll)
+            }
+            if store.isWaitingForWiFi {
+                WiFiWaitingBanner()
+            } else if store.pendingCount > 0 {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.mini)
+                        Text("\(store.pendingCount) still to download")
+                            .font(BoomFont.itemSubtitle.monospacedDigit())
+                            .foregroundStyle(BoomColor.textPrimary)
                     }
-                    Text("\(store.pendingCount) still to download")
-                        .font(BoomFont.itemSubtitle.weight(.semibold))
-                        .foregroundStyle(BoomColor.textPrimary)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("downloads.pending")
+                    Text("They carry on while BoomBoom is open or playing music.")
+                        .font(BoomFont.caption)
+                        .foregroundStyle(BoomColor.textSecondary)
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("downloads.pending")
             }
             if store.failedCount > 0 {
                 HStack(spacing: 8) {
@@ -130,53 +149,18 @@ struct DownloadsScreen: View {
                     Text("\(store.failedCount) couldn't be downloaded")
                         .font(BoomFont.itemSubtitle)
                         .foregroundStyle(BoomColor.textPrimary)
-                    Spacer(minLength: 0)
                     Button("Retry") { store.retryFailed() }
-                        .buttonStyle(OutlinePillButtonStyle(isCompact: true))
+                        .buttonStyle(.glass)
+                        .tint(nil)
+                        .controlSize(.small)
                         .accessibilityIdentifier("downloads.retry")
                 }
-            }
-            if store.isWaitingForWiFi {
-                WiFiWaitingBanner()
-            } else if store.pendingCount > 0 {
-                Text("Downloads carry on while BoomBoom is open or playing music, and pick up where they left off "
-                    + "next time otherwise.")
-                    .font(BoomFont.caption)
-                    .foregroundStyle(BoomColor.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !store.downloaded.isEmpty && !mode.isSelecting {
-                HStack(spacing: 10) {
-                    Button {
-                        playAll(shuffled: false)
-                    } label: {
-                        Label("Play", systemImage: "play.fill")
-                    }
-                    .buttonStyle(FilledPillButtonStyle())
-                    .accessibilityIdentifier("downloads.play")
-                    Button {
-                        playAll(shuffled: true)
-                    } label: {
-                        Label("Shuffle", systemImage: "shuffle")
-                    }
-                    .buttonStyle(TonalPillButtonStyle())
-                    .accessibilityIdentifier("downloads.shuffle")
-                }
-                .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, BoomMetrics.margin)
+        .padding(.top, 4)
         .padding(.bottom, 8)
-    }
-
-    private var countLine: String {
-        let songs = DownloadsMath.songs(store.downloaded.count)
-        switch store.collections.count {
-        case 0: return songs
-        case 1: return songs + " · 1 album or playlist"
-        case let count: return songs + " · \(count) albums & playlists"
-        }
     }
 
     // MARK: Songs
@@ -186,51 +170,27 @@ struct DownloadsScreen: View {
     @ViewBuilder
     private var songs: some View {
         let shown = shownSongs
-        HStack {
-            Menu {
-                Picker("Sort by", selection: $sort) {
-                    ForEach(DownloadSort.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.up.arrow.down")
-                    Text(sort.title)
-                }
-                .font(BoomFont.button)
-                .foregroundStyle(BoomColor.textPrimary)
-                .frame(minHeight: BoomMetrics.minimumTarget)
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Sort by")
-            .accessibilityValue(sort.title)
-            .accessibilityIdentifier("downloads.sort")
-            Spacer()
-        }
-        .padding(.horizontal, BoomMetrics.margin)
-        .plainListRow()
-        let playable = shown.filter(\.isDownloaded).map(\.song)
+        #if os(macOS)
+        TrackTable(
+            shown.map(\.song), detail: DownloadsMath.sizes(of: shown), source: Self.source,
+            play: { services.playDownloaded(shown[$0], in: shown, source: Self.source) })
+        #else
         ForEach(shown) { item in
-            DownloadSongRow(item: item, mode: rowMode(item.id) { play(item, from: playable) })
-                .padding(.horizontal, BoomMetrics.margin)
-                .plainListRow()
-                .rowActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) {
+            KeptSongRow(
+                song: item.song, fact: DownloadsMath.detail(of: item, waitingForWiFi: store.isWaitingForWiFi),
+                state: item.state,
+                mode: rowMode(item.id) { services.playDownloaded(item, in: shown, source: Self.source) },
+                name: "downloads")
+                .songListRow()
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button("Remove", systemImage: "trash", role: .destructive) {
                         services.listening.removeDownloads([item.id])
-                    } label: {
-                        Label("Remove", systemImage: "trash")
                     }
+                    // The app tints its controls white, as white as the label.
                     .tint(BoomColor.destructive)
                 }
         }
-    }
-
-    private func play(_ item: DownloadItem, from playable: [Song]) {
-        if let index = playable.firstIndex(where: { $0.videoId == item.id }) {
-            services.player.play(songs: playable, startAt: index, source: Self.source)
-        } else {
-            // Not on the phone yet: it plays like any song, over the network.
-            services.player.play(item.song)
-        }
+        #endif
     }
 
     private func playAll(shuffled: Bool) {
@@ -250,18 +210,20 @@ struct DownloadsScreen: View {
         if store.collections.isEmpty {
             MessageView(
                 "No albums or playlists",
-                message: "Download a whole album or playlist with the download button beside Play on its page.",
+                message: "Download a whole album or playlist on its page, and it shows up here.",
                 systemImage: "square.stack"
             )
-            .padding(.top, -40)
             .plainListRow()
         }
         ForEach(store.collections) { collection in
             DownloadCollectionRow(collection: collection, mode: rowMode(collection.id) {
                 openedCollection = collection.id
             })
+            #if os(macOS)
             .padding(.horizontal, BoomMetrics.margin)
-            .plainListRow()
+            #else
+            .songListRow()
+            #endif
             // Not on a full swipe: a whole album or playlist goes only on a deliberate tap.
             .rowActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(role: .destructive) {
@@ -309,11 +271,37 @@ struct DownloadsScreen: View {
                     .accessibilityIdentifier("downloads.done")
             }
         } else if !store.items.isEmpty {
-            ToolbarItem(placement: .barTrailing) {
-                Button("Select") { mode = .selecting([]) }
-                    .accessibilityIdentifier("downloads.select")
+            if view == .songs {
+                ToolbarItem(placement: .barTrailing) { sortMenu }
+            }
+            if canSelect {
+                ToolbarItem(placement: .barTrailing) {
+                    Button("Select") { mode = .selecting([]) }
+                        .accessibilityIdentifier("downloads.select")
+                }
             }
         }
+    }
+
+    private var sortMenu: some View {
+        Menu("Sort by", systemImage: "arrow.up.arrow.down") {
+            Picker("Sort by", selection: $sort) {
+                ForEach(DownloadSort.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        }
+        .help("Sort by")
+        .accessibilityValue(sort.title)
+        .accessibilityIdentifier("downloads.sort")
+    }
+
+    /// The Mac's table of songs has a selection of its own, and its menu removes them.
+    private var canSelect: Bool {
+        #if os(macOS)
+        view == .collections
+        #else
+        true
+        #endif
     }
 
     private var freedBySelection: Int64 {
@@ -350,7 +338,7 @@ struct DownloadsScreen: View {
                     .frame(minHeight: BoomMetrics.minimumTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressButtonStyle())
             .disabled(count == 0)
             .accessibilityIdentifier("downloads.delete")
             .confirmationDialog(
@@ -384,9 +372,12 @@ struct DownloadsScreen: View {
         Button(role: .destructive) {
             question = .removeAll
         } label: {
-            Text(DeviceText.title("Remove all downloads")).foregroundStyle(BoomColor.destructive)
+            Text(DeviceText.title("Remove all downloads"))
+                .foregroundStyle(BoomColor.destructive)
+                .frame(minHeight: BoomMetrics.minimumTarget)
+                .contentShape(Rectangle())
         }
-            .buttonStyle(OutlinePillButtonStyle())
+            .buttonStyle(.plain)
             .accessibilityIdentifier("downloads.removeAll")
             .confirmationDialog(
                 "Remove all downloads?", isPresented: isAsking(.removeAll), titleVisibility: .visible

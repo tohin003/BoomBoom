@@ -1,3 +1,4 @@
+import BoomPlayer
 import QuartzCore
 import SwiftUI
 
@@ -19,6 +20,25 @@ public struct NowPlayingBars: View {
         BarsView(isAnimating: isAnimating, color: color)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(isAnimating ? "Now playing" : "Paused")
+    }
+}
+
+/// What lies over the cover of the song, album or playlist that is playing: the cover dimmed, and the bars.
+public struct NowPlayingVeil: View {
+    private let barWidth: CGFloat
+
+    @Environment(AppServices.self) private var services
+
+    public init(barWidth: CGFloat) {
+        self.barWidth = barWidth
+    }
+
+    public var body: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+            NowPlayingBars(isAnimating: services.player.isPlayingOrAboutTo)
+                .frame(width: barWidth, height: barWidth * 0.86)
+        }
     }
 }
 

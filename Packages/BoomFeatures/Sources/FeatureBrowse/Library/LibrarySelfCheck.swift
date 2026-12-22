@@ -104,7 +104,33 @@ public enum LibrarySelfCheck {
             check("the preview has playlists of the listener's own", false)
         }
 
-        // 8. What the listening puts on screen.
+        // 8. Recently added: playlists and albums in turn, each in the service's order, once both are known.
+        do {
+            let fresh = LibraryModel()
+            await fresh.loadIfNeeded(.playlists, api: api)
+            check("recently added waits for both lists", fresh.recentlyAdded == .loading)
+            await fresh.loadIfNeeded(.albums, api: api)
+            let lists = [fresh.state(of: .playlists).content?.items ?? [], fresh.state(of: .albums).content?.items ?? []]
+            let items = fresh.recentlyAdded.content?.items ?? []
+            let expected = lists.count == 2 && lists.allSatisfy { $0.count >= 4 }
+                ? (0..<4).flatMap { place in lists.map { $0[place] } } : []
+            check("recently added takes turns, newest first", !items.isEmpty && items == expected, "\(items.map(\.id))")
+
+            let halfRefused = LibraryModel()
+            await halfRefused.loadIfNeeded(.playlists, api: refusing)
+            await halfRefused.loadIfNeeded(.albums, api: api)
+            check("recently added shows the list it has when the other is refused",
+                  halfRefused.recentlyAdded.content?.items == halfRefused.state(of: .albums).content?.items.prefix(8).map { $0 })
+
+            let refused = LibraryModel()
+            await refused.loadIfNeeded(.playlists, api: refusing)
+            await refused.loadIfNeeded(.albums, api: refusing)
+            if case .failed = refused.recentlyAdded { check("recently added fails when both do", true) } else {
+                check("recently added fails when both do", false, "\(refused.recentlyAdded)")
+            }
+        }
+
+        // 9. What the listening puts on screen.
         report += await ListeningSelfCheck.run(api: api)
 
         return report

@@ -2,9 +2,59 @@ import BoomDesign
 import BoomPlayer
 import SwiftUI
 
-/// Every horizontal control on the sound screen: its range, default, detents, words and how it reaches the store.
-/// Sliders take one of these rather than closures, so SwiftUI can tell an unchanged slider from a changed one and
-/// leave the others alone while one moves.
+/// The sound screen's figures in words.
+enum SoundText {
+    /// "+3.5", "0.0", "−2.0": one decimal, a true minus sign.
+    static func gain(_ value: Float) -> String {
+        let rounded = (value * 10).rounded() / 10
+        return rounded == 0 ? "0.0" : String(format: "%+.1f", rounded).replacingOccurrences(of: "-", with: "−")
+    }
+
+    static func decibels(_ value: Float) -> String { "\(gain(value)) dB" }
+
+    static func spokenDecibels(_ value: Float) -> String {
+        let rounded = (value * 10).rounded() / 10
+        let size = String(format: abs(rounded).truncatingRemainder(dividingBy: 1) == 0 ? "%.0f" : "%.1f", abs(rounded))
+        return (rounded > 0 ? "plus " : rounded < 0 ? "minus " : "") + size + (size == "1" ? " decibel" : " decibels")
+    }
+
+    /// "+6", "−12": the graph's own labels.
+    static func whole(_ value: Double) -> String { (value > 0 ? "+" : "−") + "\(Int(abs(value)))" }
+
+    /// Three digits, as an ear can tell frequencies apart: 1.23 kHz, 98 Hz.
+    static func tidy(_ hertz: Double) -> Double {
+        guard hertz > 0 else { return hertz }
+        let step = pow(10, (log10(hertz)).rounded(.down) - 2)
+        return (hertz / step).rounded() * step
+    }
+
+    static func hertz(_ value: Double) -> String {
+        let tidy = tidy(value)
+        return tidy < 1000 ? "\(Int(tidy.rounded())) Hz" : String(format: "%.3g kHz", tidy / 1000)
+    }
+
+    static func spokenHertz(_ value: Double) -> String {
+        let tidy = tidy(value)
+        return tidy < 1000 ? "\(Int(tidy.rounded())) hertz" : String(format: "%.3g kilohertz", tidy / 1000)
+    }
+}
+
+extension EqualizerPoint.Kind {
+    var name: String {
+        switch self {
+        case .bell: "Bell"
+        case .lowShelf: DeviceText.title("Low shelf")
+        case .highShelf: DeviceText.title("High shelf")
+        case .lowCut: DeviceText.title("Low cut")
+        case .highCut: DeviceText.title("High cut")
+        case .notch: "Notch"
+        }
+    }
+}
+
+/// Every slider of the sound screen: its range, resting value, words and how it reaches the store. A row takes one of
+/// these rather than closures, so SwiftUI can tell an unchanged row from a changed one and leave the others alone while
+/// one moves.
 enum SoundControl: String, CaseIterable {
     case preamp, bass, treble, boost, deepBass, air, width, balance, crossfeed
 
@@ -13,12 +63,27 @@ enum SoundControl: String, CaseIterable {
         case .preamp: "Preamp"
         case .bass: "Bass"
         case .treble: "Treble"
-        case .boost: "Volume boost"
-        case .deepBass: "Deep bass"
+        case .boost: "Boost"
+        case .deepBass: DeviceText.title("Deep bass")
         case .air: "Air"
-        case .width: "Stereo width"
+        case .width: "Width"
         case .balance: "Balance"
-        case .crossfeed: "Headphone crossfeed"
+        case .crossfeed: "Crossfeed"
+        }
+    }
+
+    /// What it does: the Mac's tooltip, VoiceOver's hint.
+    var detail: String {
+        switch self {
+        case .preamp: "The level going into the equaliser. Lower it if a large boost of a band sounds strained."
+        case .bass: "Everything below about 100 Hz."
+        case .treble: "Everything above about 10 kHz."
+        case .boost: "Louder than full volume. Quiet recordings gain nearly all of it, loud ones less."
+        case .deepBass: "Adds harmonics of the lowest notes, so small speakers and earphones carry them."
+        case .air: "Adds a little sparkle to the top octave."
+        case .width: "From mono to wider than the recording."
+        case .balance: "Towards the left or the right side."
+        case .crossfeed: "For headphones: a little of each side reaches the other ear, as in front of loudspeakers."
         }
     }
 
@@ -33,42 +98,14 @@ enum SoundControl: String, CaseIterable {
         }
     }
 
-    /// Where a double tap puts it, and where its coloured fill starts.
+    /// Where a double tap puts it, and where its fill starts.
     var origin: Float { self == .width ? 1 : 0 }
-
-    /// Values the slider settles on with a haptic.
-    var detents: [Float] {
-        switch self {
-        case .preamp, .bass, .treble, .balance: [0]
-        case .width: [1]
-        case .boost, .deepBass, .air, .crossfeed: []
-        }
-    }
 
     /// The finest step: a tenth of a decibel, or a percent.
     var step: Float {
         switch self {
         case .preamp, .bass, .treble, .boost: 0.1
         case .deepBass, .air, .crossfeed, .width, .balance: 0.01
-        }
-    }
-
-    /// One VoiceOver swipe.
-    var accessibilityStep: Float {
-        switch self {
-        case .preamp, .bass, .treble, .boost: 0.5
-        case .deepBass, .air, .crossfeed, .width, .balance: 0.05
-        }
-    }
-
-    /// The words under the track's start, middle (when it has one) and end.
-    var scale: (String, String?, String) {
-        switch self {
-        case .preamp, .bass, .treble: ("−12", "0", "+12")
-        case .boost: ("0", "+6", "+12 dB")
-        case .deepBass, .air, .crossfeed: ("Off", nil, "100%")
-        case .width: ("Mono", "As recorded", "Wide")
-        case .balance: ("L", "Centre", "R")
         }
     }
 
@@ -90,7 +127,7 @@ enum SoundControl: String, CaseIterable {
 
     @MainActor
     func apply(_ value: Float, to equalizer: EqualizerStore) {
-        // Moving a control means wanting to hear it: with the master switch off nothing would change.
+        // Moving a control means wanting to hear it: with the switch off nothing would change.
         if !equalizer.settings.isEnabled { equalizer.setEnabled(true) }
         switch self {
         case .preamp: equalizer.setPreamp(value)
@@ -107,267 +144,144 @@ enum SoundControl: String, CaseIterable {
 
     func readout(_ value: Float) -> String {
         switch self {
-        case .preamp, .bass, .treble, .boost: Self.decibels(value)
-        case .deepBass, .air, .crossfeed, .width: "\(Int((value * 100).rounded()))%"
+        case .preamp, .bass, .treble, .boost: SoundText.decibels(value)
+        case .deepBass, .air, .crossfeed: value < 0.005 ? "Off" : "\(Int((value * 100).rounded()))%"
+        case .width: value < 0.005 ? "Mono" : "\(Int((value * 100).rounded()))%"
         case .balance:
             abs(value) < 0.005 ? "Centre" : "\(value < 0 ? "L" : "R") \(Int((abs(value) * 100).rounded()))%"
         }
     }
-
-    func accessibilityValue(_ value: Float) -> String {
-        switch self {
-        case .boost: "\(Self.decibels(value)), \(Self.percent(boost: value)) level"
-        case .width:
-            value == 0 ? "Mono" : value == 1 ? "100%, as recorded" : "\(Int((value * 100).rounded()))%"
-        default: readout(value)
-        }
-    }
-
-    /// "0.0 dB", "+3.5 dB", "−2.0 dB".
-    static func decibels(_ value: Float) -> String {
-        "\(SoundFaders.readout(value)) dB"
-    }
-
-    /// The boost as a level: +6 dB is about twice the level, 200 %.
-    static func percent(boost: Float) -> String {
-        "\(Int((pow(10, Double(boost) / 20) * 100).rounded()))%"
-    }
 }
 
-/// A horizontal slider for the sound screen. A sideways drag anywhere on it moves the value from where it is (the
-/// thumb does not jump to the finger); a vertical drag scrolls the sheet as usual; double tap returns it to its
-/// default. Detents and the ends give a haptic.
+/// One control on one line: name, slider, value. With very large text the slider moves under the two.
 struct SoundSlider: View {
     let control: SoundControl
     let value: Float
-    let isEnabled: Bool
+    /// False: the sound is off, and the slider is grey.
+    let isLive: Bool
     let equalizer: EqualizerStore
-    /// Shows the title and readout above the track (the boost's hero layout draws its own).
-    var showsHeader = true
-    var detail: String?
 
-    @State private var touch = SliderTouch.idle
-    @State private var trackWidth: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if os(macOS)
-    @FocusState private var isFocused: Bool
+    private let nameWidth: CGFloat = 66, valueWidth: CGFloat = 58
+    #else
+    @ScaledMetric(relativeTo: .body) private var nameWidth: CGFloat = 88
+    @ScaledMetric(relativeTo: .body) private var valueWidth: CGFloat = 76
     #endif
 
-    /// A finger on the slider. Changed only through `move(to:)`.
-    enum SliderTouch: Equatable {
-        case idle
-        /// Moving the value relative to `startValue`, which it had when the finger was at `startX`.
-        case dragging(startX: CGFloat, startValue: Float)
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        name
+                        Spacer(minLength: 8)
+                        figure
+                    }
+                    slider
+                }
+            } else {
+                HStack(spacing: 8) {
+                    name.frame(width: nameWidth, alignment: .leading)
+                    slider
+                    figure.frame(width: valueWidth, alignment: .trailing)
+                }
+            }
+        }
+        .help(control.detail)
     }
 
-    private var isDragging: Bool { touch != .idle }
+    private var name: some View { Text(control.title).lineLimit(1).accessibilityHidden(true) }
+
+    private var figure: some View {
+        Text(control.readout(value)).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).accessibilityHidden(true)
+    }
+
+    private var slider: some View {
+        RestingSlider(
+            title: control.title,
+            value: Binding(
+                get: { value },
+                set: { control.apply(($0 / control.step).rounded() * control.step, to: equalizer) }),
+            range: control.range, rest: control.origin, isLive: isLive)
+            .accessibilityValue(control.readout(value))
+            .accessibilityHint(control.detail)
+            .accessibilityIdentifier(control.identifier)
+    }
+}
+
+/// The system's slider with a resting value: it holds there lightly, taps the hand as it passes, and a double tap brings it
+/// back.
+struct RestingSlider: View {
+    let title: String
+    @Binding var value: Float
+    let range: ClosedRange<Float>
+    let rest: Float
+    var isLive = true
+
+    /// When the slider was last let go without having moved: a second time soon after is a double tap.
+    @State private var lastTap: TimeInterval = 0
+    @State private var hasMoved = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if showsHeader {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(control.title)
-                        .font(BoomFont.itemTitle)
-                        .foregroundStyle(BoomColor.textPrimary)
-                        .layoutPriority(1)
-                    Spacer(minLength: 4)
-                    Text(control.readout(value))
-                        .font(BoomFont.time.weight(.semibold))
-                        .foregroundStyle(isDragging ? BoomColor.onAccent : BoomColor.textPrimary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(isDragging ? BoomColor.accent : Color.white.opacity(0.08), in: .rect(cornerRadius: 5))
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                if let detail {
-                    Text(detail)
-                        .font(BoomFont.caption)
-                        .foregroundStyle(BoomColor.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        Slider(value: held, in: range, neutralValue: rest) {
+            Text(title)
+        } onEditingChanged: { isEditing in
+            if isEditing {
+                hasMoved = false
+                SoundHaptics.prepare()
+            } else if !hasMoved {
+                let now = soundNow()
+                if now - lastTap < 0.45 { putBack() }
+                lastTap = now
             }
-            SliderTrack(
-                fraction: fraction(value), origin: fraction(control.origin), marks: control.detents.map(fraction),
-                isDragging: isDragging, isEnabled: isEnabled)
-                .frame(height: 30)
-                .onGeometryChange(for: CGFloat.self, of: \.size.width) { trackWidth = max($0, 1) }
-            scaleLabels
         }
-        .padding(.vertical, 10)
-        .contentShape(Rectangle())
-        .overlay { TouchSurface(mode: .horizontal, onDoubleTap: { returnToOrigin() }) { handle($0) } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(control.title)
-        .accessibilityValue(control.accessibilityValue(value))
-        .accessibilityHint(detail ?? "")
-        .accessibilityIdentifier(control.identifier)
-        .accessibilityAdjustableAction { direction in
-            let step = direction == .increment ? control.accessibilityStep : -control.accessibilityStep
-            control.apply(quantised(value + step), to: equalizer)
-        }
-        .accessibilityAction(named: "Reset") { control.apply(control.origin, to: equalizer) }
-        #if os(macOS)
-        // The Mac's keyboard: a click (or Tab, with keyboard navigation on) focuses it; the arrows move it a VoiceOver step.
-        .focusable()
-        .focused($isFocused)
-        // The app's own focus mark instead of the system's blue rectangle.
-        .focusEffectDisabled()
-        .overlay {
-            if isFocused { SoundFocusRing(cornerRadius: 10).padding(-4) }
-        }
-        .onKeyPress(keys: [.leftArrow, .rightArrow, .downArrow, .upArrow]) { press in
-            let up = press.key == .rightArrow || press.key == .upArrow
-            let now = control.value(in: equalizer.settings)
-            control.apply(quantised(now + (up ? control.accessibilityStep : -control.accessibilityStep)), to: equalizer)
-            return .handled
-        }
+        .labelsHidden()
+        .tint(isLive ? BoomColor.accent : Color(white: 0.5))
+        #if os(iOS)
+        // The phone's slider says nothing about a touch that did not move it.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { putBack() })
         #endif
+        .accessibilityAction(named: "Reset") { putBack() }
     }
 
-    private var scaleLabels: some View {
-        let (start, middle, end) = control.scale
-        return ZStack {
-            HStack {
-                Text(start)
-                Spacer()
-                Text(end)
-            }
-            if let middle {
-                Text(middle)
-                    .position(x: SliderTrack.inset + fraction(midpoint) * max(trackWidth - 2 * SliderTrack.inset, 1), y: 7)
-            }
-        }
-        .font(.caption2.weight(.medium).monospacedDigit())
-        .foregroundStyle(BoomColor.textTertiary)
-        .frame(height: 14)
-        .accessibilityHidden(true)
+    private var held: Binding<Float> {
+        Binding(get: { value }, set: { raw in
+            let old = value
+            let next = abs(raw - rest) < (range.upperBound - range.lowerBound) * 0.015 ? rest : raw
+            guard next != old else { return }
+            hasMoved = true
+            value = next
+            SliderMark.crossed(from: old, to: next, detents: [rest], in: range)?.play()
+        })
     }
 
-    private var midpoint: Float { control.detents.first ?? (control.range.lowerBound + control.range.upperBound) / 2 }
-
-    private func fraction(_ value: Float) -> CGFloat {
-        let range = control.range
-        return CGFloat((min(max(value, range.lowerBound), range.upperBound) - range.lowerBound) / (range.upperBound - range.lowerBound))
-    }
-
-    // MARK: The finger
-
-    private func handle(_ event: FingerEvent) {
-        switch (event, touch) {
-        case (.began(let point), _):
-            SoundHaptics.prepare()
-            #if os(macOS)
-            isFocused = true
-            #endif
-            move(to: .dragging(startX: point.x, startValue: control.value(in: equalizer.settings)))
-        case (.moved(let point), .dragging(let startX, let startValue)):
-            let span = control.range.upperBound - control.range.lowerBound
-            let usable = max(trackWidth - 2 * SliderTrack.inset, 1)
-            set(snapped(startValue + Float((point.x - startX) / usable) * span))
-        case (.ended, _), (.cancelled, _):
-            move(to: .idle)
-        case (.moved, .idle), (.tapped, _):
-            break
-        }
-    }
-
-    private func returnToOrigin() {
-        guard control.value(in: equalizer.settings) != control.origin else { return }
-        control.apply(control.origin, to: equalizer)
+    private func putBack() {
+        guard value != rest else { return }
+        value = rest
         SoundHaptics.detent()
     }
-
-    private func move(to next: SliderTouch) {
-        guard touch != next else { return }
-        touch = next
-    }
-
-    private func set(_ next: Float) {
-        let old = control.value(in: equalizer.settings)
-        guard next != old else { return }
-        control.apply(next, to: equalizer)
-        if control.detents.contains(next) { SoundHaptics.detent() }
-        let range = control.range
-        if (next == range.lowerBound || next == range.upperBound), old != next { SoundHaptics.limit() }
-    }
-
-    /// Clamped, stepped, and held on a detent within 2 % of the range.
-    private func snapped(_ raw: Float) -> Float {
-        let range = control.range
-        let clamped = min(max(raw, range.lowerBound), range.upperBound)
-        let zone = (range.upperBound - range.lowerBound) * 0.02
-        if let detent = control.detents.first(where: { abs(clamped - $0) < zone }) { return detent }
-        return quantised(clamped)
-    }
-
-    private func quantised(_ value: Float) -> Float {
-        let range = control.range
-        let stepped = (value / control.step).rounded() * control.step
-        // Keeps 0.1 steps from drifting to 0.30000001 in the readout and the store.
-        let tidy = (stepped * 100).rounded() / 100
-        return min(max(tidy, range.lowerBound), range.upperBound)
-    }
 }
 
-/// The track: a groove, the fill from the origin to the value, the detent marks and the thumb.
-private struct SliderTrack: View {
-    let fraction: CGFloat
-    let origin: CGFloat
-    let marks: [CGFloat]
-    let isDragging: Bool
-    let isEnabled: Bool
+/// What a moving slider just met: its resting value, or the end of its range.
+enum SliderMark {
+    case detent, limit
 
-    nonisolated static let inset: CGFloat = 12
+    /// A fast hand jumps over a mark between two events, so passing counts like landing. Leaving a mark does not:
+    /// one crossing is felt once.
+    static func crossed<Value: BinaryFloatingPoint>(
+        from old: Value, to next: Value, detents: [Value] = [], in range: ClosedRange<Value>
+    ) -> SliderMark? {
+        guard old != next else { return nil }
+        if next <= range.lowerBound { return old > range.lowerBound ? .limit : nil }
+        if next >= range.upperBound { return old < range.upperBound ? .limit : nil }
+        return detents.contains { old != $0 && ($0 - old) * ($0 - next) <= 0 } ? .detent : nil
+    }
 
-    var body: some View {
-        Canvas { context, size in
-            let usable = size.width - 2 * Self.inset
-            let midY = size.height / 2
-            func x(_ fraction: CGFloat) -> CGFloat { Self.inset + fraction * usable }
-            let tint = isEnabled ? BoomColor.accent : Color.white.opacity(0.5)
-
-            let groove = CGRect(x: Self.inset - 2, y: midY - 2.5, width: usable + 4, height: 5)
-            context.fill(Path(roundedRect: groove, cornerRadius: 2.5), with: .color(Color.white.opacity(0.12)))
-            for mark in marks {
-                let tick = CGRect(x: x(mark) - 1, y: midY - 9, width: 2, height: 18)
-                context.fill(Path(roundedRect: tick, cornerRadius: 1), with: .color(Color.white.opacity(0.35)))
-            }
-            let from = min(x(origin), x(fraction)), to = max(x(origin), x(fraction))
-            if to - from > 0.5 {
-                context.fill(
-                    Path(roundedRect: CGRect(x: from, y: midY - 2.5, width: to - from, height: 5), cornerRadius: 2.5),
-                    with: .color(tint))
-            }
-            let radius: CGFloat = isDragging ? 13 : 11
-            let center = CGPoint(x: x(fraction), y: midY)
-            if isDragging {
-                context.fill(
-                    Path(ellipseIn: CGRect(x: center.x - 20, y: center.y - 20, width: 40, height: 40)),
-                    with: .color(tint.opacity(0.18)))
-            }
-            let thumb = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-            context.drawLayer { layer in
-                layer.addFilter(.shadow(color: .black.opacity(0.5), radius: 3, y: 1))
-                layer.fill(thumb, with: .color(isEnabled ? .white : Color(white: 0.7)))
-            }
-            let core = Path(ellipseIn: CGRect(x: center.x - 3.5, y: center.y - 3.5, width: 7, height: 7))
-            context.fill(core, with: .color(tint))
+    @MainActor func play() {
+        switch self {
+        case .detent: SoundHaptics.detent()
+        case .limit: SoundHaptics.limit()
         }
-        .accessibilityHidden(true)
     }
 }
-
-#if os(macOS)
-/// Where the Mac's keyboard is on the sound screen: a soft ring in the accent, in place of the system's blue one.
-struct SoundFocusRing: View {
-    let cornerRadius: CGFloat
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(BoomColor.accent.opacity(0.75), lineWidth: 2)
-            .background(BoomColor.accent.opacity(0.06), in: .rect(cornerRadius: cornerRadius, style: .continuous))
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-#endif

@@ -1,10 +1,53 @@
 import SwiftUI
 
-/// The outlined pill of the genre: "More", "Retry", "Subscribe".
+extension View {
+    /// How every control answers a press: smaller and dimmer in the very next frame, then easing back once let go.
+    /// Easing in as well would show a quick click only when it is over.
+    public func answersPress(_ isPressed: Bool, scale: CGFloat = 0.97, dimmed: Double = 0.7) -> some View {
+        scaleEffect(isPressed ? scale : 1)
+            .opacity(isPressed ? dimmed : 1)
+            .animation(isPressed ? nil : .easeOut(duration: 0.15), value: isPressed)
+    }
+
+    /// On the Mac, a little lighter while the pointer is over it. Nothing on the iPhone.
+    public func lightensUnderPointer() -> some View {
+        #if os(macOS)
+        modifier(PointerLight())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct PointerLight: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .brightness(isHovered && isEnabled ? 0.08 : 0)
+            .onPointerOver { isHovered = $0 }
+    }
+}
+#endif
+
+/// A control whose label draws it whole: a chip, a round button, a tile, a line of text.
+public struct PressButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .lightensUnderPointer()
+            .answersPress(configuration.isPressed)
+    }
+}
+
+/// A quiet grey pill: "Retry", "Subscribe".
 public struct OutlinePillButtonStyle: ButtonStyle {
     private let isCompact: Bool
 
-    /// - Parameter isCompact: The small header variant ("More").
+    /// - Parameter isCompact: The small variant, for the end of a row.
     public init(isCompact: Bool = false) {
         self.isCompact = isCompact
     }
@@ -15,10 +58,11 @@ public struct OutlinePillButtonStyle: ButtonStyle {
             .foregroundStyle(BoomColor.textPrimary)
             .padding(.horizontal, isCompact ? 12 : 18)
             .frame(minHeight: isCompact ? BoomMetrics.compactPillHeight : BoomMetrics.pillHeight)
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
-            .background(configuration.isPressed ? BoomColor.surfaceRaised : .clear, in: Capsule())
+            .background(BoomColor.chip, in: Capsule())
             .frame(minHeight: BoomMetrics.minimumTarget)
             .contentShape(Rectangle())
+            .lightensUnderPointer()
+            .answersPress(configuration.isPressed)
     }
 }
 
@@ -32,9 +76,11 @@ public struct FilledPillButtonStyle: ButtonStyle {
             .foregroundStyle(Color.black)
             .padding(.horizontal, 18)
             .frame(minHeight: BoomMetrics.pillHeight)
-            .background(Color.white.opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
+            .background(Color.white, in: Capsule())
             .frame(minHeight: BoomMetrics.minimumTarget)
             .contentShape(Rectangle())
+            .lightensUnderPointer()
+            .answersPress(configuration.isPressed)
     }
 }
 
@@ -48,11 +94,32 @@ public struct TonalPillButtonStyle: ButtonStyle {
             .foregroundStyle(BoomColor.textPrimary)
             .padding(.horizontal, 18)
             .frame(minHeight: BoomMetrics.pillHeight)
-            .background(Color.white.opacity(configuration.isPressed ? 0.25 : 0.15), in: Capsule())
+            .background(Color.white.opacity(0.15), in: Capsule())
             .frame(minHeight: BoomMetrics.minimumTarget)
             .contentShape(Rectangle())
+            .lightensUnderPointer()
+            .answersPress(configuration.isPressed)
     }
 }
+
+#if os(macOS)
+/// A round glyph over a picture or a shelf's end, there while the pointer is: Play on a card, a shelf's arrows. Drawn,
+/// not Liquid Glass: each glass circle took 20 to 30 ms to make, as often as the pointer came over another card.
+struct CoverGlyphButtonStyle: ButtonStyle {
+    var diameter: CGFloat = 34
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: diameter * 0.4, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: diameter, height: diameter)
+            .background(Color(white: configuration.isPressed ? 0.32 : 0.16, opacity: 0.92), in: Circle())
+            .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+            .contentShape(Circle())
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+    }
+}
+#endif
 
 /// The big round Play button of album, playlist and artist pages: a yellow circle with a black glyph.
 public struct AccentPlayButton: View {
@@ -80,7 +147,7 @@ public struct AccentPlayButton: View {
                 .background(BoomColor.accent, in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(CardButtonStyle())
+        .buttonStyle(PressButtonStyle())
         .accessibilityLabel(label)
     }
 }
@@ -109,7 +176,7 @@ public struct CircleIconButton: View {
                 .background(Color.white.opacity(0.1), in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(CardButtonStyle())
+        .buttonStyle(PressButtonStyle())
         .accessibilityLabel(label)
     }
 }

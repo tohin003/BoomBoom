@@ -231,6 +231,8 @@ public struct PlaylistEditorSheet: View {
         .rowActions(edge: .trailing, allowsFullSwipe: true) {
             if song.setVideoId != nil {
                 Button("Remove", systemImage: "trash", role: .destructive) { remove(song) }
+                    // Said here: the pages' own white tint would win over the system's red.
+                    .tint(BoomColor.destructive)
             }
         }
     }

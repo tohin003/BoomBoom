@@ -3,8 +3,9 @@ import BoomDesign
 import BoomPlayer
 import SwiftUI
 
-/// The content of the Mac window's side panel (its inspector): a segmented switch between Up Next, Lyrics and
-/// Related over the chosen one. Reads `AppServices` and `boomNavigator` from the environment.
+/// The Mac window's side panel: a segmented switch between Lyrics, Up Next and Related over the chosen one, on the
+/// system's glass. Reads `AppServices` and `boomNavigator` from the environment. It draws its own glass: put it in the
+/// window as it is, without a background of its own.
 public struct MacPlayerPanel: View {
     @Binding private var panel: NowPlayingPanel?
 
@@ -25,9 +26,8 @@ public struct MacPlayerPanel: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(.horizontal, 14)
-            .padding(.top, 10)
             .padding(.bottom, 8)
-            .help("Up Next, Lyrics or Related")
+            .help("Lyrics, Up Next or Related")
 
             Group {
                 switch tab {
@@ -47,17 +47,16 @@ public struct MacPlayerPanel: View {
         .environment(macPlayerExtras)
         .environment(\.colorScheme, .dark)
         .tint(BoomColor.accent)
-    }
-}
-
-extension NowPlayingPanel {
-    /// The tab's name in a Mac menu or switch.
-    var name: String {
-        switch self {
-        case .upNext: "Up Next"
-        case .lyrics: "Lyrics"
-        case .related: "Related"
+        .background {
+            // Up beside the toolbar, which keeps its buttons to its left, to the same margin as at the other edges.
+            Color.clear
+                .glassEffect(
+                    .regular, in: ConcentricRectangle(corners: .concentric(minimum: .fixed(16)), isUniform: true))
+                .padding(.top, 8)
+                .ignoresSafeArea(edges: .top)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Side panel")
     }
 }
 #endif

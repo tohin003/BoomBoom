@@ -542,12 +542,19 @@ public struct PreviewMusicAPI: MusicAPI {
                             artwork: PreviewCatalog.square(id))
     }
 
+    /// `-BoomPreviewSongs <n>`: how many songs Liked music and the library hold (the library at most 300), for lists as
+    /// long as a real account's.
+    private var longList: Int? {
+        let count = UserDefaults.standard.integer(forKey: "BoomPreviewSongs")
+        return count > 0 ? count : nil
+    }
+
     private func playlistSongs(_ id: String) -> [Song] {
         if id.hasPrefix("PLbb_top"), let artist = catalog.artistsById[String(id.dropFirst(8))] {
             return catalog.songs(of: artist.id)
         }
         let seed = PreviewCatalog.stableHash(id) % 300
-        var songs = catalog.songs(seed: seed, count: id == "LM" ? 40 : 70)
+        var songs = catalog.songs(seed: seed, count: id == "LM" ? longList ?? 40 : 70)
         for index in songs.indices { songs[index].setVideoId = "set-\(id)-\(index)" }
         // Two greyed-out entries, as real playlists have.
         if songs.count > 12 { songs[11].isAvailable = false }
@@ -656,7 +663,7 @@ public struct PreviewMusicAPI: MusicAPI {
         switch section {
         case .playlists:
             items = [.playlist(playlistItem("LM"))] + catalog.playlists(seed: 2, count: 8).map { .playlist($0) }
-        case .songs: items = catalog.songs(seed: 77, count: 30).map { .song($0) }
+        case .songs: items = catalog.songs(seed: 77, count: min(longList ?? 30, 300)).map { .song($0) }
         case .albums: items = catalog.albums(seed: 5, count: 12).map { .album($0) }
         case .artists, .subscriptions: items = catalog.artists(seed: 3, count: 10).map { .artist($0) }
         }

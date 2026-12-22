@@ -99,15 +99,29 @@ enum DownloadsMath {
         count == 1 ? "1 song" : "\(count) songs"
     }
 
-    /// The line under a pending or failed song, or its size and quality once downloaded.
+    #if os(macOS)
+    /// The Mac table's column of sizes; where a song is still to come, how far it is.
+    static func sizes(of items: [DownloadItem]) -> TrackDetail {
+        TrackDetail(kind: .download, width: 156, texts: items.map { item in
+            switch item.state {
+            case .downloaded: [DownloadSize.text(item.bytes), item.quality ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            case .waiting: "Waiting"
+            case .downloading(let fraction): "\(Int((fraction * 100).rounded()))%"
+            case .failed: "Couldn't download"
+            }
+        })
+    }
+    #endif
+
+    /// Beside the artist of a song on the iPhone, where size and quality together do not fit.
     static func detail(of item: DownloadItem, waitingForWiFi: Bool) -> String {
         switch item.state {
         case .downloaded:
-            return [DownloadSize.text(item.bytes), item.quality ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            return DownloadSize.text(item.bytes)
         case .waiting:
-            return waitingForWiFi ? "Waiting for \(DeviceText.freeNetwork)" : "Waiting to download"
+            return waitingForWiFi ? "Waiting for \(DeviceText.freeNetwork)" : "Waiting"
         case .downloading(let fraction):
-            return "Downloading \(Int((fraction * 100).rounded()))%"
+            return "\(Int((fraction * 100).rounded()))%"
         case .failed(let message):
             return message.isEmpty ? "Couldn't download" : "Couldn't download: \(message)"
         }

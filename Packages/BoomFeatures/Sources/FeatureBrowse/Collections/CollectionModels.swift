@@ -141,6 +141,8 @@ final class PlaylistModel {
     private(set) var state: LoadState<Paged<PlaylistPage>> = .loading
     /// Saved to the library (liked).
     private(set) var saved = OptimisticToggle(false)
+    /// Why a song that was taken out is back; the page shows it and clears it.
+    var removalNotice: String?
 
     @ObservationIgnored private let request = RequestSlot()
     /// The next songs; dropped whenever the page is replaced.
@@ -201,6 +203,32 @@ final class PlaylistModel {
                 list.more = .failed(token)
             }
             state = .loaded(list)
+        }
+    }
+
+    /// Takes a song out of the listener's own playlist: gone from the page at once, back in its place when the service
+    /// refuses. The entry's own id says which one, as a song may be in the list twice.
+    func remove(_ song: Song, api: any MusicAPI) {
+        guard let entry = song.setVideoId, case .loaded(var list) = state,
+              let index = list.content.tracks.firstIndex(where: { $0.setVideoId == entry }) else { return }
+        list.content.tracks.remove(at: index)
+        state = .loaded(list)
+        let id = list.content.playlist.id
+        Task {
+            do {
+                try await api.removeFromPlaylist(id: id, songs: [song])
+                // How many songs there are now, and how long they last. The songs on the page stay as they are.
+                if let page = try? await api.playlist(id: id), case .loaded(var list) = state {
+                    list.content.statsText = page.statsText
+                    state = .loaded(list)
+                }
+            } catch {
+                removalNotice = "“\(song.title)” is still in the playlist. " + userMessage(for: error)
+                guard case .loaded(var list) = state,
+                      !list.content.tracks.contains(where: { $0.setVideoId == entry }) else { return }
+                list.content.tracks.insert(song, at: min(index, list.content.tracks.count))
+                state = .loaded(list)
+            }
         }
     }
 

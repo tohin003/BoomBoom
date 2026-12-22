@@ -21,35 +21,35 @@ struct PlayerGalleryApp: App {
     }
 }
 
-/// A plain dark page with the mini player at the foot (above a stand-in tab bar) and the full player over it all.
+/// Two plain tabs with the mini player on their bar, and the full player growing out of it.
 struct GalleryRoot: View {
     @Environment(AppServices.self) private var services
     @State private var isExpanded = false
-    @State private var panel: NowPlayingPanel?
+    @Namespace private var playerZoom
     @State private var showsEqualizer = false
     /// Shows the equaliser further down for a screenshot (`-screen equalizer-bottom -offset 900`); a simulator cannot scroll.
     @State private var showsEqualizerBottom = false
     @State private var notice: String?
+    @State private var panel = Self.launchPanel
 
     private let arguments = UserDefaults.standard
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            BoomColor.background.ignoresSafeArea()
-            page
-            VStack(spacing: 0) {
-                if services.player.current != nil {
-                    MiniPlayerBar { isExpanded = true }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                tabBar
-            }
-            NowPlayingOverlay(isExpanded: $isExpanded, panel: $panel)
+        TabView {
+            Tab("Home", systemImage: "house.fill") { page }
+            Tab("Library", systemImage: "books.vertical") { BoomColor.background.ignoresSafeArea() }
         }
-        .environment(\.boomNavigator, BoomNavigator(
-            open: { endpoint in notice = "Would open \(endpoint.pageType.rawValue) \(endpoint.browseId)" },
-            openEqualizer: { showsEqualizer = true },
-            addToPlaylist: { songs in notice = "Would save \(songs.count) song to a playlist" }))
+        .tabViewBottomAccessory {
+            MiniPlayerBar { isExpanded = true }
+                .matchedTransitionSource(id: "player", in: playerZoom)
+        }
+        .fullScreenCover(isPresented: $isExpanded) {
+            PlayerScreen(panel: $panel)
+                .environment(services)
+                .environment(\.boomNavigator, navigator)
+                .navigationTransition(.zoom(sourceID: "player", in: playerZoom))
+        }
+        .environment(\.boomNavigator, navigator)
         .sheet(isPresented: $showsEqualizer) {
             EqualizerScreen()
                 .environment(services)
@@ -63,6 +63,25 @@ struct GalleryRoot: View {
                 .offset(y: -CGFloat(arguments.double(forKey: "offset")))
         }
         .task { await start() }
+    }
+
+    private var navigator: BoomNavigator {
+        BoomNavigator(
+            open: { endpoint in
+                isExpanded = false
+                notice = "Would open \(endpoint.pageType.rawValue) \(endpoint.browseId)"
+            },
+            openEqualizer: { showsEqualizer = true },
+            addToPlaylist: { songs in notice = "Would save \(songs.count) song to a playlist" })
+    }
+
+    private static var launchPanel: NowPlayingPanel? {
+        switch UserDefaults.standard.string(forKey: "screen") {
+        case "queue": .upNext
+        case "lyrics": .lyrics
+        case "related": .related
+        default: nil
+        }
     }
 
     private var page: some View {
@@ -89,20 +108,7 @@ struct GalleryRoot: View {
         }
         .padding(BoomMetrics.margin)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var tabBar: some View {
-        HStack {
-            ForEach(["house.fill", "safari", "magnifyingglass", "books.vertical"], id: \.self) { glyph in
-                Image(systemName: glyph)
-                    .font(.system(size: 20))
-                    .foregroundStyle(glyph == "house.fill" ? BoomColor.textPrimary : BoomColor.textTertiary)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .frame(height: BoomMetrics.tabBarHeight)
-        .background(BoomColor.surface.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) { Rectangle().fill(BoomColor.separator).frame(height: 0.5) }
+        .background(BoomColor.background.ignoresSafeArea())
     }
 
     /// Starts the fake queue, then opens the state the launch arguments ask for.
@@ -129,10 +135,7 @@ struct GalleryRoot: View {
             services.player.seek(to: seconds)
         }
         switch arguments.string(forKey: "screen") {
-        case "player": isExpanded = true
-        case "queue": isExpanded = true; panel = .upNext
-        case "lyrics": isExpanded = true; panel = .lyrics
-        case "related": isExpanded = true; panel = .related
+        case "player", "queue", "lyrics", "related": isExpanded = true
         case "equalizer": showsEqualizer = true
         case "equalizer-bottom": showsEqualizerBottom = true
         default: break

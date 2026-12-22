@@ -6,27 +6,40 @@ import BoomPlayer
 import SwiftUI
 
 /// The Mac's full-window Now Playing: the cover's own colours drifting slowly behind a large cover, the title, the
-/// position and the controls, with the lyrics beside them when the song has some (Up Next otherwise). Escape or the
-/// close button closes it.
+/// position and the controls, with the lyrics, Up Next or the related music beside them. Escape or the close button
+/// closes it.
 ///
 /// Lay it over the whole window. While `isPresented` is false it draws nothing, runs nothing and lets every click
 /// through. Reads `AppServices` and `boomNavigator` from the environment.
 public struct MacNowPlaying: View {
     @Binding private var isPresented: Bool
+    private let onCovered: () -> Void
+    /// `isPresented`, a moment later: changed with the slide's animation, whose end says that it covers the window.
+    @State private var isShown = false
 
-    /// - Parameter isPresented: Shows it; set back to false when it closes.
-    public init(isPresented: Binding<Bool>) {
+    /// - Parameters:
+    ///   - isPresented: Shows it; set back to false when it closes.
+    ///   - onCovered: Called once it has slid up and covers the whole window: what is behind need not be drawn.
+    public init(isPresented: Binding<Bool>, onCovered: @escaping () -> Void) {
         _isPresented = isPresented
+        self.onCovered = onCovered
     }
 
     public var body: some View {
         ZStack {
-            if isPresented {
+            if isShown {
                 MacNowPlayingStage(close: { isPresented = false })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(duration: 0.45, bounce: 0.05), value: isPresented)
+        .onChange(of: isPresented, initial: true) { _, isPresented in
+            // Until the spring is still: it counts as complete a point short of the top.
+            withAnimation(.spring(duration: 0.45, bounce: 0.05), completionCriteria: .removed) {
+                isShown = isPresented
+            } completion: {
+                if isPresented { onCovered() }
+            }
+        }
     }
 }
 
@@ -35,20 +48,14 @@ private struct MacNowPlayingStage: View {
 
     @Environment(AppServices.self) private var services
     @Environment(\.isOnScreen) private var isOnScreen
-    @State private var palette = CoverPalette.fallback
     @State private var coverBox = CGSize(width: 400, height: 400)
+    @FocusState private var hasKeyboard: Bool
 
     var body: some View {
         let player = services.player
         let song = player.current
         ZStack {
-            ZStack {
-                CoverBackdrop(palette: palette)
-                    .id(palette)
-                    .transition(.opacity)
-            }
-            .animation(.easeInOut(duration: 1.2), value: palette)
-            .ignoresSafeArea()
+            CoverBackdrop()
 
             VStack(spacing: 0) {
                 topBar(player)
@@ -60,7 +67,14 @@ private struct MacNowPlayingStage: View {
             }
         }
         .contentShape(Rectangle())
-        .task(id: song?.artwork) { await loadPalette(for: song) }
+        // Takes the keyboard from whatever had it behind (the search field, the sidebar's list), which would go on
+        // answering keys and drawing its focus ring.
+        .focusable()
+        .focusEffectDisabled()
+        .focused($hasKeyboard)
+        .onAppear { hasKeyboard = true }
+        .task(id: song?.artwork) { await CoverColors.shared.load(song?.artwork) }
+        .onChange(of: song == nil) { _, isEmpty in if isEmpty { close() } }
         .environment(macPlayerExtras)
         .environment(\.colorScheme, .dark)
         .tint(BoomColor.accent)
@@ -69,58 +83,31 @@ private struct MacNowPlayingStage: View {
     }
 
     /// Where the song plays from, in the middle (clear of the window's own buttons at the top left), and on the
-    /// right the more menu and the close button.
+    /// right the close button.
     private func topBar(_ player: PlayerStore) -> some View {
         ZStack {
-            VStack(spacing: 1) {
-                Text(player.source.map { "PLAYING FROM \($0.label.uppercased())" } ?? "NOW PLAYING")
-                    .font(.system(size: 10, weight: .semibold))
-                    .kerning(0.8)
-                    .foregroundStyle(BoomColor.textSecondary)
-                Text(player.source?.title ?? "Your queue")
-                    .font(.system(size: 13, weight: .semibold))
+            Text(player.playingFrom)
+                .font(.subheadline)
+                .foregroundStyle(BoomColor.textSecondary)
+                .lineLimit(1)
+                .padding(.horizontal, 120)
+            Button(action: close) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(BoomColor.textPrimary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
             }
-            .lineLimit(1)
-            .padding(.horizontal, 120)
-            .accessibilityElement(children: .combine)
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    Spacer()
-                    Menu {
-                        PlayerMoreMenuItems()
-                    } label: {
-                        glassGlyph("ellipsis")
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .accessibilityLabel("More")
-                    .help("More")
-                    Button(action: close) {
-                        glassGlyph("chevron.down")
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityLabel("Close Now Playing")
-                    .help("Close Now Playing (Esc)")
-                }
-            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Close Now Playing")
+            .help("Close Now Playing (Esc)")
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)
-    }
-
-    private func glassGlyph(_ systemName: String) -> some View {
-        Image(systemName: systemName)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(BoomColor.textPrimary)
-            .frame(width: 36, height: 36)
-            .contentShape(Circle())
     }
 
     /// The cover takes the height the controls under it leave, up to the column's width. When the track has a video,
@@ -151,7 +138,7 @@ private struct MacNowPlayingStage: View {
                             MacVideoPicture(store: video, state: state, isOnScreen: isOnScreen)
                                 .frame(width: wide, height: wide * 9 / 16)
                                 .background {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                                         .fill(.black)
                                         .shadow(color: .black.opacity(0.45), radius: 30, y: 18)
                                 }
@@ -163,14 +150,10 @@ private struct MacNowPlayingStage: View {
                 }
             TitleBlock()
                 .padding(.top, 22)
-            Scrubber(player: player)
-                .padding(.horizontal, 8)
-                .padding(.top, 10)
+            PositionRow()
+                .padding(.top, 14)
             TransportRow()
-                .padding(.horizontal, 4)
                 .padding(.top, 8)
-            FailureNotice()
-                .padding(.top, 6)
             HStack(spacing: 4) {
                 MacVolumeControl(player: player, sliderWidth: 150)
                 Spacer()
@@ -187,9 +170,9 @@ private struct MacNowPlayingStage: View {
         Group {
             if let song, song.kind == .video {
                 // A video's picture is wide: shown whole at the column's width, with no bars above and below.
-                ArtworkView(song.artwork, width: side, height: side * 9 / 16, cornerRadius: 14)
+                ArtworkView(song.artwork, width: side, height: side * 9 / 16, cornerRadius: 12)
             } else {
-                ArtworkView(song?.artwork ?? .empty, width: side, cornerRadius: 14)
+                ArtworkView(song?.artwork ?? .empty, width: side, cornerRadius: 12)
             }
         }
         .shadow(color: .black.opacity(0.45), radius: 30, y: 18)
@@ -197,18 +180,6 @@ private struct MacNowPlayingStage: View {
     }
 
     @Environment(\.boomNavigator) private var navigator
-
-    private func loadPalette(for song: Song?) async {
-        guard let url = song?.artwork.url(pixelWidth: 96),
-              let image = try? await ImagePipeline.shared.image(for: url),
-              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        else {
-            if !Task.isCancelled { palette = .fallback }
-            return
-        }
-        guard !Task.isCancelled else { return }
-        palette = CoverPalette.extract(from: cgImage)
-    }
 }
 
 /// The player's column and, in a window wide enough, the side beside it. Both widths come from the space offered,
@@ -224,13 +195,16 @@ struct NowPlayingColumns<Column: View, Side: View>: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             let showsSide = hasSide && width >= 900
-            let column = showsSide ? min(max(width * 0.36, 320), 460) : min(460, width - 96)
+            // In a low window the column is as narrow as its cover, so the title and controls line up with it. 250 is
+            // what they take under the cover, with the margin below.
+            let tallest = max(proxy.size.height - 250, 290)
+            let column = min(showsSide ? max(width * 0.36, 320) : width - 96, 460, tallest)
             HStack(spacing: 64) {
                 self.column(column)
                     .frame(width: column)
                 if showsSide {
                     side()
-                        .frame(maxWidth: 600, maxHeight: .infinity)
+                        .frame(maxWidth: 520, maxHeight: .infinity)
                 }
             }
             .padding(.horizontal, 48)
@@ -240,115 +214,65 @@ struct NowPlayingColumns<Column: View, Side: View>: View {
     }
 }
 
-/// Beside the cover: the lyrics, large, when the song has some; the queue otherwise.
-private struct MacNowPlayingSide: View {
+/// Beside the cover: the lyrics (large), Up Next or the related music, with the switch between them above.
+struct MacNowPlayingSide: View {
     let player: PlayerStore
 
     @Environment(PlayerExtras.self) private var extras
+    /// The side the listener picked, kept between launches; nil until they pick one.
+    @AppStorage("nowPlayingSide") private var picked: NowPlayingPanel?
+    /// The side last shown without a pick.
+    @State private var last = NowPlayingPanel.lyrics
 
     var body: some View {
         let song = player.current?.videoId
-        Group {
-            switch extras.lyrics(for: song) {
-            case .loaded(let lyrics?) where !lyrics.lines.isEmpty:
-                LyricsPanel(isLarge: true)
-                    .mask(fade)
-            case .loading:
-                Color.clear
-            case .loaded, .failed:
-                UpNextView()
-                    .padding(.vertical, 12)
-                    .background(.black.opacity(0.18), in: .rect(cornerRadius: 18, style: .continuous))
+        let unpicked = Self.unpicked(lyrics: extras.lyrics(for: song), last: last)
+        let side = picked ?? unpicked
+        VStack(spacing: 14) {
+            Picker("Show", selection: Binding(get: { side }, set: { picked = $0 })) {
+                ForEach(NowPlayingPanel.allCases, id: \.self) { item in
+                    Text(item.name).tag(item)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("Lyrics, Up Next or Related")
+
+            Group {
+                switch side {
+                case .lyrics: LyricsPanel(isLarge: true)
+                case .upNext: UpNextView()
+                case .related: RelatedPanel()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mask(fade(top: side == .lyrics ? 0.1 : 0.02))
         }
-        .animation(.easeInOut(duration: 0.3), value: hasLyrics(song))
-        .task(id: song) { await extras.loadLyrics(player) }
+        .animation(.easeInOut(duration: 0.3), value: side)
+        .onChange(of: unpicked) { last = unpicked }
+        .task(id: song) {
+            if picked == nil { await extras.loadLyrics(player) }
+        }
     }
 
-    private func hasLyrics(_ song: String?) -> Bool {
-        if case .loaded(let lyrics?) = extras.lyrics(for: song) { return !lyrics.lines.isEmpty }
-        return false
+    /// The side shown while the listener has picked none: the lyrics when the song has some, Up Next otherwise. Until
+    /// the answer is here, the side stays as it was for the song before.
+    static func unpicked(lyrics: PlayerExtras.Shown<Lyrics?>, last: NowPlayingPanel) -> NowPlayingPanel {
+        switch lyrics {
+        case .loading: last
+        case .loaded(let lyrics?) where !lyrics.lines.isEmpty: .lyrics
+        case .loaded, .failed: .upNext
+        }
     }
 
-    /// The lyrics fade out at the top and bottom edges instead of being cut.
-    private var fade: some View {
+    /// The side fades out at the top and bottom edges instead of being cut.
+    private func fade(top: CGFloat) -> some View {
         LinearGradient(
             stops: [
-                .init(color: .clear, location: 0), .init(color: .black, location: 0.1),
+                .init(color: .clear, location: 0), .init(color: .black, location: top),
                 .init(color: .black, location: 0.85), .init(color: .clear, location: 1),
             ], startPoint: .top, endPoint: .bottom)
-    }
-}
-
-/// The cover's colours as a soft mesh that drifts slowly, darkened so white text reads on it. Still with Reduce
-/// Motion on, and while the window cannot be seen.
-private struct CoverBackdrop: View {
-    let palette: CoverPalette
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isOnScreen) private var isOnScreen
-    /// The moment the mesh is drawn for, moved on by `drift`.
-    @State private var time = Date.timeIntervalSinceReferenceDate
-
-    /// Steps a second. The drift is so slow that no pixel changes by more than 2/255 from one step to the next, as
-    /// at 30.
-    static let stepsPerSecond = 15.0
-
-    /// The mesh is drawn this many times smaller than the window and scaled up: a gradient this smooth looks the same
-    /// (within 2 levels a channel), and drawn full size it took about 50 MB.
-    static let shrink: CGFloat = 8
-
-    var body: some View {
-        GeometryReader { geometry in
-            MeshGradient(
-                width: 3, height: 3, points: Self.points(at: time), colors: Self.meshColors(palette),
-                background: BoomColor.background)
-                .frame(width: geometry.size.width / Self.shrink, height: geometry.size.height / Self.shrink)
-                .drawingGroup()
-                .scaleEffect(Self.shrink, anchor: .topLeading)
-        }
-        .overlay {
-            // Darker towards the foot, where the controls are.
-            LinearGradient(
-                colors: [.black.opacity(0.05), .black.opacity(0.3), .black.opacity(0.55)],
-                startPoint: .top, endPoint: .bottom)
-        }
-        .accessibilityHidden(true)
-        // Not a timeline view: one wakes the whole window at the display's rate however few steps it asks for,
-        // which cost a sixth of a core; a sleeping task wakes only for its steps.
-        .task(id: reduceMotion || !isOnScreen) { await drift() }
-    }
-
-    private func drift() async {
-        guard !reduceMotion, isOnScreen else { return }
-        while !Task.isCancelled {
-            time = Date.timeIntervalSinceReferenceDate
-            try? await Task.sleep(for: .seconds(1 / Self.stepsPerSecond))
-        }
-    }
-
-    /// The mesh's nine points: corners fixed, edge points sliding along their edge, the middle wandering. Each moves
-    /// on its own slow period (about 30 to 60 seconds), so the pattern never visibly repeats.
-    static func points(at time: TimeInterval) -> [SIMD2<Float>] {
-        func wave(_ period: Double, _ phase: Double) -> Float { Float(sin(2 * .pi * time / period + phase)) }
-        return [
-            [0, 0], [0.5 + 0.22 * wave(37, 0), 0], [1, 0],
-            [0, 0.5 + 0.22 * wave(43, 1.3)], [0.5 + 0.2 * wave(31, 2.1), 0.5 + 0.2 * wave(53, 0.4)],
-            [1, 0.5 + 0.22 * wave(47, 2.8)],
-            [0, 1], [0.5 + 0.22 * wave(59, 1.7), 1], [1, 1],
-        ]
-    }
-
-    /// The palette's two or three colours spread over the mesh, deeper towards the bottom.
-    static func meshColors(_ palette: CoverPalette) -> [Color] {
-        let swatches = palette.colors.map { Color(cgColor: $0.cgColor) }
-        let a = swatches[0], b = swatches[1 % swatches.count], c = swatches[2 % swatches.count]
-        let black = Color.black
-        return [
-            a.mix(with: black, by: 0.2), b.mix(with: black, by: 0.35), a.mix(with: black, by: 0.45),
-            b.mix(with: black, by: 0.4), c.mix(with: black, by: 0.3), a.mix(with: black, by: 0.5),
-            c.mix(with: black, by: 0.6), a.mix(with: black, by: 0.6), b.mix(with: black, by: 0.7),
-        ]
     }
 }
 #endif

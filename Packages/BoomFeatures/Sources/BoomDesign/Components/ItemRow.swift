@@ -22,9 +22,11 @@ public struct ItemRow: View {
     private let context: PlayContext
     private let showsMore: Bool
     private let showsKind: Bool
+    private let showsSeparator: Bool
     private let onTap: (() -> Void)?
 
     @Environment(AppServices.self) private var services
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.boomNavigator) private var navigator
     @Environment(\.boomRowInset) private var inset
     @State private var likeOverride: LikeStatus?
@@ -36,25 +38,25 @@ public struct ItemRow: View {
     ///   - showsMore: The trailing ellipsis menu.
     ///   - showsKind: Starts a song's second line with "Song" or "Video". Lists of one kind (charts, playlists)
     ///     leave it out to make room for the artist and plays.
+    ///   - showsSeparator: A hairline under the row, from its text on, for rows stacked outside a `List` (a list
+    ///     draws its own). The last row has none.
     ///   - onTap: Replaces the standard tap.
     public init(
         _ item: MusicItem, leading: RowLeading = .cover, context: PlayContext = .single, showsMore: Bool = true,
-        showsKind: Bool = true, onTap: (() -> Void)? = nil
+        showsKind: Bool = true, showsSeparator: Bool = false, onTap: (() -> Void)? = nil
     ) {
         self.item = item
         self.leading = leading
         self.context = context
         self.showsMore = showsMore
         self.showsKind = showsKind
+        self.showsSeparator = showsSeparator
         self.onTap = onTap
     }
 
     private var song: Song? { item.song }
 
-    private var isCurrent: Bool {
-        guard let song, let current = services.player.current else { return false }
-        return current.videoId == song.videoId
-    }
+    private var lines: Int { textSize.isAccessibilitySize ? 2 : 1 }
 
     private var isAvailable: Bool { song?.isAvailable ?? true }
 
@@ -64,8 +66,16 @@ public struct ItemRow: View {
         isHovered && song != nil && isAvailable
     }
 
+    private var isMenuReachable: Bool {
+        #if os(macOS)
+        isHovered
+        #else
+        true
+        #endif
+    }
+
     public var body: some View {
-        let isCurrent = isCurrent
+        let isCurrent = services.player.isPlayingFrom(item)
         HStack(spacing: BoomMetrics.rowSpacing) {
             Button {
                 if let onTap {
@@ -81,22 +91,25 @@ public struct ItemRow: View {
                             Text(item.title)
                                 .font(BoomFont.itemTitle)
                                 .foregroundStyle(isCurrent ? BoomColor.accent : BoomColor.textPrimary)
-                                .lineLimit(1)
+                                .lineLimit(lines == 1 ? 1 : 3)
                             if item.isExplicit { ExplicitBadge() }
                         }
                         let download = downloadState
                         let isSaved = song.map { services.playlists.isSaved($0.videoId) } ?? false
                         if !secondLine.isEmpty || download != nil || isSaved {
                             HStack(spacing: 5) {
+                                if !secondLine.isEmpty {
+                                    Text(secondLine)
+                                        .font(BoomFont.itemSubtitle)
+                                        .foregroundStyle(BoomColor.textSecondary)
+                                        .lineLimit(lines)
+                                }
                                 DownloadBadge(download)
                                 PlaylistBadge(isSaved)
-                                Text(secondLine)
-                                    .font(BoomFont.itemSubtitle)
-                                    .foregroundStyle(BoomColor.textSecondary)
-                                    .lineLimit(1)
                             }
                         }
                     }
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     Spacer(minLength: 0)
                     if case .trackNumber = leading, let duration = song?.duration {
                         Text(boomTime(duration))
@@ -113,19 +126,42 @@ public struct ItemRow: View {
             .accessibilityIdentifier("row.\(item.accessibilityKind)")
 
             if showsMore {
-                ItemMoreButton(item, likeOverride: $likeOverride)
-                    .padding(.trailing, -10)
+                ItemMoreButton(item, likeOverride: $likeOverride, isReachable: isMenuReachable)
+                    .padding(.trailing, -(BoomMetrics.minimumTarget - 20) / 2)
             }
         }
         .padding(.horizontal, inset)
-        .frame(minHeight: BoomMetrics.rowCover + 8)
+        .padding(.vertical, 4)
+        .frame(minHeight: BoomMetrics.rowHeight)
+        .overlay(alignment: .bottom) {
+            if showsSeparator {
+                Hairline()
+                    .padding(.leading, inset + leadingWidth + BoomMetrics.rowSpacing)
+                    .padding(.trailing, inset)
+            }
+        }
         .hoverHighlight(inset: max(0, inset - 8))
         #if os(macOS)
-        .onHover { isHovered = $0 }
+        .onPointerOver { isHovered = $0 }
         #endif
         .opacity(isAvailable ? 1 : 0.4)
         .itemContextMenu(item, likeOverride: $likeOverride)
     }
+
+    private var coverWidth: CGFloat {
+        item.isVideo ? BoomMetrics.rowCover * 16 / 9 : BoomMetrics.rowCover
+    }
+
+    /// Where the text starts, for the separator.
+    private var leadingWidth: CGFloat {
+        switch leading {
+        case .cover: coverWidth
+        case .rank: Self.numberWidth + BoomMetrics.rowSpacing + coverWidth
+        case .trackNumber: Self.numberWidth
+        }
+    }
+
+    private static let numberWidth: CGFloat = 28
 
     @ViewBuilder
     private func leadingView(isCurrent: Bool) -> some View {
@@ -134,9 +170,11 @@ public struct ItemRow: View {
             cover(isCurrent: isCurrent)
         case .rank(let rank):
             Text("\(rank)")
-                .font(.system(.headline, weight: .bold).monospacedDigit())
+                .font(.system(.headline, weight: .semibold).monospacedDigit())
                 .foregroundStyle(BoomColor.textPrimary)
-                .frame(minWidth: 24)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(width: Self.numberWidth)
             cover(isCurrent: isCurrent)
         case .trackNumber(let number):
             ZStack {
@@ -151,30 +189,25 @@ public struct ItemRow: View {
                         .foregroundStyle(BoomColor.textSecondary)
                 }
             }
-            .frame(width: 28, height: 44)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(width: Self.numberWidth, height: 44)
         }
     }
 
     private func cover(isCurrent: Bool) -> some View {
-        let size = BoomMetrics.rowCover
-        let width = item.isVideo ? size * 16 / 9 : size
-        return ArtworkView(item.artwork, width: width, height: size, isCircle: item.isArtist)
+        ArtworkView(item.artwork, width: coverWidth, height: BoomMetrics.rowCover, isCircle: item.isArtist)
             .overlay {
                 if isCurrent {
-                    ZStack {
-                        Color.black.opacity(0.45)
-                        NowPlayingBars(isAnimating: services.player.isPlayingOrAboutTo)
-                            .frame(width: 18, height: 16)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: BoomMetrics.coverRadius))
+                    NowPlayingVeil(barWidth: 18)
                 } else if showsPlayHint {
                     ZStack {
                         Color.black.opacity(0.45)
                         PlayHintGlyph(color: .white)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: BoomMetrics.coverRadius))
                 }
             }
+            .coverEdge(cornerRadius: BoomMetrics.coverRadius, isCircle: item.isArtist)
     }
 
     /// Where the song's download stands, or the album's or playlist's as a whole; nil when never asked for.
@@ -189,13 +222,22 @@ public struct ItemRow: View {
 
     /// "Song • Artist • 3:45": the item's own line, then plays or the length where known.
     private var secondLine: String {
-        guard let song else { return item.subtitle }
+        guard let song else { return item.secondLine(showsKind: showsKind) }
         if case .trackNumber = leading {
             return [song.artistLine, song.playsText ?? ""].filter { !$0.isEmpty }.joined(separator: " • ")
         }
         let extra = song.playsText ?? song.duration.map(boomTime) ?? ""
-        let first = showsKind ? item.subtitle : song.artistLine
+        let first = item.secondLine(showsKind: showsKind)
         return [first, extra].filter { !$0.isEmpty }.joined(separator: " • ")
+    }
+}
+
+/// The thin line between two rows stacked outside a `List`.
+public struct Hairline: View {
+    public init() {}
+
+    public var body: some View {
+        Color.white.opacity(0.16).frame(height: 0.5)
     }
 }
 
@@ -245,11 +287,11 @@ public struct ExplicitBadge: View {
     public init() {}
 
     public var body: some View {
-        Text("E")
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(BoomColor.background)
-            .frame(width: 13, height: 13)
-            .background(BoomColor.textSecondary, in: RoundedRectangle(cornerRadius: 2))
+        Image(systemName: "e.square.fill")
+            .font(BoomFont.caption)
+            // At the largest text sizes the title needs the room more.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .foregroundStyle(BoomColor.textSecondary)
             .accessibilityLabel("Explicit")
     }
 }
@@ -271,8 +313,10 @@ public struct PlayHintGlyph: View {
 }
 
 /// Rows darken a little while pressed, like the genre's lists.
-struct RowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct RowButtonStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
                 if configuration.isPressed {

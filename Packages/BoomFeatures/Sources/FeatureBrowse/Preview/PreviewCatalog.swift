@@ -223,7 +223,17 @@ final class PreviewCatalog: Sendable {
 /// Invented cover art that needs no network: a tiny two-colour picture with a soft disc, encoded as a `data:` URL
 /// (URLSession loads those like any other). Drawn larger, the few pixels blur into a smooth gradient.
 enum PreviewArt {
+    /// `-BoomPreviewPictures <folder>`: the pictures come from the files in that folder instead, as a real account's
+    /// come from the network.
+    private static let files: [URL] = UserDefaults.standard.string(forKey: "BoomPreviewPictures").flatMap {
+        try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: $0), includingPropertiesForKeys: nil)
+    }?.sorted { $0.path < $1.path } ?? []
+
     static func artwork(seed: String, pixels: (Int, Int), points: (Int, Int)) -> Artwork {
+        if !files.isEmpty {
+            let file = files[PreviewCatalog.stableHash(seed) % files.count]
+            return Artwork(thumbnails: [Thumbnail(url: file, width: points.0, height: points.1)])
+        }
         guard let url = dataURL(seed: seed, width: pixels.0, height: pixels.1) else { return .empty }
         return Artwork(thumbnails: [Thumbnail(url: url, width: points.0, height: points.1)])
     }

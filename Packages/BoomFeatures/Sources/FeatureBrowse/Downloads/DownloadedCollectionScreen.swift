@@ -29,6 +29,9 @@ struct DownloadedCollectionScreen: View {
         Group {
             if let collection {
                 list(collection)
+                    .toolbar {
+                        ToolbarItem(placement: .barTrailing) { removeButton(collection) }
+                    }
             } else {
                 MessageView("Removed", message: "This album or playlist is no longer downloaded.",
                             systemImage: "arrow.down.circle")
@@ -36,88 +39,97 @@ struct DownloadedCollectionScreen: View {
             }
         }
         .background(BoomColor.background.ignoresSafeArea())
-        .headingTitle(collection?.title ?? "", isShown: isTitleShown)
+        .collapsingTitle(collection?.title ?? "", isShown: isTitleShown)
     }
 
     private func list(_ collection: DownloadCollection) -> some View {
         let songs = store.songs(of: id)
-        let playable = songs.filter(\.isDownloaded).map(\.song)
         let source = Self.source(for: collection)
+        #if os(macOS)
+        return ScrollView {
+            VStack(spacing: 0) {
+                header(collection, songs: songs, source: source)
+                TrackTable(
+                    songs.map(\.song), lead: collection.kind == .album ? .number : .cover,
+                    detail: DownloadsMath.sizes(of: songs), source: source, play: { play(songs[$0], in: songs, source) })
+            }
+            .padding(.bottom, 24)
+        }
+        .onScrolledPast(230) { isTitleShown = $0 }
+        #else
         return List {
-            header(collection, songs: songs, playable: playable, source: source)
+            header(collection, songs: songs, source: source)
                 .plainListRow()
             ForEach(songs) { item in
-                DownloadSongRow(item: item, mode: .normal(onTap: {
-                    if let index = playable.firstIndex(where: { $0.videoId == item.id }) {
-                        services.player.play(songs: playable, startAt: index, source: source)
-                    } else {
-                        services.player.play(item.song)
+                KeptSongRow(
+                    song: item.song, fact: DownloadsMath.detail(of: item, waitingForWiFi: store.isWaitingForWiFi),
+                    state: item.state, mode: .normal(onTap: { play(item, in: songs, source) }), name: "downloads")
+                    .songListRow()
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            services.listening.removeDownloads([item.id])
+                        }
+                        // The app tints its controls white, as white as the label.
+                        .tint(BoomColor.destructive)
                     }
-                }))
-                .padding(.horizontal, BoomMetrics.margin)
-                .plainListRow()
-                .rowActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) {
-                        services.listening.removeDownloads([item.id])
-                    } label: {
-                        Label("Remove", systemImage: "trash")
-                    }
-                    .tint(BoomColor.destructive)
-                }
             }
-            removeButton(collection)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-                .plainListRow()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListRowHeight, 0)
-        .onScrolledPast(230) { isTitleShown = $0 }
+        .environment(\.defaultMinListRowHeight, 1)
+        .onScrolledPast(300) { isTitleShown = $0 }
+        #endif
     }
 
-    private func header(
-        _ collection: DownloadCollection, songs: [DownloadItem], playable: [Song], source: QueueSource
-    ) -> some View {
-        VStack(spacing: 8) {
+    private func play(_ item: DownloadItem, in songs: [DownloadItem], _ source: QueueSource) {
+        services.playDownloaded(item, in: songs, source: source)
+    }
+
+    private func header(_ collection: DownloadCollection, songs: [DownloadItem], source: QueueSource) -> some View {
+        let playable = songs.filter(\.isDownloaded).map(\.song)
+        #if os(macOS)
+        return CollectionHeader(artwork: collection.artwork, title: collection.title) {
+            Text([collection.kind == .album ? "Album" : "Playlist", collection.subtitle ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: " · "))
+            Text(summary(songs)).monospacedDigit()
+        } actions: {
+            ListPlayButtons(name: "collection") { shuffled in
+                services.player.play(
+                    songs: playable, startAt: shuffled ? playable.indices.randomElement() ?? 0 : 0, source: source,
+                    shuffled: shuffled)
+            }
+            .disabled(playable.isEmpty)
+        }
+        #else
+        return VStack(spacing: 8) {
             ArtworkView(collection.artwork, width: 180, cornerRadius: BoomMetrics.cardRadius)
-                .shadow(color: .black.opacity(0.45), radius: 16, y: 8)
                 .padding(.bottom, 8)
             Text(collection.title)
                 .font(.system(.title2, weight: .bold))
                 .foregroundStyle(BoomColor.textPrimary)
-                .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .accessibilityAddTraits(.isHeader)
-            Text([collection.kind == .album ? "Album" : "Playlist", collection.subtitle ?? ""]
-                .filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(BoomFont.itemSubtitle)
-                .foregroundStyle(BoomColor.textSecondary)
-            Text(summary(songs))
-                .font(BoomFont.itemSubtitle.monospacedDigit())
-                .foregroundStyle(BoomColor.textTertiary)
-            HStack(spacing: 10) {
-                Button {
-                    services.player.play(songs: playable, startAt: 0, source: source, shuffled: false)
-                } label: {
-                    Label("Play", systemImage: "play.fill")
-                }
-                .buttonStyle(FilledPillButtonStyle())
-                Button {
-                    services.player.play(
-                        songs: playable, startAt: playable.indices.randomElement() ?? 0, source: source, shuffled: true)
-                } label: {
-                    Label("Shuffle", systemImage: "shuffle")
-                }
-                .buttonStyle(TonalPillButtonStyle())
+            VStack(spacing: 4) {
+                Text([collection.kind == .album ? "Album" : "Playlist", collection.subtitle ?? ""]
+                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(summary(songs)).monospacedDigit()
+            }
+            .font(BoomFont.itemSubtitle)
+            .foregroundStyle(BoomColor.textSecondary)
+            ListPlayButtons(name: "collection") { shuffled in
+                services.player.play(
+                    songs: playable, startAt: shuffled ? playable.indices.randomElement() ?? 0 : 0, source: source,
+                    shuffled: shuffled)
             }
             .disabled(playable.isEmpty)
-            .padding(.top, 6)
+                .padding(.top, 6)
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, BoomMetrics.margin)
         .padding(.top, 8)
         .padding(.bottom, 12)
+        #endif
     }
 
     private func summary(_ songs: [DownloadItem]) -> String {
@@ -128,23 +140,19 @@ struct DownloadedCollectionScreen: View {
     }
 
     private func removeButton(_ collection: DownloadCollection) -> some View {
-        Button(role: .destructive) {
-            isAskingRemove = true
-        } label: {
-            Text(DeviceText.title("Remove download")).foregroundStyle(BoomColor.destructive)
-        }
-        .buttonStyle(OutlinePillButtonStyle())
-        .accessibilityIdentifier("downloads.removeCollection")
-        .confirmationDialog(
-            "Remove “\(collection.title)” from downloads?", isPresented: $isAskingRemove, titleVisibility: .visible
-        ) {
-            Button(DeviceText.title("Remove download"), role: .destructive) {
-                services.removeDownloadedCollection(collection.id)
-                dismiss()
+        Button(DeviceText.title("Remove download"), systemImage: "trash") { isAskingRemove = true }
+            .help(DeviceText.title("Remove download"))
+            .accessibilityIdentifier("downloads.removeCollection")
+            .confirmationDialog(
+                "Remove “\(collection.title)” from downloads?", isPresented: $isAskingRemove, titleVisibility: .visible
+            ) {
+                Button(DeviceText.title("Remove download"), role: .destructive) {
+                    services.removeDownloadedCollection(collection.id)
+                    dismiss()
+                }
+            } message: {
+                Text("Songs you also downloaded on their own, or that another download holds, stay.")
             }
-        } message: {
-            Text("Songs you also downloaded on their own, or that another download holds, stay.")
-        }
     }
 
     static func source(for collection: DownloadCollection) -> QueueSource {
@@ -157,6 +165,19 @@ struct DownloadedCollectionScreen: View {
             QueueSource(
                 kind: .playlist, label: "Playlist", title: collection.title,
                 endpoint: BrowseEndpoint(browseId: collection.id, pageType: .playlist))
+        }
+    }
+}
+
+extension AppServices {
+    /// Plays a kept list from one of its songs: the songs that are here, so it plays without a connection. A song still
+    /// on its way plays like any other, over the network.
+    func playDownloaded(_ item: DownloadItem, in items: [DownloadItem], source: QueueSource) {
+        let playable = items.filter(\.isDownloaded).map(\.song)
+        if let index = playable.firstIndex(where: { $0.videoId == item.id }) {
+            player.play(songs: playable, startAt: index, source: source)
+        } else {
+            player.play(item.song)
         }
     }
 }

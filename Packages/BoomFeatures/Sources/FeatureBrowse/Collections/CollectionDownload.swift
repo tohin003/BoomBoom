@@ -16,8 +16,9 @@ struct CollectionDownloadSource {
     var id: String { entry.id }
 }
 
-/// The round download button of an album's or playlist's header, in four looks (see `CollectionDownloadLook`):
-/// an arrow; a ring while songs arrive; the accent when all are in; a warning when some could not be fetched.
+/// The download button of an album or playlist (round in the Mac's header, in the iPhone's toolbar), in four looks (see
+/// `CollectionDownloadLook`): an arrow; a ring while songs arrive; the accent when all are in; a warning when some could
+/// not be fetched.
 /// Every tap but the first asks what to do, in a dialog attached to this button.
 struct CollectionDownloadButton: View {
     let source: CollectionDownloadSource
@@ -39,12 +40,18 @@ struct CollectionDownloadButton: View {
                 asked = look
             }
         } label: {
+            #if os(macOS)
             glyph(look)
                 .frame(width: BoomMetrics.iconButton, height: BoomMetrics.iconButton)
                 .background(look.isComplete ? BoomColor.accent : Color.white.opacity(0.1), in: Circle())
                 .contentShape(Circle())
+            #else
+            glyph(look)
+            #endif
         }
-        .buttonStyle(.plain)
+        #if os(macOS)
+        .buttonStyle(PressButtonStyle())
+        #endif
         .accessibilityLabel(look.label)
         .accessibilityValue(look.value)
         .accessibilityIdentifier("collection.download")
@@ -77,9 +84,7 @@ struct CollectionDownloadButton: View {
     private func glyph(_ look: CollectionDownloadLook) -> some View {
         switch look {
         case .notDownloaded:
-            Image(systemName: "arrow.down")
-                .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: .medium))
-                .foregroundStyle(BoomColor.textPrimary)
+            symbol("arrow.down", weight: .medium)
         case .collecting:
             ProgressView()
                 .controlSize(.small)
@@ -87,20 +92,28 @@ struct CollectionDownloadButton: View {
         case .arriving(let done, let total):
             ZStack {
                 DownloadRing(fraction: total > 0 ? Double(done) / Double(total) : 0, lineWidth: 2.5)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 24, height: 24)
                 Image(systemName: "square.fill")
                     .font(.system(size: 8))
                     .foregroundStyle(BoomColor.accent)
             }
         case .downloaded:
-            Image(systemName: "arrow.down")
-                .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: .bold))
-                .foregroundStyle(BoomColor.onAccent)
+            #if os(macOS)
+            symbol("arrow.down", weight: .bold, color: BoomColor.onAccent)
+            #else
+            symbol("arrow.down.circle.fill", weight: .medium, color: BoomColor.accent)
+            #endif
         case .partlyFailed:
-            Image(systemName: "exclamationmark")
-                .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: .bold))
-                .foregroundStyle(BoomColor.destructive)
+            symbol("exclamationmark", weight: .bold, color: BoomColor.destructive)
         }
+    }
+
+    private func symbol(_ name: String, weight: Font.Weight, color: Color = BoomColor.textPrimary) -> some View {
+        Image(systemName: name)
+            #if os(macOS)
+            .font(.system(size: BoomMetrics.iconButton * 9 / 22, weight: weight))
+            #endif
+            .foregroundStyle(color)
     }
 
     private func start() {

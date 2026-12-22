@@ -41,9 +41,11 @@ extension DownloadStore {
 public struct DownloadRing: View {
     private let fraction: Double
     private let lineWidth: CGFloat
+    private let color: Color
 
-    public init(fraction: Double, lineWidth: CGFloat = 2) {
+    public init(fraction: Double, lineWidth: CGFloat = 2, color: Color = BoomColor.accent) {
         self.fraction = fraction
+        self.color = color
         self.lineWidth = lineWidth
     }
 
@@ -52,23 +54,26 @@ public struct DownloadRing: View {
             Circle().stroke(BoomColor.textTertiary.opacity(0.6), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: max(0.03, min(1, fraction)))
-                .stroke(BoomColor.accent, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.easeOut(duration: 0.25), value: fraction)
         }
     }
 }
 
-/// The small sign of a song's download beside its title: arriving (a ring), waiting, downloaded (a filled mark in
-/// the accent) or failed. Nothing when the song was never asked for.
+/// The small grey sign of a song's download beside its second line: arriving (a ring), waiting, downloaded (a filled
+/// mark) or failed (in red). Nothing when the song was never asked for.
 public struct DownloadBadge: View {
     private let state: DownloadItem.State?
-    private let size: CGFloat
+    private let baseSize: CGFloat
+    @ScaledMetric(relativeTo: .subheadline) private var scale: CGFloat = 1
 
     public init(_ state: DownloadItem.State?, size: CGFloat = 13) {
         self.state = state
-        self.size = size
+        baseSize = size
     }
+
+    private var size: CGFloat { baseSize * min(scale, 1.6) }
 
     public var body: some View {
         if let state {
@@ -79,12 +84,12 @@ public struct DownloadBadge: View {
                         .font(.system(size: size, weight: .medium))
                         .foregroundStyle(BoomColor.textTertiary)
                 case .downloading(let fraction):
-                    DownloadRing(fraction: fraction, lineWidth: max(1.5, size / 8))
+                    DownloadRing(fraction: fraction, lineWidth: max(1.5, size / 8), color: BoomColor.textSecondary)
                         .frame(width: size - 1, height: size - 1)
                 case .downloaded:
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.system(size: size, weight: .medium))
-                        .foregroundStyle(BoomColor.accent)
+                        .foregroundStyle(BoomColor.textSecondary)
                 case .failed:
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.system(size: size, weight: .medium))

@@ -6,21 +6,29 @@ import SwiftUI
 
 // MARK: Cover
 
-/// The large cover, with the songs before and after it waiting off to the sides: a sideways swipe slides to them.
+// The iPhone's player only.
+#if os(iOS)
+/// The large cover, with the songs before and after it waiting off to the sides: a sideways swipe slides to them. As the
+/// thumbnail beside the title it is the playing song's cover alone, and a tap brings it back.
 struct CoverCarousel: View {
+    /// The cover is drawn at this width and scaled, so that it stays the same picture while it shrinks and grows.
+    static let drawnWidth: CGFloat = 400
+
     let side: CGFloat
+    /// From the middle to the middle of the next cover, which waits just outside the screen.
+    let reach: CGFloat
+    /// Set while the cover is a thumbnail: brings it back to its place.
+    let showCover: (() -> Void)?
 
     @Environment(AppServices.self) private var services
-    @Environment(OverlayModel.self) private var model
     @State private var slide: CGFloat = 0
     @State private var swipe = Swipe.idle
-    @GestureState private var isTouching = false
 
     /// What a touch on the cover is doing.
     private enum Swipe: Equatable {
         case idle
-        /// A finger is on the cover. `.vertical` hands the drag to the player's own drag-down.
-        case dragging(Axis)
+        /// A finger moves the covers.
+        case dragging
         /// Sliding the rest of the way to a neighbour; that entry plays once it gets there. Touches wait.
         case settling(onto: UUID)
     }
@@ -33,27 +41,31 @@ struct CoverCarousel: View {
 
     var body: some View {
         let slots = slots(of: services.player)
-        let step = side + 28
+        let isThumbnail = showCover != nil
+        let isResting = !isThumbnail && !services.player.isPlayingOrAboutTo
         ZStack {
-            if slots.isEmpty {
-                ArtworkView(.empty, width: side, cornerRadius: BoomMetrics.cardRadius)
-            }
             ForEach(slots) { slot in
-                CoverImage(song: slot.song, side: side)
-                    .offset(x: slide + CGFloat(slot.position) * step)
+                CoverImage(song: slot.song, side: side, cornerRadius: isThumbnail ? 6 : 12)
+                    .scaleEffect(isResting ? 0.8 : 1)
+                    .offset(x: slide + CGFloat(slot.position) * reach)
             }
         }
+        .animation(.spring(duration: 0.45, bounce: 0.25), value: isResting)
         .frame(width: side, height: side)
         .contentShape(Rectangle())
-        .gesture(drag(slots: slots, step: step))
-        .onDragCancel(isTouching: isTouching) { dragCancelled() }
-        .accessibilityHidden(true)
+        .gesture(SidewaysPan { drag($0, slots: slots, step: reach) })
+        .onTapGesture { showCover?() }
+        .accessibilityElement()
+        .accessibilityLabel(isThumbnail ? "Show cover" : "Cover")
+        .accessibilityAddTraits(isThumbnail ? .isButton : .isImage)
+        .accessibilityHidden(!isThumbnail)
     }
 
     private func slots(of player: PlayerStore) -> [Slot] {
         guard let index = player.currentIndex else { return [] }
         let queue = player.queue
         var slots = [Slot(id: queue[index].id, song: queue[index].song, position: 0)]
+        if showCover != nil { return slots }
         if index > 0 {
             slots.append(Slot(id: queue[index - 1].id, song: queue[index - 1].song, position: -1))
         }
@@ -63,54 +75,34 @@ struct CoverCarousel: View {
         return slots
     }
 
-    private func drag(slots: [Slot], step: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .global)
-            .updating($isTouching) { _, touching, _ in touching = true }
-            .onChanged { value in
-                let t = value.translation
-                switch swipe {
-                case .settling:
-                    return
-                case .idle:
-                    swipe = .dragging(abs(t.width) > abs(t.height) ? .horizontal : .vertical)
-                case .dragging:
-                    break
-                }
-                if swipe == .dragging(.vertical) {
-                    model.dragChanged(t)
-                    return
-                }
-                let hasNeighbour = slots.contains { $0.position == (t.width < 0 ? 1 : -1) }
-                slide = hasNeighbour ? t.width : t.width / 3
+    private func drag(_ event: SidewaysPan.Event, slots: [Slot], step: CGFloat) {
+        switch event {
+        case .moved(let dx):
+            if case .settling = swipe { return }
+            guard showCover == nil else { return }
+            swipe = .dragging
+            let hasNeighbour = slots.contains { $0.position == (dx < 0 ? 1 : -1) }
+            slide = hasNeighbour ? dx : dx / 3
+        case .ended(let dx, let predicted):
+            guard swipe == .dragging else { return }
+            let following = slots.first { $0.position == 1 }
+            // Straight to the song before, even late into this one: the cover already shows it.
+            let before = slots.first { $0.position == -1 }
+            if dx < -side * 0.28 || predicted < -side * 0.6, let following {
+                settle(onto: following.id, at: -step)
+            } else if dx > side * 0.28 || predicted > side * 0.6, let before {
+                settle(onto: before.id, at: step)
+            } else {
+                springBack()
             }
-            .onEnded { value in
-                // A quick flick can end before any change was reported: its direction is decided here.
-                if swipe == .idle {
-                    let t = value.translation
-                    swipe = .dragging(abs(t.width) > abs(t.height) ? .horizontal : .vertical)
-                }
-                guard case .dragging(let axis) = swipe else { return }
-                if axis == .vertical {
-                    swipe = .idle
-                    model.dragChanged(value.translation)
-                    model.dragEnded(
-                        translation: value.translation, predicted: value.predictedEndTranslation,
-                        velocity: value.velocity.height)
-                    return
-                }
-                let dx = value.translation.width, predicted = value.predictedEndTranslation.width
-                let following = slots.first { $0.position == 1 }
-                // Straight to the song before, even late into this one: the cover already shows it.
-                let before = slots.first { $0.position == -1 }
-                if dx < -side * 0.28 || predicted < -side * 0.6, let following {
-                    settle(onto: following.id, at: -step)
-                } else if dx > side * 0.28 || predicted > side * 0.6, let before {
-                    settle(onto: before.id, at: step)
-                } else {
-                    swipe = .idle
-                    withAnimation(.spring(duration: 0.35, bounce: 0.2)) { slide = 0 }
-                }
-            }
+        case .cancelled:
+            if swipe == .dragging { springBack() }
+        }
+    }
+
+    private func springBack() {
+        swipe = .idle
+        withAnimation(.spring(duration: 0.35, bounce: 0.2)) { slide = 0 }
     }
 
     /// Slides the neighbour into the middle, then plays it. The entry is fixed when the finger lifts, so a song that
@@ -130,47 +122,76 @@ struct CoverCarousel: View {
             }
         }
     }
+}
 
-    private func dragCancelled() {
-        guard case .dragging(let axis) = swipe else { return }
-        swipe = .idle
-        if axis == .vertical {
-            model.dragCancelled()
-        } else {
-            withAnimation(.spring(duration: 0.35, bounce: 0.2)) { slide = 0 }
+/// A finger moving sideways. One that starts up or down is left to the system, whose drag down closes the player.
+private struct SidewaysPan: UIGestureRecognizerRepresentable {
+    enum Event {
+        case moved(CGFloat)
+        /// Lifted, and where the finger's speed would have carried it.
+        case ended(CGFloat, predicted: CGFloat)
+        /// The system took the touch away (a call, Control Center).
+        case cancelled
+    }
+
+    let onEvent: (Event) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let dx = pan.translation(in: pan.view).x
+        switch pan.state {
+        case .began, .changed: onEvent(.moved(dx))
+        case .ended: onEvent(.ended(dx, predicted: dx + pan.velocity(in: pan.view).x * 0.25))
+        case .cancelled, .failed: onEvent(.cancelled)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
         }
     }
 }
 
-/// A square cover, or a video still letterboxed inside the square.
+/// A square cover, or a video's wide still at the same width.
 private struct CoverImage: View {
     let song: Song
     let side: CGFloat
+    let cornerRadius: CGFloat
 
     var body: some View {
-        Group {
-            if song.kind == .video {
-                ZStack {
-                    Color.black
-                    ArtworkView(song.artwork, width: side, height: side * 9 / 16, cornerRadius: 0)
-                }
-                .frame(width: side, height: side)
-                .clipShape(.rect(cornerRadius: BoomMetrics.cardRadius))
-            } else {
-                ArtworkView(song.artwork, width: side, cornerRadius: BoomMetrics.cardRadius)
-            }
-        }
-        .shadow(color: .black.opacity(0.45), radius: 22, y: 12)
+        let width = CoverCarousel.drawnWidth
+        let shape = RoundedRectangle(cornerRadius: cornerRadius * width / side, style: .continuous)
+        ArtworkView(song.artwork, width: width, height: song.kind == .video ? width * 9 / 16 : width, cornerRadius: 0)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.08), lineWidth: width / side) }
+            .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+            .scaleEffect(side / width)
+            .frame(width: side, height: side)
     }
 }
 
+#endif
+
 // MARK: Scrubber
 
-/// The song's position: thin track, buffered part, played part in accent. Dragging previews the time and seeks on
-/// release only. The only part of the page that redraws as time runs, and only while its window can be seen.
+/// The song's position: a capsule without a thumb, white on white, that swells under a finger or the pointer and gives a
+/// little when pulled past an end. Dragging previews the time and seeks on release only. The only part of the page that
+/// redraws as time runs, and only while its window can be seen.
 struct Scrubber: View {
     let player: PlayerStore
-    /// The Mac's player bar: the times either side of a thin track whose thumb shows under the pointer.
+    /// The Mac's player bar: the times either side of a thinner track.
     var isInline = false
 
     @Environment(\.isOnScreen) private var isOnScreen
@@ -180,16 +201,17 @@ struct Scrubber: View {
     @State private var width: CGFloat = 1
     @State private var scrub = Scrub.idle
     @GestureState private var isTouching = false
-    @State private var showsRemaining = false
+    @State private var showsLength = false
     @State private var isHovering = false
 
-    /// The thumb's situation. Each case names the queue entry it was for: once another song is playing it no longer
+    /// The held position's situation. Each case names the queue entry it was for: once another song is playing it no longer
     /// applies, so it is neither shown nor sought.
     private enum Scrub: Equatable {
         case idle
-        /// A finger holds the thumb at `fraction`; nothing is sought until it lifts.
-        case dragging(fraction: Double, entry: UUID)
-        /// Lifted and sought. The engine moves a moment later than asked, so the thumb holds `fraction` until the
+        /// A finger holds the position at `fraction`, and is `past` points beyond the start (less than 0) or the end;
+        /// nothing is sought until it lifts.
+        case dragging(fraction: Double, past: CGFloat, entry: UUID)
+        /// Lifted and sought. The engine moves a moment later than asked, so the position holds `fraction` until the
         /// clock reports the new place (or a short while passes) instead of flicking back to where the song was.
         case landing(fraction: Double, entry: UUID, since: Date)
     }
@@ -209,7 +231,7 @@ struct Scrubber: View {
                     elapsed(held.map { $0 * duration } ?? clock.position, isDragging: isDragging)
                         .frame(minWidth: 36, alignment: .trailing)
                     track(clock: clock, duration: duration, fraction: fraction, isDragging: isDragging)
-                    length(duration: duration, fraction: fraction)
+                    length(duration: duration, fraction: fraction, isDragging: isDragging)
                         .frame(minWidth: 36, alignment: .leading)
                 }
                 .font(BoomFont.time)
@@ -219,7 +241,7 @@ struct Scrubber: View {
                     HStack {
                         elapsed(held.map { $0 * duration } ?? clock.position, isDragging: isDragging)
                         Spacer()
-                        length(duration: duration, fraction: fraction)
+                        length(duration: duration, fraction: fraction, isDragging: isDragging)
                     }
                     .font(BoomFont.time)
                 }
@@ -240,45 +262,23 @@ struct Scrubber: View {
     }
 
     private func track(clock: ClockReading, duration: TimeInterval, fraction: Double, isDragging: Bool) -> some View {
-        // Inline, the thumb and a thicker line show only under the pointer, as in the Mac's own players.
-        let isRaised = isDragging || (isInline && isHovering)
-        let showsThumb = !isInline || isRaised
-        let thumb: CGFloat = isInline ? (isDragging ? 14 : 11) : (isDragging ? 20 : 12)
+        let isRaised = isDragging || isHovering
+        let pull = self.pull
+        let height: CGFloat = isInline ? (isRaised ? 8 : 4) : (isRaised ? 14 : 7)
         return ZStack(alignment: .leading) {
-            Capsule().fill(Color.white.opacity(0.18))
-            Capsule().fill(Color.white.opacity(0.3))
+            Color.white.opacity(0.2)
+            Color.white.opacity(0.16)
                 .scaleEffect(x: max(clock.bufferedFraction, fraction, 0.001), y: 1, anchor: .leading)
-            Capsule().fill(BoomColor.accent)
+            Color.white.opacity(isRaised ? 1 : 0.8)
                 .scaleEffect(x: max(fraction, 0.001), y: 1, anchor: .leading)
         }
-        .frame(height: isRaised ? 5 : 3)
-        .overlay(alignment: .leading) {
-            if showsThumb {
-                Circle()
-                    .fill(BoomColor.accent)
-                    .frame(width: thumb, height: thumb)
-                    .shadow(color: .black.opacity(0.3), radius: 3)
-                    .offset(x: fraction * width - thumb / 2)
-                    .transition(.opacity)
-            }
-        }
-        .frame(height: isInline ? 16 : 32)
+        .clipShape(Capsule())
+        .frame(height: height - abs(pull) / 5)
+        .padding(.leading, min(pull, 0))
+        .padding(.trailing, -max(pull, 0))
+        .frame(height: isInline ? 16 : 24)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = max($0, 1) }
-        .overlay(alignment: .topLeading) {
-            // Inline, the time beside the track already follows the thumb.
-            if isDragging && !isInline {
-                Text(boomTime(fraction * duration))
-                    .font(BoomFont.time.weight(.semibold))
-                    .foregroundStyle(BoomColor.onAccent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(BoomColor.accent, in: Capsule())
-                    .fixedSize()
-                    .offset(x: min(max(fraction * width - 24, 0), width - 48), y: -22)
-                    .transition(.opacity)
-            }
-        }
         .contentShape(Rectangle().inset(by: -8))
         .onHover { isHovering = $0 }
         .gesture(scrubGesture(duration: duration))
@@ -296,33 +296,38 @@ struct Scrubber: View {
         .onDragCancel(isTouching: isTouching) {
             if case .dragging = scrub { scrub = .idle }
         }
-        .animation(.snappy(duration: 0.2), value: isRaised)
+        .animation(.snappy(duration: 0.25), value: isRaised)
+        .animation(.snappy(duration: 0.25), value: pull == 0)
+        #if os(iOS)
+        .sensoryFeedback(.impact(weight: .light), trigger: pull == 0) { _, isInside in !isInside }
+        #endif
     }
 
     private func elapsed(_ time: TimeInterval, isDragging: Bool) -> some View {
         Text(boomTime(time))
-            .foregroundStyle(isDragging ? BoomColor.accent : BoomColor.textSecondary)
+            .foregroundStyle(isDragging ? BoomColor.textPrimary : BoomColor.textSecondary)
             .accessibilityHidden(true)
     }
 
-    private func length(duration: TimeInterval, fraction: Double) -> some View {
+    private func length(duration: TimeInterval, fraction: Double, isDragging: Bool) -> some View {
         Button {
-            showsRemaining.toggle()
+            showsLength.toggle()
         } label: {
-            Text(showsRemaining ? "-" + boomTime(max(0, duration - fraction * duration)) : boomTime(duration))
-                .foregroundStyle(BoomColor.textSecondary)
+            Text(showsLength ? boomTime(duration) : "-" + boomTime(max(0, duration - fraction * duration)))
+                .foregroundStyle(isDragging ? BoomColor.textPrimary : BoomColor.textSecondary)
+                .contentShape(Rectangle().inset(by: -10))
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(showsRemaining ? "Show length" : "Show time left")
+        .buttonStyle(PressButtonStyle())
+        .accessibilityLabel(showsLength ? "Show time left" : "Show length")
         #if os(macOS)
-        .help(showsRemaining ? "Show the song's length" : "Show the time left")
+        .help(showsLength ? "Show the time left" : "Show the song's length")
         #endif
     }
 
     /// Where the thumb is held instead of following the clock, while the drag or landing is for this song.
     private var heldFraction: Double? {
         switch scrub {
-        case .dragging(let fraction, let entry), .landing(let fraction, let entry, _):
+        case .dragging(let fraction, _, let entry), .landing(let fraction, let entry, _):
             entry == player.currentEntryID ? fraction : nil
         case .idle:
             nil
@@ -330,8 +335,14 @@ struct Scrubber: View {
     }
 
     private var isDraggingThisSong: Bool {
-        if case .dragging(_, let entry) = scrub { return entry == player.currentEntryID }
+        if case .dragging(_, _, let entry) = scrub { return entry == player.currentEntryID }
         return false
+    }
+
+    /// How far the track gives towards a finger beyond its start (less than 0) or its end.
+    private var pull: CGFloat {
+        guard case .dragging(_, let past, _) = scrub, isDraggingThisSong, past != 0 else { return 0 }
+        return (past < 0 ? -1 : 1) * min(pow(abs(past), 0.6), 14)
     }
 
     private var landingStart: Date? {
@@ -355,11 +366,19 @@ struct Scrubber: View {
             .onChanged { value in
                 guard duration > 0, let entry = player.currentEntryID else { return }
                 // A drag begun on an earlier song stays dead until the finger lifts.
-                if case .dragging(_, let held) = scrub, held != entry { return }
-                scrub = .dragging(fraction: min(1, max(0, value.location.x / width)), entry: entry)
+                if case .dragging(_, _, let held) = scrub, held != entry { return }
+                let fraction = min(1, max(0, value.location.x / width))
+                #if os(macOS)
+                // The press itself may land on an end; only a drag that reaches one is felt.
+                if case .dragging(let old, _, _) = scrub {
+                    SliderMark.crossed(from: old, to: fraction, in: 0...1)?.play()
+                }
+                #endif
+                let x = value.location.x
+                scrub = .dragging(fraction: fraction, past: x < 0 ? x : max(x - width, 0), entry: entry)
             }
             .onEnded { value in
-                guard case .dragging(_, let entry) = scrub else { return }
+                guard case .dragging(_, _, let entry) = scrub else { return }
                 guard duration > 0, entry == player.currentEntryID else {
                     scrub = .idle
                     return

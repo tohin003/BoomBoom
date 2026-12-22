@@ -9,7 +9,7 @@ import SwiftUI
 @main
 struct BrowseGalleryApp: App {
     @State private var services: AppServices
-    private let start: BrowseStart
+    @State private var router: ShellRouter
     private let runsSelfCheck: Bool
     private let startsPlaying: Bool
 
@@ -23,7 +23,7 @@ struct BrowseGalleryApp: App {
             latency: defaults.string(forKey: "slow") == "1" ? 6000...7000 : 100...300)
         _services = State(initialValue: AppServices.preview(
             api: api, account: signedIn ? PreviewMusicAPI.previewAccount : nil))
-        start = Self.start(from: defaults)
+        _router = State(initialValue: ShellRouter(start: Self.start(from: defaults)))
         runsSelfCheck = defaults.string(forKey: "selfcheck") == "1"
         startsPlaying = defaults.string(forKey: "playing") == "1"
     }
@@ -34,13 +34,15 @@ struct BrowseGalleryApp: App {
                 if runsSelfCheck {
                     SelfCheckView()
                 } else {
-                    BrowseShell(start: start) {
-                        StandInPlayerBar()
-                    }
+                    BrowseShell(router: router) { StandInPlayerBar() }
+                        .sheet(isPresented: router.isShowing(.account)) {
+                            AccountScreen().environment(services)
+                        }
                 }
             }
             .environment(services)
             .environment(\.boomNavigator, BoomNavigator(
+                open: { router.open($0) },
                 openEqualizer: { print("[gallery] open equaliser") },
                 addToPlaylist: { songs in print("[gallery] add \(songs.count) songs to a playlist") },
                 signIn: { print("[gallery] sign in") }))
@@ -90,7 +92,7 @@ struct BrowseGalleryApp: App {
     }
 }
 
-/// A plain 64 pt bar in place of the real mini player.
+/// A plain row in place of the real mini player.
 private struct StandInPlayerBar: View {
     @Environment(AppServices.self) private var services
 
@@ -98,7 +100,7 @@ private struct StandInPlayerBar: View {
         let player = services.player
         HStack(spacing: 12) {
             if let song = player.current {
-                ArtworkView(song.artwork, width: 44)
+                ArtworkView(song.artwork, width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title).font(BoomFont.itemTitle).lineLimit(1)
                     Text(song.artistLine).font(BoomFont.caption).foregroundStyle(BoomColor.textSecondary).lineLimit(1)
@@ -117,7 +119,6 @@ private struct StandInPlayerBar: View {
         .foregroundStyle(BoomColor.textPrimary)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(BoomColor.surfaceRaised)
     }
 }
 

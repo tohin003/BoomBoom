@@ -6,16 +6,18 @@ import SwiftUI
 enum BrowseRoute: Hashable {
     /// An album, an artist, a playlist, or any other page of shelves.
     case page(BrowseEndpoint)
-    case search(query: String?, submitted: Bool = true)
     case charts
     case moods
-    case settings
+    /// One section of the Library, on a page of its own.
+    case library(LibrarySection)
     /// The songs, albums and playlists kept on the phone.
     case downloads
     /// One downloaded album or playlist, by its browse id.
     case downloadedCollection(String)
     /// "My Top 100": the listener's most played songs, kept on the phone.
     case topSongs
+    /// What the listener played, by day.
+    case history
 }
 
 /// Shows skeletons, an error with Retry, or the content, from a `LoadState`.
@@ -43,8 +45,7 @@ extension EnvironmentValues {
     @Entry var tabReselect = 0
 }
 
-/// Shows the page's name in the navigation bar once its own big title has scrolled away, and keeps the bar clear
-/// above the header before that.
+/// Shows the page's name in the navigation bar once its own big title has scrolled away.
 struct CollapsingTitle: ViewModifier {
     let title: String
     let isShown: Bool
@@ -53,11 +54,18 @@ struct CollapsingTitle: ViewModifier {
         content
             .navigationTitle(isShown ? title : "")
             .inlineTitle()
-            .navigationBarBackground(BoomColor.background)
-            #if os(iOS)
-            .toolbarBackgroundVisibility(isShown ? .visible : .hidden, for: .navigationBar)
-            #endif
             .animation(.easeInOut(duration: 0.2), value: isShown)
+    }
+}
+
+/// `CollapsingTitle` for a page with a table of songs: only this reads whether the title shows. As a state of the page
+/// itself it made the page, its table and every row in view again in the frame that showed the title.
+struct TrackedTitle: ViewModifier {
+    let title: String
+    let tracker: ScrollTracker
+
+    func body(content: Content) -> some View {
+        content.collapsingTitle(title, isShown: tracker.isTitleShown)
     }
 }
 
@@ -66,15 +74,14 @@ extension View {
         modifier(CollapsingTitle(title: title, isShown: isShown))
     }
 
-    /// The title of a page that opens with its own heading. The Mac names a page once, so there the title moves into
-    /// the toolbar only when the heading has scrolled away (`collapsingTitle`); the iPhone keeps it in the bar.
+    /// The title of a plain page of shelves or rows. The iPhone's is in the bar alone; the Mac's page opens with a
+    /// heading, and the title moves into the toolbar when that has scrolled away (`collapsingTitle`).
     func headingTitle(_ title: String, isShown: Bool) -> some View {
         #if os(macOS)
         collapsingTitle(title, isShown: isShown)
         #else
         navigationTitle(title)
             .inlineTitle()
-            .navigationBarBackground(BoomColor.background)
         #endif
     }
 

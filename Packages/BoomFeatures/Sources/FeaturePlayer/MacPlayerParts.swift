@@ -38,7 +38,7 @@ private struct MacGlyphButtonBody: View {
             .opacity(isEnabled ? 1 : 0.35)
             .onHover { isHovering = $0 }
             .animation(.easeOut(duration: 0.12), value: isHovering)
-            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+            .animation(configuration.isPressed ? nil : .snappy(duration: 0.15), value: configuration.isPressed)
     }
 }
 
@@ -78,32 +78,21 @@ struct MacBarButton: View {
     }
 }
 
-/// The player's play/pause button: a turning ring while the song loads or buffers, "retry" once it failed.
+/// The player's play/pause button: a spinner in its place while the song loads or buffers, "retry" once it failed.
 struct MacPlayButton: View {
     let player: PlayerStore
     var size: CGFloat = 22
     var diameter: CGFloat = 36
 
     var body: some View {
-        let failed = player.status.failureMessage != nil
         Button {
-            failed ? player.retry() : player.togglePlayPause()
+            player.togglePlayPause()
         } label: {
-            ZStack {
-                if player.status.isWaiting {
-                    SpinnerRing(lineWidth: 2).frame(width: diameter - 4, height: diameter - 4)
-                }
-                Image(systemName: failed ? "arrow.clockwise" : player.isPlayingOrAboutTo ? "pause.fill" : "play.fill")
-                    .font(.system(size: size))
-                    .foregroundStyle(BoomColor.textPrimary)
-                    .contentTransition(.symbolEffect(.replace))
-            }
+            PlayGlyph(player: player, size: size)
         }
         .buttonStyle(MacGlyphButtonStyle(diameter: diameter))
         .disabled(player.current == nil)
-        .accessibilityLabel(failed ? "Retry" : player.isPlayingOrAboutTo ? "Pause" : "Play")
-        .accessibilityValue(player.status.isWaiting ? "Loading" : "")
-        .help(failed ? "Try the song again" : player.isPlayingOrAboutTo ? "Pause" : "Play")
+        .modifier(PlayButtonWords(player: player))
     }
 }
 
@@ -153,9 +142,12 @@ struct MacVolumeControl: View {
     }
 
     private var slider: some View {
-        Slider(value: Binding(get: { Double(player.volume) }, set: { player.volume = Float($0) }), in: 0...1)
+        Slider(value: Binding(get: { Double(player.volume) }, set: {
+            SliderMark.crossed(from: Double(player.volume), to: $0, in: 0...1)?.play()
+            player.volume = Float($0)
+        }), in: 0...1)
             .controlSize(.small)
-            .tint(BoomColor.accent)
+            .tint(.white)
             .accessibilityLabel("Volume")
             .help("Volume \(percent)")
     }

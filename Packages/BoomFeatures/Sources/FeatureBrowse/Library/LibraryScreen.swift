@@ -24,40 +24,38 @@ private struct LibraryLoadKey: Hashable {
     var retry: Int
 }
 
-/// The Library tab: the listener's playlists, songs, albums, artists and subscriptions.
+/// One section of the Library: the listener's playlists, songs, albums, artists or subscriptions.
 struct LibraryScreen: View {
     @Environment(AppServices.self) private var services
     @Environment(\.boomNavigator) private var navigator
     @Environment(\.tabReselect) private var reselect
+    #if os(macOS)
+    @AppStorage("library.showsGrid") private var showsGrid = true
+    #else
     @AppStorage("library.showsGrid") private var showsGrid = false
+    #endif
+    #if os(iOS)
+    @State private var model = LibraryModel.shared
+    #else
     @State private var model = LibraryModel()
-    @State private var chosenSection = LibrarySection.playlists
-    /// Set on the Mac, where the window's sidebar picks the section: the page shows that one alone, without the
-    /// section pills, and Downloads and the top songs have sidebar rows of their own. Nil: the iPhone's tab.
-    private let fixedSection: LibrarySection?
+    #endif
+    @State private var songs = SongList()
+    private let section: LibrarySection
     @State private var sheet: LibrarySheet?
     @State private var playlistToDelete: PlaylistItem?
     @State private var retryCount = 0
 
     private var api: any MusicAPI { services.api }
-    private var section: LibrarySection { fixedSection ?? chosenSection }
 
-    init(section: LibrarySection? = nil) {
-        fixedSection = section
+    init(section: LibrarySection) {
+        self.section = section
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                stack {
                     Color.clear.frame(height: 0).id("top")
-                    if fixedSection == nil {
-                        // First, and signed out too: downloads are on the phone and play without a connection.
-                        DownloadsEntryRow()
-                            .padding(.top, 4)
-                        // Also from the phone alone: the listener's own top songs.
-                        TopSongsSection()
-                    }
                     if services.session.isSignedIn {
                         signedInContent
                     } else {
@@ -67,6 +65,9 @@ struct LibraryScreen: View {
                                 + "Sign in to see them here.")
                     }
                 }
+                #if os(macOS)
+                .pageTitle(section.title)
+                #endif
                 .padding(.bottom, 24)
             }
             .refreshable {
@@ -77,13 +78,16 @@ struct LibraryScreen: View {
                 withAnimation { proxy.scrollTo("top", anchor: .top) }
             }
         }
-        #if os(iOS)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            LibraryTopBar().background(BoomColor.background)
-        }
-        #endif
         .background(BoomColor.background.ignoresSafeArea())
-        .hidesNavigationBar()
+        #if os(iOS)
+        .navigationTitle(section.title)
+        .inlineTitle()
+        #endif
+        .toolbar {
+            if canShowGrid {
+                ToolbarItem(placement: .barTrailing) { layoutToggle }
+            }
+        }
         .task(id: LibraryLoadKey(
             section: section, revision: services.session.revision, isSignedIn: services.session.isSignedIn,
             retry: retryCount)
@@ -136,14 +140,6 @@ struct LibraryScreen: View {
 
     @ViewBuilder
     private var signedInContent: some View {
-        if fixedSection == nil {
-            ChipBar(LibrarySection.allCases, selection: section, title: \.title) { chosen in
-                guard chosen != section else { return }
-                model.cancelLoadingMore()
-                chosenSection = chosen
-            }
-            .padding(.vertical, 4)
-        }
         switch model.state(of: section) {
         case .loading:
             LoadingView(.list).padding(.top, 8)
@@ -155,63 +151,94 @@ struct LibraryScreen: View {
     }
 
     private var layoutToggle: some View {
-        HStack {
-            Spacer()
-            Button {
-                showsGrid.toggle()
-            } label: {
-                Image(systemName: showsGrid ? "list.bullet" : "square.grid.2x2")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(BoomColor.textSecondary)
-                    .frame(width: BoomMetrics.minimumTarget, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel(showsGrid ? "Show as list" : "Show as grid")
+        Button(
+            DeviceText.title(showsGrid ? "Show as list" : "Show as grid"),
+            systemImage: showsGrid ? "list.bullet" : "square.grid.2x2"
+        ) {
+            showsGrid.toggle()
         }
-        .padding(.trailing, 8)
+        .help(DeviceText.title(showsGrid ? "Show as list" : "Show as grid"))
+        // The toolbar's own look: the Mac's pages take the chrome off the buttons inside them.
+        .buttonStyle(.automatic)
+        .sensoryFeedback(.selection, trigger: showsGrid)
+    }
+
+    /// Songs are always a list, and an empty section has nothing to lay out.
+    private var canShowGrid: Bool {
+        section != .songs && services.session.isSignedIn && model.state(of: section).content?.items.isEmpty == false
     }
 
     @ViewBuilder
     private func loaded(_ content: LibraryContent) -> some View {
-        if section != .songs && !content.items.isEmpty {
-            layoutToggle
-        }
         if section == .playlists {
+            #if os(iOS)
+            // The Mac's window has it in the toolbar and the sidebar.
             PinnedRow(kind: .newPlaylist) { sheet = .newPlaylist }
+                .rowHairline()
+            #endif
             PinnedRow(kind: .likedMusic) {
                 navigator.open(BrowseEndpoint(browseId: "LM", pageType: .playlist))
             }
+            .rowHairline(isShown: !showsGrid && !content.items.isEmpty)
         }
         if content.items.isEmpty {
             MessageView(
-                emptyTitle, message: emptyMessage, systemImage: emptyImage)
+                emptyTitle, message: emptyMessage, systemImage: section.symbol)
         } else if showsGrid && section != .songs {
             LibraryGrid(items: content.items, onEdit: { sheet = .edit($0) }, onDelete: { playlistToDelete = $0 })
                 .padding(.top, 8)
         } else {
-            let songs = content.songs
             let source = QueueSource(kind: .library, label: "Library", title: "Songs")
+            #if os(macOS)
+            if section == .songs {
+                TrackTable(content.songs, source: source)
+            } else {
+                ForEach(content.items) { item in
+                    row(item, songs: songs, source: source)
+                }
+            }
+            #else
+            let songs = songs.holding(content.songs)
             ForEach(content.items) { item in
                 row(item, songs: songs, source: source)
+                    .rowHairline(isShown: item.id != content.items.last?.id, isVideo: item.isVideo)
             }
+            #endif
         }
         if content.continuation != nil {
-            LoadMoreRow(token: content.continuation, isLoading: model.loadingMore.contains(section)) {
+            let more = LoadMoreRow(token: content.continuation, isLoading: model.loadingMore.contains(section)) {
                 model.loadMore(section, api: api)
+            }
+            if section == .songs {
+                // Lazy: their stack is not, and would ask for more before it is scrolled to.
+                LazyVStack { more }
+            } else {
+                more
             }
         }
     }
 
+    /// The songs' table brings its own lazy stack; the other sections' rows need one here.
     @ViewBuilder
-    private func row(_ item: MusicItem, songs: [Song], source: QueueSource) -> some View {
+    private func stack(@ViewBuilder _ content: () -> some View) -> some View {
+        if section == .songs {
+            PageStack(alignment: .leading, content: content)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0, content: content)
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ item: MusicItem, songs: SongList, source: QueueSource) -> some View {
         switch item {
         case .playlist(let playlist) where playlist.isOwn:
             OwnPlaylistRow(
                 playlist: playlist, onEdit: { sheet = .edit(playlist) }, onDelete: { playlistToDelete = playlist })
         case .song:
-            ItemRow(item, context: .list(songs, source: source), showsKind: false)
+            ItemRow(item, context: .growing(songs, source: source), showsKind: false)
         default:
-            ItemRow(item)
+            // "Album" may also be "Single" or "EP"; the other sections hold one kind.
+            ItemRow(item, showsKind: section == .albums)
         }
     }
 
@@ -232,15 +259,6 @@ struct LibraryScreen: View {
         case .albums: "Albums you add to your library show up here."
         case .artists: "Artists you follow show up here."
         case .subscriptions: "Channels you subscribe to show up here."
-        }
-    }
-
-    private var emptyImage: String {
-        switch section {
-        case .playlists: "music.note.list"
-        case .songs: "music.note"
-        case .albums: "square.stack"
-        case .artists, .subscriptions: "person.2"
         }
     }
 }

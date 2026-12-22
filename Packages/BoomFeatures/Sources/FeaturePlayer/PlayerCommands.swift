@@ -4,8 +4,9 @@ import BoomModels
 import BoomPlayer
 import SwiftUI
 
-/// The Mac's Controls menu, like the Music app's: play or pause (Space), next (⌘→), previous (⌘←), louder (⌘↑),
-/// quieter (⌘↓), shuffle, repeat, like, the side panel's Up Next and Lyrics, and the equaliser (⌥⌘E). Its items
+/// The Mac's player menus, like the Music app's. Controls: play or pause (Space), next (⌘→), previous (⌘←), louder
+/// (⌘↑), quieter (⌘↓), shuffle, repeat, like, the sleep timer and the equaliser (⌥⌘E). View: the side panel's Up Next
+/// and Lyrics, and Now Playing (⇧⌘F). The items
 /// enable and tick themselves from the player. Add it to the app's scene: `.commands { PlayerCommands(...) }`.
 ///
 /// While a text field is being typed in, these keys keep their usual meaning there (a space, the start or end of the
@@ -32,9 +33,11 @@ public struct PlayerCommands: Commands {
     }
 
     public var body: some Commands {
+        CommandGroup(before: .sidebar) {
+            PlayerViewMenu(services: services, panel: $panel, isNowPlayingOpen: $isNowPlayingOpen)
+        }
         CommandMenu("Controls") {
-            PlayerControlsMenu(
-                services: services, panel: $panel, isNowPlayingOpen: $isNowPlayingOpen, openEqualizer: openEqualizer)
+            PlayerControlsMenu(services: services, openEqualizer: openEqualizer)
         }
     }
 }
@@ -44,8 +47,6 @@ public struct PlayerCommands: Commands {
 /// menu had been opened once.
 struct PlayerControlsMenu: View {
     let services: AppServices
-    @Binding var panel: NowPlayingPanel?
-    @Binding var isNowPlayingOpen: Bool
     let openEqualizer: @MainActor () -> Void
 
     /// How much one press of ⌘↑ or ⌘↓ changes the volume.
@@ -83,10 +84,36 @@ struct PlayerControlsMenu: View {
 
         Divider()
 
-        Toggle("Up Next", isOn: tab(.upNext))
-        Toggle("Lyrics", isOn: tab(.lyrics))
+        Menu("Sleep Timer") { SleepTimerMenuItems(player: player) }
+            .disabled(!hasSong)
         Button("Equaliser…") { openEqualizer() }
             .keyboardShortcut("e", modifiers: [.command, .option])
+    }
+
+    /// The volume moved to the next mark of the step's grid up or down, so ten presses go from silent to full.
+    static func stepped(_ volume: Float, by steps: Float) -> Float {
+        let place = volume / volumeStep
+        // A hair of slack, so a level already on a mark (0.3 is 2.9999...) moves one whole step.
+        let mark = steps > 0 ? (place + 0.01).rounded(.down) : (place - 0.01).rounded(.up)
+        return min(max((mark + steps) * volumeStep, 0), 1)
+    }
+}
+
+/// The player's items of the View menu: what the window shows of the song.
+struct PlayerViewMenu: View {
+    let services: AppServices
+    @Binding var panel: NowPlayingPanel?
+    @Binding var isNowPlayingOpen: Bool
+
+    var body: some View {
+        Toggle("Lyrics", isOn: tab(.lyrics))
+        Toggle("Up Next", isOn: tab(.upNext))
+        Toggle("Now Playing", isOn: Binding(
+            // With nothing playing there is nothing to open.
+            get: { isNowPlayingOpen },
+            set: { isNowPlayingOpen = $0 && services.player.current != nil }))
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+        Divider()
     }
 
     /// The items act on the panel the listener can see. While Now Playing covers it, none is ticked, and choosing one
@@ -100,14 +127,6 @@ struct PlayerControlsMenu: View {
                 panel = on ? tab : (panel == tab ? nil : panel)
             }
         })
-    }
-
-    /// The volume moved to the next mark of the step's grid up or down, so ten presses go from silent to full.
-    static func stepped(_ volume: Float, by steps: Float) -> Float {
-        let place = volume / volumeStep
-        // A hair of slack, so a level already on a mark (0.3 is 2.9999...) moves one whole step.
-        let mark = steps > 0 ? (place + 0.01).rounded(.down) : (place - 0.01).rounded(.up)
-        return min(max((mark + steps) * volumeStep, 0), 1)
     }
 }
 

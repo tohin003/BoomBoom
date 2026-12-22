@@ -33,11 +33,31 @@ extension PlaylistItem {
     var isOwn: Bool { id.hasPrefix("PL") }
 }
 
-/// The Library tab's data: every section keeps its own state, so switching sections shows what was loaded before
+extension LibrarySection {
+    var symbol: String {
+        switch self {
+        case .playlists: "music.note.list"
+        case .songs: "music.note"
+        case .albums: "square.stack"
+        case .artists: "music.microphone"
+        case .subscriptions: "person.2"
+        }
+    }
+}
+
+/// The Library's data: every section keeps its own state, so switching sections shows what was loaded before
 /// and an answer can never land in a section it was not asked for.
 @MainActor
 @Observable
 final class LibraryModel {
+    #if os(iOS)
+    /// The phone's one library: the Library tab and the pages it opens show the same lists, so a page opens with what
+    /// the tab already loaded, and a playlist made or deleted on its page is new or gone on the tab as well.
+    static let shared = LibraryModel()
+    #endif
+
+    static let recentlyAddedLimit = 8
+
     private(set) var states: [LibrarySection: LibraryLoad] = [:]
     private(set) var loadingMore: Set<LibrarySection> = []
     var notice: LibraryNotice?
@@ -48,6 +68,19 @@ final class LibraryModel {
 
     func state(of section: LibrarySection) -> LibraryLoad {
         states[section] ?? .loading
+    }
+
+    /// The newest playlists and albums. Each list comes newest first and without dates, so the two take turns. Waits
+    /// for both, and fails only when neither could be had.
+    var recentlyAdded: LibraryLoad {
+        let both = [state(of: .playlists), state(of: .albums)]
+        if both.contains(.loading) { return .loading }
+        let lists = both.compactMap(\.content?.items)
+        if lists.isEmpty { return both[0] }
+        let turns = (0..<Self.recentlyAddedLimit).flatMap { place in
+            lists.compactMap { $0.indices.contains(place) ? $0[place] : nil }
+        }
+        return .loaded(LibraryContent(items: Array(turns.prefix(Self.recentlyAddedLimit))))
     }
 
     /// Forgets everything when the sign-in changed since the last call.

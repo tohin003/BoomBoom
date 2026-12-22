@@ -1,3 +1,4 @@
+import BoomDesign
 import BoomModels
 import Foundation
 import Observation
@@ -78,7 +79,15 @@ final class HomeModel {
         guard case .loaded(var feed) = state, let token = feed.more.askable else { return }
         feed.more = .loading(token)
         state = .loaded(feed)
-        more.start({ try await api.browseContinuation(token) }) { [weak self] result in
+        more.start({
+            let next = try await api.browseContinuation(token)
+            #if os(macOS)
+            // The Mac's page makes every shelf of a part at once: a part that arrives in the middle of a scroll waits
+            // for its end instead of holding it up.
+            await scrollingToEnd()
+            #endif
+            return next
+        }) { [weak self] result in
             guard let self, case .loaded(var feed) = state, feed.more == .loading(token) else { return }
             switch result {
             case .success(let next):

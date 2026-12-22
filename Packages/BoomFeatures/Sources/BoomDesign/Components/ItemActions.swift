@@ -8,6 +8,24 @@ public enum PlayContext: Equatable, Sendable {
     case single
     /// A song inside a tracklist (an album, a playlist, "Top songs"): the list plays from that song.
     case list([Song], source: QueueSource?)
+    /// The same for a list that gets longer as the listener scrolls. Its rows stay as they are when songs join it:
+    /// with `list` every row on screen was drawn again, and that frame came late.
+    case growing(SongList, source: QueueSource?)
+}
+
+/// The songs of a list so far; a page keeps one and its rows ask it when one of them is tapped.
+@MainActor
+public final class SongList: nonisolated Equatable {
+    fileprivate private(set) var songs: [Song] = []
+
+    public init() {}
+
+    public func holding(_ songs: [Song]) -> SongList {
+        self.songs = songs
+        return self
+    }
+
+    public nonisolated static func == (one: SongList, other: SongList) -> Bool { one === other }
 }
 
 /// What a tap, a Play button or a menu entry does with an item. Build one from the environment in a view:
@@ -34,16 +52,22 @@ public struct ItemActions {
             case .single:
                 player.play(song)
             case .list(let songs, let source):
-                let index = songs.firstIndex { $0.videoId == song.videoId && $0.setVideoId == song.setVideoId }
-                    ?? songs.firstIndex { $0.videoId == song.videoId }
-                if let index {
-                    player.play(songs: songs, startAt: index, source: source)
-                } else {
-                    player.play(song)
-                }
+                play(song, in: songs, source: source)
+            case .growing(let list, let source):
+                play(song, in: list.songs, source: source)
             }
         case .album, .artist, .playlist:
             if let endpoint = BrowseEndpoint(item) { navigator.open(endpoint) }
+        }
+    }
+
+    private func play(_ song: Song, in songs: [Song], source: QueueSource?) {
+        let index = songs.firstIndex { $0.videoId == song.videoId && $0.setVideoId == song.setVideoId }
+            ?? songs.firstIndex { $0.videoId == song.videoId }
+        if let index {
+            player.play(songs: songs, startAt: index, source: source)
+        } else {
+            player.play(song)
         }
     }
 

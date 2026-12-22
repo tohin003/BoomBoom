@@ -9,6 +9,7 @@ import SwiftUI
 @main
 struct LibraryGalleryApp: App {
     @State private var services: AppServices
+    @State private var router: ShellRouter
     private let screen: String
     private let startsPlaying: Bool
 
@@ -39,6 +40,7 @@ struct LibraryGalleryApp: App {
             api: api, player: base.player, equalizer: base.equalizer, session: base.session, cache: base.cache,
             downloads: downloads, listening: listening))
         screen = defaults.string(forKey: "screen") ?? "library"
+        _router = State(initialValue: ShellRouter(start: Self.start(for: screen)))
         startsPlaying = defaults.string(forKey: "playing") == "1"
     }
 
@@ -46,33 +48,26 @@ struct LibraryGalleryApp: App {
         WindowGroup {
             Group {
                 switch screen {
-                case "settings": BrowseShell(start: .settings) { StandInPlayerBar() }
                 case "history": HistoryHost()
                 case "selfcheck": SelfCheckView()
                 case "newplaylist": SheetHost { NewPlaylistSheet { print("[gallery] created \($0)") } }
                 case "editor": EditorHost()
-                case "downloads": BrowseShell(start: .downloads) { StandInPlayerBar() }
-                case "top100": BrowseShell(start: .topSongs) { StandInPlayerBar() }
                 // -view songs|collections  -select <n>  -collection <id>
                 case "downloadsstaged":
                     DownloadsStagedPreview(
                         view: UserDefaults.standard.string(forKey: "view") ?? "songs",
                         selectCount: UserDefaults.standard.integer(forKey: "select"),
                         collectionID: UserDefaults.standard.string(forKey: "collection"))
-                case "album":
-                    BrowseShell(start: .page(BrowseEndpoint(browseId: "MPREb_smallhours", pageType: .album))) {
-                        StandInPlayerBar()
-                    }
-                case "playlist":
-                    BrowseShell(start: .page(BrowseEndpoint(browseId: "PLbb_latenightdrive", pageType: .playlist))) {
-                        StandInPlayerBar()
-                    }
-                default: BrowseShell(start: .tab(.library)) { StandInPlayerBar() }
+                default:
+                    BrowseShell(router: router) { StandInPlayerBar() }
+                        .sheet(isPresented: router.isShowing(.account)) {
+                            AccountScreen().environment(services)
+                        }
                 }
             }
             .environment(services)
             .environment(\.boomNavigator, BoomNavigator(
-                open: { print("[gallery] open \($0.browseId)") },
+                open: { router.open($0) },
                 openEqualizer: { print("[gallery] open equaliser") },
                 addToPlaylist: { songs in print("[gallery] add \(songs.count) songs to a playlist") },
                 signIn: { print("[gallery] sign in") }))
@@ -84,6 +79,18 @@ struct LibraryGalleryApp: App {
                     services.player.play(songs: page.tracks, startAt: 1, source: nil)
                 }
             }
+        }
+    }
+
+    /// Where the frame opens, for the screens it holds.
+    private static func start(for screen: String) -> BrowseStart {
+        switch screen {
+        case "settings": .settings
+        case "downloads": .downloads
+        case "top100": .topSongs
+        case "album": .page(BrowseEndpoint(browseId: "MPREb_smallhours", pageType: .album))
+        case "playlist": .page(BrowseEndpoint(browseId: "PLbb_latenightdrive", pageType: .playlist))
+        default: .tab(.library)
         }
     }
 }
@@ -135,7 +142,7 @@ private struct EditorItem: Identifiable {
     var id: String { page.playlist.id }
 }
 
-/// A plain 64 pt bar in place of the real mini player.
+/// A plain row in place of the real mini player.
 private struct StandInPlayerBar: View {
     @Environment(AppServices.self) private var services
 
@@ -143,7 +150,7 @@ private struct StandInPlayerBar: View {
         let player = services.player
         HStack(spacing: 12) {
             if let song = player.current {
-                ArtworkView(song.artwork, width: 44)
+                ArtworkView(song.artwork, width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title).font(BoomFont.itemTitle).lineLimit(1)
                     Text(song.artistLine).font(BoomFont.caption).foregroundStyle(BoomColor.textSecondary).lineLimit(1)
@@ -162,7 +169,6 @@ private struct StandInPlayerBar: View {
         .foregroundStyle(BoomColor.textPrimary)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(BoomColor.surfaceRaised)
     }
 }
 

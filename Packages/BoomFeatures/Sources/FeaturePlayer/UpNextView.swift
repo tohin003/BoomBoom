@@ -6,82 +6,68 @@ import SwiftUI
 import UIKit
 #endif
 
-/// The "Up next" tab: the whole queue, the playing entry marked, drag handles to reorder, swipe to remove.
+/// Up Next: the whole queue, the playing entry marked, drag handles to reorder, swipe to remove, and at its end the
+/// Autoplay switch, above the songs it will add. It opens on what comes next; what played before is scrolled away above.
 struct UpNextView: View {
     @Environment(AppServices.self) private var services
 
     var body: some View {
         let player = services.player
         VStack(spacing: 0) {
+            #if os(macOS)
             header(player)
+            #endif
             if player.queue.isEmpty {
-                PanelMessage(systemImage: "music.note.list", text: "Nothing queued")
+                PanelMessage(text: DeviceText.title("Songs you play will show up here."))
             } else {
-                QueueList(
-                    services: services, entries: player.queue, currentID: player.currentEntryID)
-                    .ignoresSafeArea(edges: .bottom)
+                QueueList(services: services, entries: player.queue, currentID: player.currentEntryID)
             }
         }
     }
 
     #if os(macOS)
-    /// The Mac's Clear is a small button, so the row no longer spaces the two blocks apart by itself.
-    private let headerSpacing: CGFloat = 10
-    #else
-    private let headerSpacing: CGFloat = 2
-    #endif
-
     private func header(_ player: PlayerStore) -> some View {
-        VStack(spacing: headerSpacing) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Playing from")
-                        .font(BoomFont.caption)
-                        .foregroundStyle(BoomColor.textTertiary)
-                    Text(player.source?.title ?? DeviceText.title("Your queue"))
-                        .font(BoomFont.itemTitle)
-                        .foregroundStyle(BoomColor.textPrimary)
-                        .lineLimit(1)
-                }
+        HStack(spacing: 12) {
+            Text(player.playingFrom)
+                .font(BoomFont.itemSubtitle)
+                .foregroundStyle(BoomColor.textSecondary)
+                .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                if !player.upNext.isEmpty {
-                    #if os(macOS)
-                    // A small push button, as in the Mac's own side panels.
-                    Button("Clear") { withAnimation { player.clearUpNext() } }
-                        .controlSize(.small)
-                        .accessibilityLabel("Clear up next")
-                        .help("Clear Up Next")
-                    #else
-                    Button("Clear") { withAnimation { player.clearUpNext() } }
-                        .font(BoomFont.button)
-                        .foregroundStyle(BoomColor.textPrimary)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 32)
-                        .background(BoomColor.chip, in: Capsule())
-                        .frame(minHeight: BoomMetrics.minimumTarget)
-                        .accessibilityLabel("Clear up next")
-                    #endif
-                }
+            if !player.upNext.isEmpty {
+                Button("Clear") { withAnimation { player.clearUpNext() } }
+                    .controlSize(.small)
+                    .accessibilityLabel("Clear up next")
+                    .help("Clear Up Next")
             }
-            Toggle(isOn: Binding(get: { player.isAutoplayEnabled }, set: { player.isAutoplayEnabled = $0 })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Autoplay")
-                        .font(BoomFont.itemTitle)
-                        .foregroundStyle(BoomColor.textPrimary)
-                    Text("Similar songs play when the queue ends")
-                        .font(BoomFont.caption)
-                        .foregroundStyle(BoomColor.textTertiary)
-                }
-            }
-            .tint(BoomColor.accent)
-            #if os(macOS)
-            .toggleStyle(SwitchRowToggleStyle())
-            #endif
-            .frame(minHeight: BoomMetrics.minimumTarget)
         }
-        .padding(.horizontal, BoomMetrics.margin)
-        .padding(.vertical, 8)
+        // A Mac list sets its rows 8 points further in.
+        .padding(.horizontal, BoomMetrics.margin + 8)
+        .frame(height: 36)
+    }
+    #endif
+}
+
+/// The last row of the queue: whether songs go on once it ends.
+private struct AutoplayRow: View {
+    let player: PlayerStore
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { player.isAutoplayEnabled }, set: { player.isAutoplayEnabled = $0 })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Autoplay")
+                    .font(BoomFont.itemTitle)
+                    .foregroundStyle(BoomColor.textPrimary)
+                Text("Similar songs play when the queue ends")
+                    .font(BoomFont.itemSubtitle)
+                    .foregroundStyle(BoomColor.textSecondary)
+            }
+        }
+        .tint(BoomColor.accent)
+        #if os(macOS)
+        .toggleStyle(SwitchRowToggleStyle())
+        .controlSize(.small)
+        #endif
+        .frame(minHeight: BoomMetrics.rowCover)
     }
 }
 
@@ -92,39 +78,42 @@ private struct QueueRow: View {
     let isPast: Bool
     let player: PlayerStore
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                ArtworkView(song.artwork, width: 48)
-                if isCurrent {
-                    Color.black.opacity(0.55)
-                        .clipShape(.rect(cornerRadius: BoomMetrics.coverRadius))
-                    CurrentBars(player: player)
-                        .frame(width: 18, height: 16)
+        HStack(spacing: BoomMetrics.rowSpacing) {
+            ArtworkView(song.artwork, width: BoomMetrics.rowCover)
+                .overlay {
+                    if isCurrent {
+                        Color.black.opacity(0.55)
+                            .clipShape(.rect(cornerRadius: BoomMetrics.coverRadius))
+                        CurrentBars(player: player)
+                            .frame(width: 18, height: 16)
+                    }
                 }
-            }
-            .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title)
                     .font(BoomFont.itemTitle)
                     .foregroundStyle(isCurrent ? BoomColor.accent : BoomColor.textPrimary)
-                    .lineLimit(1)
+                    .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
                 HStack(spacing: 5) {
-                    SongMarks(song.videoId, size: 12)
                     Text(song.artistLine)
                         .font(BoomFont.itemSubtitle)
                         .foregroundStyle(BoomColor.textSecondary)
                         .lineLimit(1)
+                    SongMarks(song.videoId, size: 12)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
             if let duration = song.duration {
                 Text(boomTime(duration))
                     .font(BoomFont.time)
-                    .foregroundStyle(BoomColor.textTertiary)
+                    .foregroundStyle(BoomColor.textSecondary)
             }
+            #endif
         }
-        .opacity(isPast && !isCurrent ? 0.5 : 1)
+        .opacity(isPast && !isCurrent ? 0.6 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? [.isSelected, .isButton] : .isButton)
         .accessibilityHint(isCurrent ? "Playing now" : "Plays this song")
@@ -136,7 +125,8 @@ private struct CurrentBars: View {
     let player: PlayerStore
 
     var body: some View {
-        PlayingBars(isPlaying: player.status == .playing)
+        NowPlayingBars(isAnimating: player.status == .playing, color: BoomColor.accent)
+            .accessibilityHidden(true)
     }
 }
 
@@ -162,15 +152,21 @@ private struct QueueList: UIViewRepresentable {
     final class Coordinator: NSObject, UICollectionViewDelegate {
         var services: AppServices
         private var player: PlayerStore { services.player }
-        private var dataSource: UICollectionViewDiffableDataSource<Int, UUID>?
+        private var dataSource: UICollectionViewDiffableDataSource<Int, Item>?
         private weak var collectionView: UICollectionView?
         private var rows: [UUID: Row] = [:]
         private var stage = Stage.empty
 
+        private enum Item: Hashable {
+            case entry(UUID)
+            /// The last row.
+            case autoplay
+        }
+
         private enum Stage {
             /// Nothing shown yet: the first rows appear without animation.
             case empty
-            /// Rows shown; the list still has to scroll to the playing entry once it is among them.
+            /// Rows shown; the list still has to scroll past the playing entry once it is among them.
             case waitingForCurrent
             case settled
         }
@@ -185,10 +181,24 @@ private struct QueueList: UIViewRepresentable {
             self.services = services
         }
 
+        /// As the rest of the player's.
+        private static let margin: CGFloat = 24
+
         func makeView() -> UICollectionView {
             var configuration = UICollectionLayoutListConfiguration(appearance: .plain)
             configuration.backgroundColor = .clear
-            configuration.showsSeparators = false
+            configuration.separatorConfiguration.color = UIColor(BoomColor.separator)
+            configuration.itemSeparatorHandler = { [weak self] indexPath, separators in
+                var separators = separators
+                // Starts at the text, and nothing under the last row.
+                separators.topSeparatorVisibility = .hidden
+                separators.bottomSeparatorInsets.leading = Self.margin + BoomMetrics.rowCover + BoomMetrics.rowSpacing
+                separators.bottomSeparatorInsets.trailing = Self.margin
+                if self?.dataSource?.itemIdentifier(for: indexPath) == .autoplay {
+                    separators.bottomSeparatorVisibility = .hidden
+                }
+                return separators
+            }
             configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
                 self?.swipeActions(at: indexPath)
             }
@@ -199,18 +209,27 @@ private struct QueueList: UIViewRepresentable {
             view.contentInset.bottom = 24
             collectionView = view
 
-            let registration = UICollectionView.CellRegistration<UICollectionViewListCell, UUID> {
-                [weak self] cell, _, id in
-                guard let self, let row = self.rows[id] else { return }
+            let registration = UICollectionView.CellRegistration<UICollectionViewListCell, Item> {
+                [weak self] cell, _, item in
+                guard let self else { return }
                 let services = self.services
+                cell.backgroundConfiguration = .clear()
+                // The drag handle ends where the rest of the player does.
+                cell.directionalLayoutMargins.trailing = Self.margin
+                guard case .entry(let id) = item, let row = self.rows[id] else {
+                    cell.contentConfiguration = UIHostingConfiguration { AutoplayRow(player: services.player) }
+                        .margins(.horizontal, Self.margin)
+                        .margins(.vertical, 8)
+                    cell.accessories = []
+                    return
+                }
                 cell.contentConfiguration = UIHostingConfiguration {
                     // A cell does not inherit the environment: the marks read the stores from it.
                     QueueRow(song: row.song, isCurrent: row.isCurrent, isPast: row.isPast, player: services.player)
                         .environment(services)
                 }
-                .margins(.horizontal, BoomMetrics.margin)
+                .margins(.horizontal, Self.margin)
                 .margins(.vertical, 6)
-                cell.backgroundConfiguration = .clear()
                 cell.accessories = [
                     .reorder(
                         displayed: .always,
@@ -219,11 +238,11 @@ private struct QueueList: UIViewRepresentable {
                             tintColor: UIColor.white.withAlphaComponent(0.45), showsVerticalSeparator: false)),
                 ]
             }
-            let dataSource = UICollectionViewDiffableDataSource<Int, UUID>(collectionView: view) {
-                collectionView, indexPath, id in
-                collectionView.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
+            let dataSource = UICollectionViewDiffableDataSource<Int, Item>(collectionView: view) {
+                collectionView, indexPath, item in
+                collectionView.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: item)
             }
-            dataSource.reorderingHandlers.canReorderItem = { _ in true }
+            dataSource.reorderingHandlers.canReorderItem = { $0 != .autoplay }
             dataSource.reorderingHandlers.didReorder = { [weak self] transaction in
                 self?.didReorder(transaction)
             }
@@ -247,25 +266,26 @@ private struct QueueList: UIViewRepresentable {
             if isFirst { stage = .waitingForCurrent }
             rows = next
 
-            var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
+            var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
             snapshot.appendSections([0])
-            snapshot.appendItems(ids)
-            snapshot.reconfigureItems(changed)
+            snapshot.appendItems(ids.map(Item.entry) + [.autoplay])
+            snapshot.reconfigureItems(changed.map(Item.entry))
             dataSource.apply(snapshot, animatingDifferences: !isFirst)
 
             if stage == .waitingForCurrent, let currentIndex {
                 stage = .settled
+                // The playing song stands above the list already: the first row is the one after it.
                 Task { @MainActor [weak self] in
-                    guard let view = self?.collectionView, currentIndex < view.numberOfItems(inSection: 0) else {
+                    guard let view = self?.collectionView, currentIndex + 1 < view.numberOfItems(inSection: 0) else {
                         return
                     }
                     view.layoutIfNeeded()
-                    view.scrollToItem(at: IndexPath(item: currentIndex, section: 0), at: .top, animated: false)
+                    view.scrollToItem(at: IndexPath(item: currentIndex + 1, section: 0), at: .top, animated: false)
                 }
             }
         }
 
-        private func didReorder(_ transaction: NSDiffableDataSourceTransaction<Int, UUID>) {
+        private func didReorder(_ transaction: NSDiffableDataSourceTransaction<Int, Item>) {
             var from: Int?
             var to: Int?
             for change in transaction.difference {
@@ -278,8 +298,26 @@ private struct QueueList: UIViewRepresentable {
             player.moveQueue(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
         }
 
+        /// The queue's entry in a row; nil for the Autoplay row.
+        private func entry(at indexPath: IndexPath) -> UUID? {
+            guard case .entry(let id)? = dataSource?.itemIdentifier(for: indexPath) else { return nil }
+            return id
+        }
+
+        /// A dragged song stays above the Autoplay row.
+        func collectionView(
+            _ collectionView: UICollectionView, targetIndexPathForMoveOfItemFromOriginalIndexPath original: IndexPath,
+            atCurrentIndexPath current: IndexPath, toProposedIndexPath proposed: IndexPath
+        ) -> IndexPath {
+            IndexPath(item: min(proposed.item, max(rows.count - 1, 0)), section: 0)
+        }
+
+        func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
+            entry(at: indexPath) != nil
+        }
+
         private func swipeActions(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-            guard let id = dataSource?.itemIdentifier(for: indexPath), rows[id]?.isCurrent == false else {
+            guard let id = entry(at: indexPath), rows[id]?.isCurrent == false else {
                 return nil
             }
             let remove = UIContextualAction(style: .destructive, title: "Remove") { [weak self] _, _, done in
@@ -293,7 +331,7 @@ private struct QueueList: UIViewRepresentable {
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
             collectionView.deselectItem(at: indexPath, animated: true)
-            guard let id = dataSource?.itemIdentifier(for: indexPath), rows[id]?.isCurrent == false else { return }
+            guard let id = entry(at: indexPath), rows[id]?.isCurrent == false else { return }
             player.jump(to: id)
         }
 
@@ -301,7 +339,7 @@ private struct QueueList: UIViewRepresentable {
             _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
             point: CGPoint
         ) -> UIContextMenuConfiguration? {
-            guard let indexPath = indexPaths.first, let id = dataSource?.itemIdentifier(for: indexPath),
+            guard let indexPath = indexPaths.first, let id = entry(at: indexPath),
                   let row = rows[id], !row.isCurrent
             else { return nil }
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
@@ -344,10 +382,18 @@ private struct QueueList: View {
                     QueueRow(
                         song: entry.song, isCurrent: entry.id == currentID,
                         isPast: currentIndex.map { index < $0 } ?? false, player: player)
+                        .hoverHighlight(inset: -8)
                         .listRowInsets(EdgeInsets(top: 4, leading: BoomMetrics.margin, bottom: 4, trailing: BoomMetrics.margin))
-                        .listRowSeparator(.hidden)
+                        .listRowSeparatorTint(BoomColor.separator)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in BoomMetrics.rowCover + BoomMetrics.rowSpacing }
+                        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] }
+                        .listRowSeparator(.hidden, edges: .top)
                 }
                 .onMove { player.moveQueue(fromOffsets: $0, toOffset: $1) }
+                AutoplayRow(player: player)
+                    .listRowInsets(EdgeInsets(top: 8, leading: BoomMetrics.margin, bottom: 8, trailing: BoomMetrics.margin))
+                    .listRowSeparator(.hidden)
+                    .selectionDisabled()
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)

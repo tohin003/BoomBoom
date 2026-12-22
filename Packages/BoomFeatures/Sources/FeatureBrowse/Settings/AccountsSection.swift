@@ -13,6 +13,13 @@ private enum AccountConfirmation: Identifiable, Hashable {
 /// Settings' first section: the Google accounts (up to three, each kept apart), the active one marked; a tap
 /// switches, a swipe or the row's menu signs one out. Signed out entirely, it is the one "Sign in" row it always was.
 struct AccountsSection: View {
+    /// Yellow means "on" on the Mac, where it is left to the switches.
+    #if os(macOS)
+    private static let actionColor = Color.primary
+    #else
+    private static let actionColor = BoomColor.accent
+    #endif
+
     @Environment(AppServices.self) private var services
     @Environment(\.boomNavigator) private var navigator
     @State private var confirmation: AccountConfirmation?
@@ -41,17 +48,16 @@ struct AccountsSection: View {
                 addRow
             }
         } header: {
+            // The Mac's tab is already called that.
+            #if os(iOS)
             Text(session.accounts.isEmpty ? "Account" : "Accounts")
-                .font(BoomFont.button)
-                .foregroundStyle(BoomColor.textSecondary)
-                .textCase(nil)
+            #endif
         } footer: {
             if session.accounts.count > 1 {
                 Text(
                     "Each account keeps its own library, likes and history. \(DeviceText.tap.capitalized) one to switch.")
             }
         }
-        .listRowBackground(BoomColor.surface)
     }
 
     /// Whether the listener is being asked about `kind`. Each question is attached to the row that raises it, so it
@@ -83,16 +89,16 @@ struct AccountsSection: View {
                     }
                     Spacer(minLength: 0)
                     if switchingTo == entry.id {
-                        ProgressView().tint(BoomColor.accent)
+                        ProgressView().tint(Self.actionColor)
                     } else if entry.isActive {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 20))
-                            .foregroundStyle(BoomColor.accent)
+                            .foregroundStyle(Self.actionColor)
                     }
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressButtonStyle())
             .accessibilityElement(children: .combine)
             .accessibilityValue(entry.isActive ? "Active" : switchingTo == entry.id ? "Switching" : "")
             .accessibilityHint(entry.isActive ? "" : "Switches to this account")
@@ -113,6 +119,7 @@ struct AccountsSection: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
             .accessibilityLabel("Account options")
             .accessibilityIdentifier("settings.account.menu")
         }
@@ -171,12 +178,12 @@ struct AccountsSection: View {
             HStack(spacing: BoomMetrics.rowSpacing) {
                 Image(systemName: "person.crop.circle.badge.plus")
                     .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(BoomColor.accent)
+                    .foregroundStyle(Self.actionColor)
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(DeviceText.title("Add another account"))
                         .font(BoomFont.itemTitle)
-                        .foregroundStyle(BoomColor.accent)
+                        .foregroundStyle(Self.actionColor)
                     Text("\(session.accounts.count) of \(session.accountLimit) accounts used")
                         .font(BoomFont.itemSubtitle)
                         .foregroundStyle(BoomColor.textSecondary)
@@ -185,7 +192,7 @@ struct AccountsSection: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("settings.addAccount")
     }
@@ -202,7 +209,7 @@ struct AccountsSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(DeviceText.title("Sign in"))
                         .font(BoomFont.itemTitle)
-                        .foregroundStyle(BoomColor.accent)
+                        .foregroundStyle(Self.actionColor)
                     Text("To see your library, likes and playlists")
                         .font(BoomFont.itemSubtitle)
                         .foregroundStyle(BoomColor.textSecondary)
@@ -211,7 +218,7 @@ struct AccountsSection: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressButtonStyle())
         .accessibilityIdentifier("settings.signIn")
     }
 }

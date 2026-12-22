@@ -10,93 +10,7 @@ enum DownloadRowMode {
     case selecting(isSelected: Bool, onToggle: () -> Void)
 }
 
-/// One downloaded or pending song: cover, title, artist, and its size and quality (or its state while pending).
-struct DownloadSongRow: View {
-    let item: DownloadItem
-    let mode: DownloadRowMode
-
-    @Environment(AppServices.self) private var services
-
-    var body: some View {
-        HStack(spacing: BoomMetrics.rowSpacing) {
-            Button(action: tap) {
-                HStack(spacing: BoomMetrics.rowSpacing) {
-                    if case .selecting(let isSelected, _) = mode {
-                        SelectionMark(isSelected: isSelected)
-                    }
-                    ArtworkView(item.song.artwork, width: BoomMetrics.rowCover)
-                        .overlay { if isCurrent { nowPlaying } }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.song.title)
-                            .font(BoomFont.itemTitle)
-                            .foregroundStyle(isCurrent ? BoomColor.accent : BoomColor.textPrimary)
-                            .lineLimit(1)
-                        Text(item.song.artistLine)
-                            .font(BoomFont.itemSubtitle)
-                            .foregroundStyle(BoomColor.textSecondary)
-                            .lineLimit(1)
-                        HStack(spacing: 5) {
-                            DownloadBadge(item.state, size: 12)
-                            PlaylistBadge(services.playlists.isSaved(item.id), size: 12)
-                            Text(DownloadsMath.detail(of: item, waitingForWiFi: services.downloads.isWaitingForWiFi))
-                                .font(BoomFont.caption.monospacedDigit())
-                                .foregroundStyle(isFailed ? BoomColor.destructive : BoomColor.textTertiary)
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(LibraryRowStyle())
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-            .accessibilityHint(isSelecting ? "Selects it" : (item.isDownloaded ? "Plays" : ""))
-            .accessibilityIdentifier("downloads.row")
-
-            if !isSelecting {
-                ItemMoreButton(.song(item.song))
-                    .padding(.trailing, -10)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private var isCurrent: Bool { services.player.current?.videoId == item.id }
-
-    private var isFailed: Bool {
-        if case .failed = item.state { return true }
-        return false
-    }
-
-    private var isSelecting: Bool {
-        if case .selecting = mode { return true }
-        return false
-    }
-
-    private var isSelected: Bool {
-        if case .selecting(let isSelected, _) = mode { return isSelected }
-        return false
-    }
-
-    private func tap() {
-        switch mode {
-        case .normal(let onTap): onTap()
-        case .selecting(_, let onToggle): onToggle()
-        }
-    }
-
-    private var nowPlaying: some View {
-        ZStack {
-            Color.black.opacity(0.45)
-            NowPlayingBars(isAnimating: services.player.isPlayingOrAboutTo)
-                .frame(width: 18, height: 16)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: BoomMetrics.coverRadius))
-    }
-}
-
-/// One downloaded album or playlist: cover, title, what it is, and "40 songs · 212 MB" or how far it has come.
+/// One downloaded album or playlist: cover, title, what it is with "40 songs · 212 MB", and a ring while it arrives.
 struct DownloadCollectionRow: View {
     let collection: DownloadCollection
     let mode: DownloadRowMode
@@ -115,19 +29,21 @@ struct DownloadCollectionRow: View {
                         .font(BoomFont.itemTitle)
                         .foregroundStyle(BoomColor.textPrimary)
                         .lineLimit(1)
-                    Text(kindLine)
-                        .font(BoomFont.itemSubtitle)
+                    Text("\(kindLine) • \(detail)")
+                        .font(BoomFont.itemSubtitle.monospacedDigit())
                         .foregroundStyle(BoomColor.textSecondary)
                         .lineLimit(1)
-                    HStack(spacing: 5) {
-                        DownloadBadge(services.downloads.collectionState(collection.id), size: 12)
-                        Text(detail)
-                            .font(BoomFont.caption.monospacedDigit())
-                            .foregroundStyle(BoomColor.textTertiary)
-                            .lineLimit(1)
-                    }
                 }
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 Spacer(minLength: 0)
+                switch services.downloads.collectionState(collection.id) {
+                case .downloading(let fraction):
+                    DownloadRing(fraction: fraction, lineWidth: 2.5).frame(width: 18, height: 18)
+                case .failed(let message):
+                    DownloadBadge(.failed(message), size: 18)
+                case .waiting, .downloaded, nil:
+                    EmptyView()
+                }
                 if case .normal = mode {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 13, weight: .semibold))
@@ -136,18 +52,17 @@ struct DownloadCollectionRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(LibraryRowStyle())
+        .buttonStyle(RowButtonStyle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .accessibilityHint(isSelected || !isNormal ? "Selects it" : "Opens")
         .accessibilityIdentifier("downloads.collection")
-        .padding(.vertical, 4)
+        .frame(minHeight: BoomMetrics.rowCover + 8)
+        .hoverHighlight(inset: -8)
     }
 
     private var kindLine: String {
-        let kind = collection.kind == .album ? "Album" : "Playlist"
-        guard let subtitle = collection.subtitle, !subtitle.isEmpty else { return kind }
-        return "\(kind) · \(subtitle)"
+        collection.kind == .album ? "Album" : "Playlist"
     }
 
     private var detail: String {
@@ -192,53 +107,6 @@ struct SelectionMark: View {
             .foregroundStyle(isSelected ? BoomColor.accent : BoomColor.textTertiary)
             .frame(width: 28)
             .accessibilityHidden(true)
-    }
-}
-
-/// The row at the top of the Library tab that opens Downloads. Shown signed in or not, and with no connection.
-struct DownloadsEntryRow: View {
-    @Environment(AppServices.self) private var services
-    @Environment(\.boomRowInset) private var inset
-
-    var body: some View {
-        NavigationLink(value: BrowseRoute.downloads) {
-            HStack(spacing: BoomMetrics.rowSpacing) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(BoomColor.accent)
-                    .frame(width: BoomMetrics.rowCover, height: BoomMetrics.rowCover)
-                    .background(BoomColor.surfaceRaised, in: RoundedRectangle(cornerRadius: BoomMetrics.coverRadius))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Downloads")
-                        .font(BoomFont.itemTitle)
-                        .foregroundStyle(BoomColor.textPrimary)
-                    Text(subtitle)
-                        .font(BoomFont.itemSubtitle)
-                        .foregroundStyle(BoomColor.textSecondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(BoomColor.textTertiary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(LibraryRowStyle())
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens")
-        .accessibilityIdentifier("library.downloads")
-        .padding(.horizontal, inset)
-        .frame(minHeight: BoomMetrics.rowCover + 8)
-    }
-
-    private var subtitle: String {
-        let store = services.downloads
-        let count = store.downloaded.count
-        if count == 0 && store.pendingCount == 0 { return "Songs that play without a connection" }
-        var parts = ["\(DownloadsMath.songs(count)) · \(DownloadSize.text(store.totalBytes))"]
-        if store.pendingCount > 0 { parts.append("\(store.pendingCount) to come") }
-        return parts.joined(separator: " · ")
     }
 }
 
@@ -303,9 +171,7 @@ struct WiFiWaitingBanner: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(BoomColor.surfaceRaised, in: RoundedRectangle(cornerRadius: BoomMetrics.cardRadius))
-        .overlay(
-            RoundedRectangle(cornerRadius: BoomMetrics.cardRadius).strokeBorder(BoomColor.accent.opacity(0.5)))
+        .background(BoomColor.surface, in: RoundedRectangle(cornerRadius: BoomMetrics.cardRadius))
         .accessibilityIdentifier("downloads.wifi")
     }
 }

@@ -8,6 +8,8 @@ import SwiftUI
 @Observable
 final class ScrollTracker {
     var offset: CGFloat = 0
+    /// The page's own big title has scrolled away (`TrackedTitle`).
+    var isTitleShown = false
 }
 
 /// The soft, blurred copy of a cover behind an album's or playlist's header, fading into the background and
@@ -16,7 +18,9 @@ struct CollectionBackdrop: View {
     let artwork: Artwork
     let tracker: ScrollTracker
     var height: CGFloat = 470
+    #if os(macOS)
     @State private var width: CGFloat = 0
+    #endif
 
     var body: some View {
         // The cover is drawn small (sharing the header cover's download) and blown up: a blur hides the pixels.
@@ -34,11 +38,11 @@ struct CollectionBackdrop: View {
             .frame(height: height)
             #endif
             .clipped()
-            .opacity(0.6)
+            .opacity(strength)
             .overlay {
                 LinearGradient(
                     stops: [
-                        .init(color: BoomColor.background.opacity(0.15), location: 0),
+                        .init(color: BoomColor.background.opacity(shade), location: 0),
                         .init(color: BoomColor.background.opacity(0.55), location: 0.55),
                         .init(color: BoomColor.background, location: 1),
                     ],
@@ -50,17 +54,79 @@ struct CollectionBackdrop: View {
             .accessibilityHidden(true)
     }
 
-    /// Wide enough to reach both edges: a Mac window is far wider than the phone the 2.6 was chosen for.
+    // As much colour as leaves the grey words readable (4.5 : 1) on a white cover. The Mac's stand higher in the picture.
+    #if os(macOS)
+    private let strength = 0.6, shade = 0.35
+    #else
+    private let strength = 0.7, shade = 0.15
+    #endif
+
+    /// Large enough to reach every edge.
     private var scale: CGFloat {
         #if os(macOS)
         max(2.6, width / 240 * 1.1)
         #else
-        2.6
+        height / 240 * 1.1
         #endif
     }
 }
 
-/// The large centred cover, title and lines at the top of an album or playlist.
+/// An album's, playlist's or artist's two main actions, side by side and equally wide.
+struct PlayShuffleButtons: View {
+    let play: (_ shuffled: Bool) -> Void
+
+    /// Behind other windows the Mac takes the yellow out of the button, and black words with it could not be read.
+    @Environment(\.appearsActive) private var isWindowActive
+    #if os(macOS)
+    @State private var isNarrow = false
+    #endif
+
+    var body: some View {
+        Group {
+            #if os(macOS)
+            // One pair, stacked in a narrow window: `ViewThatFits` keeps a second pair of glass buttons to measure, and
+            // with it rows of songs that came into view held up their frame (20 to 50 ms).
+            let layout = isNarrow ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+            layout { buttons }
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: Bool.self) { $0.size.width < 210 } action: { isNarrow = $0 }
+            #else
+            // At the largest text sizes the two no longer fit beside each other.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { buttons }
+                VStack(spacing: 10) { buttons }
+            }
+            #endif
+        }
+        .font(.system(.body, weight: .semibold))
+        .controlSize(.large)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button { play(false) } label: {
+            label("Play", "play.fill").foregroundStyle(isWindowActive ? BoomColor.onAccent : BoomColor.textPrimary)
+        }
+        .buttonStyle(.glassProminent)
+        .tint(BoomColor.accent)
+        Button { play(true) } label: {
+            label("Shuffle", "shuffle").foregroundStyle(BoomColor.textPrimary)
+        }
+        .buttonStyle(.glass)
+    }
+
+    private func label(_ title: String, _ symbol: String) -> some View {
+        // Not a `Label`: in a list its symbol and word stand as far apart as a row's.
+        HStack(spacing: 6) {
+            Image(systemName: symbol).accessibilityHidden(true)
+            Text(title).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+#if os(macOS)
+/// The top of an album or playlist in the Mac's wide window: the cover beside the title, the lines and the actions.
 struct CollectionHeader<Lines: View, Actions: View>: View {
     let artwork: Artwork
     let title: String
@@ -70,45 +136,6 @@ struct CollectionHeader<Lines: View, Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
-        #if os(macOS)
-        wide
-        #else
-        VStack(spacing: 0) {
-            ArtworkView(artwork, width: 240, cornerRadius: BoomMetrics.cardRadius)
-                .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
-                .padding(.bottom, 20)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title)
-                    .font(.system(.title2, weight: .bold))
-                    .foregroundStyle(BoomColor.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .accessibilityAddTraits(.isHeader)
-                if isExplicit { ExplicitBadge() }
-            }
-            .padding(.bottom, 6)
-            VStack(spacing: 4) {
-                lines()
-            }
-            .font(BoomFont.itemSubtitle)
-            .foregroundStyle(BoomColor.textSecondary)
-            .multilineTextAlignment(.center)
-            if let description, !description.isEmpty {
-                ExpandableText(description, collapsedLines: 2)
-                    .padding(.top, 12)
-            }
-            actions()
-                .padding(.top, description?.isEmpty == false ? 4 : 18)
-        }
-        .padding(.horizontal, BoomMetrics.margin)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
-        #endif
-    }
-
-    #if os(macOS)
-    /// A Mac window is wide: the cover beside the title, the lines and the actions, as in the Music app.
-    private var wide: some View {
         HStack(alignment: .bottom, spacing: 28) {
             ArtworkView(artwork, width: 232, cornerRadius: BoomMetrics.cardRadius)
                 .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
@@ -141,35 +168,20 @@ struct CollectionHeader<Lines: View, Actions: View>: View {
         .padding(.top, 20)
         .padding(.bottom, 20)
     }
-    #endif
 }
 
-/// The row of buttons under a header: two round buttons, the big yellow Play, two more round buttons.
-struct CollectionActions<Leading: View, Trailing: View>: View {
-    let play: () -> Void
-    @ViewBuilder let leading: () -> Leading
-    @ViewBuilder let trailing: () -> Trailing
+/// The row of buttons under a Mac header's title: Play and Shuffle, then the round ones.
+struct CollectionActions<Others: View>: View {
+    let play: (_ shuffled: Bool) -> Void
+    @ViewBuilder let others: () -> Others
 
     var body: some View {
-        #if os(macOS)
-        // Under the title, from the leading edge: Play first, then the rest.
         HStack(spacing: 14) {
-            AccentPlayButton(size: 40, action: play)
-                .padding(.trailing, 4)
-            leading()
-            trailing()
+            PlayShuffleButtons(play: play)
+                .frame(maxWidth: 240)
+            others()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        #else
-        HStack(spacing: 0) {
-            HStack(spacing: 14) { leading() }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            AccentPlayButton(size: 64, action: play)
-                .padding(.horizontal, 22)
-            HStack(spacing: 14) { trailing() }
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        #endif
     }
 }
 
@@ -188,25 +200,10 @@ struct CircleMenuButton: View {
                 .background(Color.white.opacity(0.1), in: Circle())
                 .contentShape(Circle())
         }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(PressButtonStyle())
         .accessibilityLabel("More actions")
     }
 }
-
-/// A round share button.
-struct CircleShareButton: View {
-    let item: MusicItem
-
-    var body: some View {
-        if let url = item.shareURL {
-            ShareLink(item: url, subject: Text(item.title)) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: BoomMetrics.iconButton * 17 / 44, weight: .medium))
-                    .foregroundStyle(BoomColor.textPrimary)
-                    .frame(width: BoomMetrics.iconButton, height: BoomMetrics.iconButton)
-                    .background(Color.white.opacity(0.1), in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel("Share")
-        }
-    }
-}
+#endif
