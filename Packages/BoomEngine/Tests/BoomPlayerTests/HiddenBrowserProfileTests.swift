@@ -18,14 +18,22 @@ import WebKit
 
     /// Settings in which the default profile was signed in at the last launch.
     private func signedInDefaults() throws -> UserDefaults {
-        let defaults = try #require(UserDefaults(suiteName: "boom.profiles.\(UUID().uuidString)"))
+        let defaults = MemoryDefaults()
         let snapshot = WebSessionSnapshot(cookies: ["SAPISID": "x"], userAgent: HiddenBrowser.userAgent)
         defaults.set(try JSONEncoder().encode(snapshot), forKey: "web.sessionSnapshot")
         return defaults
     }
 
+    @Test func aSignedInAccountStartsOnThePageOfItsLastSong() {
+        func page(_ isSignedIn: Bool, _ last: String?) -> String {
+            HiddenBrowser.startPage(isSignedIn: isSignedIn, lastSong: last).absoluteString
+        }
+        #expect(page(true, "lYBUbBu4W08") == "https://music.youtube.com/watch?v=lYBUbBu4W08")
+        #expect(page(true, nil) == "https://music.youtube.com/" && page(false, "lYBUbBu4W08") == "https://music.youtube.com/")
+    }
+
     @Test func anEmptyDefaultProfileIsUsedBeforeANewOne() async throws {
-        let defaults = try #require(UserDefaults(suiteName: "boom.profiles.\(UUID().uuidString)"))
+        let defaults = MemoryDefaults()
         let browser = makeBrowser(defaults)
         #expect(browser.addProfile() == HiddenBrowser.defaultProfileID)
         #expect(browser.profileIDs.count == 1)

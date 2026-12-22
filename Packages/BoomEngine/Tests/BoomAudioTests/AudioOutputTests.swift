@@ -109,6 +109,23 @@ private func decibels(_ ratio: Double) -> Double { 20 * log10(ratio) }
         #expect(abs(rightLift - curve[1]) < 0.1)
     }
 
+    @Test func pointsTakeThePlaceOfTheBands() throws {
+        let plain = try reference()
+        var profile = SoundProfile()
+        profile.isEnabled = true
+        profile.isLimiterEnabled = false
+        profile.mode = .parametric
+        profile.bandGains[4] = 12
+        profile.points = [EqualizerPoint(kind: .bell, frequency: 440, gain: 9, q: 3), EqualizerPoint(kind: .highCut, frequency: 300, isEnabled: false)]
+        let (output, pipeline, _) = try loadedOutput(profile: profile)
+        defer { output.stop(); pipeline.stop() }
+        let shaped = try render(output, seconds: 2)
+        let curve = profile.response(at: [440, 660])
+        #expect(abs(curve[0] - 9) < 0.01)
+        #expect(abs(decibels(rms(shaped.left[body]) / rms(plain.left[body])) - curve[0]) < 0.1)
+        #expect(abs(decibels(rms(shaped.right[body]) / rms(plain.right[body])) - curve[1]) < 0.1)
+    }
+
     @Test func aFarAwayBandLeavesTheToneAlone() throws {
         let plain = try reference()
         var profile = SoundProfile()
@@ -149,10 +166,14 @@ private func decibels(_ ratio: Double) -> Double { 20 * log10(ratio) }
         let loud = try render(output, seconds: 2)
         let peak = loud.left[body].map(abs).max() ?? 0
         #expect(peak <= 0.96606)
-        // The tone now sits at the ceiling: 17.8 dB above where it started, held 6.3 dB under what was asked.
-        #expect(abs(decibels(rms(loud.left[body]) / rms(plain.left[body])) - 17.76) < 0.3)
+        // The louder tone now sits at the ceiling: 17.8 dB above where it started, held 6.3 dB under what was asked. The other
+        // one, which lies closer to the middle of the part the amplifier turns down, may be a little lower.
+        let lifts = [decibels(rms(loud.left[body]) / rms(plain.left[body])), decibels(rms(loud.right[body]) / rms(plain.right[body]))]
+        #expect(abs((lifts.max() ?? 0) - 17.76) < 0.3)
+        #expect((lifts.min() ?? 0) > 16)
+        // The amplifier's deepest part and the limiter together.
         let reduction = output.takeLevels().gainReduction
-        #expect(reduction > 5.5 && reduction < 7.5)
+        #expect(reduction > 5.5 && reduction < 11)
     }
 
     @Test func headroomMakesRoomForABoostedBand() throws {

@@ -43,7 +43,7 @@ private final class Listener: @unchecked Sendable {
             let right = UnsafeMutablePointer<Float>.allocate(capacity: frames)
             defer { left.deallocate(); right.deallocate() }
             while !box.state.withLock({ $0.stop }) {
-                let silent = pipeline.render(left: left, right: right, frames: UInt32(frames))
+                let silent = pipeline.render(left: left, right: right, frames: UInt32(frames), at: 0)
                 if !silent {
                     box.state.withLock {
                         $0.left.append(contentsOf: UnsafeBufferPointer(start: left, count: frames))

@@ -17,6 +17,13 @@ final class AudioCache: @unchecked Sendable {
     private let work = DispatchQueue(label: "boom.cache", qos: .utility)
     private let lock = NSLock()
     private var limit: Int64 = 2_000_000_000
+    private var listener: (@Sendable () -> Void)?
+
+    /// Told each time a song has been kept and the folder trimmed. Called on the cache's own queue.
+    var onStored: (@Sendable () -> Void)? {
+        get { lock.withLock { listener } }
+        set { lock.withLock { listener = newValue } }
+    }
 
     var limitBytes: Int64 {
         get { lock.withLock { limit } }
@@ -72,6 +79,7 @@ final class AudioCache: @unchecked Sendable {
                 try? self.files.removeItem(at: self.audioURL(videoId))
             }
             self.trim()
+            self.onStored?()
         }
     }
 
@@ -139,4 +147,11 @@ final class AudioCacheSettings: AudioCacheBackend {
     func usedBytes() async -> Int64 { await cache.usedBytes() }
     func songCount() async -> Int { await cache.songCount() }
     func clear() async { await cache.clear() }
+
+    var onChange: (@MainActor () -> Void)? {
+        didSet {
+            let onChange = onChange
+            cache.onStored = { Task { @MainActor in onChange?() } }
+        }
+    }
 }

@@ -17,6 +17,7 @@ public final class TrackBuffer: Sendable {
         /// The capture reached the end of the stream.
         var isSealed = false
         var statedDuration: TimeInterval?
+        var onArrival: (@Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
@@ -35,10 +36,24 @@ public final class TrackBuffer: Sendable {
 
     // MARK: Filling
 
+    /// Called, on whatever thread fills the buffer, each time more of the song or of its description is in.
+    func setArrivalHandler(_ handler: (@Sendable () -> Void)?) {
+        state.withLock { $0.onArrival = handler }
+    }
+
+    /// Changes what is held and then, outside the lock, says so.
+    private func fill(_ change: (inout sending State) -> Void) {
+        let onArrival = state.withLock { state in
+            change(&state)
+            return state.onArrival
+        }
+        onArrival?()
+    }
+
     /// Sets the stream's description. `duration` (seconds) is what the page says the song lasts; the stream's own
     /// header wins when it states one.
     public func setTrack(_ info: AudioTrackInfo, duration: TimeInterval? = nil) {
-        state.withLock { state in
+        fill { state in
             state.info = info
             if let packet = info.defaultPacketDuration, packet > 0 { state.packetDuration = packet }
             state.statedDuration = Self.plausible(info.duration) ?? Self.plausible(duration) ?? state.statedDuration
@@ -47,7 +62,7 @@ public final class TrackBuffer: Sendable {
     }
 
     public func setDuration(_ duration: TimeInterval) {
-        state.withLock { state in
+        fill { state in
             guard Self.plausible(state.info?.duration) == nil, let duration = Self.plausible(duration) else { return }
             state.statedDuration = duration
             Self.updateExpectedCount(&state)
@@ -57,7 +72,7 @@ public final class TrackBuffer: Sendable {
     /// Adds packets. Ones already held are skipped.
     public func append(_ packets: [AudioPacket]) {
         guard !packets.isEmpty else { return }
-        state.withLock { state in
+        fill { state in
             if state.packetDuration == 0, let first = packets.first(where: { $0.duration > 0 }) {
                 state.packetDuration = first.duration
                 Self.updateExpectedCount(&state)
@@ -79,7 +94,7 @@ public final class TrackBuffer: Sendable {
     /// The capture reached the end of the stream: the last packet held is the song's last. (Earlier stretches may
     /// still be missing if the capture jumped ahead.)
     public func seal() {
-        state.withLock { state in
+        fill { state in
             guard let last = state.covered.last else { return }
             state.isSealed = true
             state.expectedCount = last + 1

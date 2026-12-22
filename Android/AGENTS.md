@@ -66,7 +66,8 @@ The Android build goes to other people's phones; the iPhone build is its owner's
   in your own commands). Version 1.100, with the targets `aarch64-linux-android`, `armv7-linux-androideabi` and
   `x86_64-linux-android` installed.
 - The Android SDK is `~/Library/Android/sdk`: platform 36, build-tools 36.1.0, the NDK at
-  `ndk/28.2.13676358`, CMake 3.22.1 in `cmake/3.22.1/bin`. `local.properties` already points Gradle at the SDK.
+  `ndk/28.2.13676358`, CMake 3.22.1 in `cmake/3.22.1/bin`. `local.properties` already points Gradle at the SDK. The core's
+  tests on the Mac (`cargo test` in `core/`) take the `cmake` on the PATH: `brew install cmake`.
 - Java 21: `export JAVA_HOME=$(/usr/libexec/java_home)`. Gradle 8.14.3 through `./gradlew` in `Android/`; the Android
   Gradle Plugin is 8.13.0, Kotlin 2.2.0. `gradle.properties` caps Gradle's memory; do not raise it.
 - Builds: one Gradle build or one cargo build at a time per worker, never `--parallel`. Never run `./gradlew --stop`

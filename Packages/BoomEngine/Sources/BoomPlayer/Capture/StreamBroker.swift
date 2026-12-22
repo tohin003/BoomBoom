@@ -202,7 +202,7 @@ final class StreamBroker {
     private var timer: Task<Void, Never>?
     private var didWarmUp = false
     private static let songsKeptInMemory = 9
-    private static let lastSongKey = "capture.lastVideoId"
+    static let lastSongKey = "capture.lastVideoId"
     private static let bestBitrateKey = "capture.bestBitrate"
 
     /// The highest bitrate this account has been given so far, in bits per second (0: not known yet). A Premium

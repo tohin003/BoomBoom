@@ -13,6 +13,8 @@ final class SystemAudio {
     var onInterruption: ((_ began: Bool, _ shouldResume: Bool) -> Void)?
     /// The headphones or speaker that were playing went away.
     var onOutputLost: (() -> Void)?
+    /// The sound goes to another device now.
+    var onOutputChanged: ((SoundOutput?) -> Void)?
 
     private var observers: [NSObjectProtocol] = []
     private var isConfigured = false
@@ -51,6 +53,7 @@ final class SystemAudio {
             MainActor.assumeIsolated {
                 BoomTrace.note("audio route changed, reason \(reason?.rawValue ?? 0)")
                 if reason == .oldDeviceUnavailable { self?.onOutputLost?() }
+                self?.onOutputChanged?(self?.output)
             }
         })
         observers.append(center.addObserver(
@@ -61,6 +64,27 @@ final class SystemAudio {
                 self?.activate()
             }
         })
+        #elseif os(macOS)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.onOutputChanged?(self?.output) }
+        }
+        #endif
+    }
+
+    /// The device the sound is going to. Nil where the system does not say.
+    var output: SoundOutput? {
+        #if os(iOS)
+        return AVAudioSession.sharedInstance().currentRoute.outputs.first.map { SoundOutput(id: $0.uid, name: $0.portName) }
+        #elseif os(macOS)
+        guard let device = Self.defaultOutputDevice, let id = Self.text(kAudioDevicePropertyDeviceUID, of: device),
+              let name = Self.text(kAudioObjectPropertyName, of: device)
+        else { return nil }
+        return SoundOutput(id: id, name: name)
+        #else
+        return nil
         #endif
     }
 
@@ -71,12 +95,9 @@ final class SystemAudio {
         guard let port = session.currentRoute.outputs.first else { return nil }
         return "\(port.portName) · \(String(format: "%g kHz", session.sampleRate / 1000))"
         #elseif os(macOS)
-        guard let device = Self.defaultOutputDevice,
-              let name = Self.property(kAudioObjectPropertyName, of: device, as: Unmanaged<CFString>?.none)??
-                .takeRetainedValue()
-        else { return nil }
+        guard let device = Self.defaultOutputDevice, let name = Self.text(kAudioObjectPropertyName, of: device) else { return nil }
         let rate = Self.property(kAudioDevicePropertyNominalSampleRate, of: device, as: Float64(0)) ?? 0
-        return "\(name as String) · \(String(format: "%g kHz", rate / 1000))"
+        return "\(name) · \(String(format: "%g kHz", rate / 1000))"
         #else
         return nil
         #endif
@@ -99,6 +120,10 @@ final class SystemAudio {
         let device = property(
             kAudioHardwarePropertyDefaultOutputDevice, of: AudioObjectID(kAudioObjectSystemObject), as: kAudioObjectUnknown)
         return device == kAudioObjectUnknown ? nil : device
+    }
+
+    private static func text(_ selector: AudioObjectPropertySelector, of object: AudioObjectID) -> String? {
+        property(selector, of: object, as: Unmanaged<CFString>?.none)??.takeRetainedValue() as String?
     }
 
     /// One of a CoreAudio object's global properties, read as the type of `initial`. Nil where the system does not say.

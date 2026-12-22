@@ -52,7 +52,7 @@ private final class TwoSongAPI: MusicAPI, @unchecked Sendable {
     @Test func downloadsAreFetchedKeptAndGiveWayToPlayback() async throws {
         guard isEnabled else { return }
         let suite = "boom.live.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = MemoryDefaults()
         let browser = HiddenBrowser(defaults: defaults)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 300), styleMask: [.borderless],
@@ -67,6 +67,8 @@ private final class TwoSongAPI: MusicAPI, @unchecked Sendable {
             browser: browser, cache: AudioCache(folder: folder.appending(path: "cache")), downloads: library, defaults: defaults)
         let engine = LiveEngine(broker: broker, system: SystemAudio(), rendersOffline: true)
         let store = DownloadStore(backend: engine, indexURL: library.indexURL, defaults: defaults)
+        // On a phone's hotspot downloads would wait for Wi-Fi.
+        store.isMobileDataAllowed = true
         let player = PlayerStore(api: TwoSongAPI(), engine: engine, defaults: defaults)
         player.isAutoplayEnabled = false
         defer {
@@ -116,7 +118,7 @@ private final class TwoSongAPI: MusicAPI, @unchecked Sendable {
     @Test func thePlayerPlaysSeeksAndRunsIntoTheNextSong() async throws {
         guard isEnabled else { return }
         let suite = "boom.live.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = MemoryDefaults()
         let browser = HiddenBrowser(defaults: defaults)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 300), styleMask: [.borderless],
@@ -198,7 +200,7 @@ private final class TwoSongAPI: MusicAPI, @unchecked Sendable {
         let environment = ProcessInfo.processInfo.environment
         let videoId = environment["BOOM_LIVE_SONG"] ?? "dQw4w9WgXcQ"
         let suite = "boom.live.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = MemoryDefaults()
         let folder = FileManager.default.temporaryDirectory.appending(path: suite)
 
         let browser = HiddenBrowser(defaults: defaults)

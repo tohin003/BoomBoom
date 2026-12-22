@@ -120,7 +120,7 @@ private final class AccountAPI: MusicAPI, @unchecked Sendable {
     private let api = AccountAPI()
 
     init() throws {
-        defaults = try #require(UserDefaults(suiteName: "boom.session.\(UUID().uuidString)"))
+        defaults = MemoryDefaults()
         api.backend = backend
     }
 

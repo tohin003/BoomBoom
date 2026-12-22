@@ -34,7 +34,7 @@ private func song(_ id: String, available: Bool = true) -> Song {
 @MainActor
 @Suite struct DownloadStoreTests {
     private func makeStore(_ backend: FakeDownloads, index: URL? = nil) -> DownloadStore {
-        DownloadStore(backend: backend, indexURL: index, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        DownloadStore(backend: backend, indexURL: index, defaults: MemoryDefaults())
     }
 
     @Test func aSongGoesFromWaitingToDownloaded() {

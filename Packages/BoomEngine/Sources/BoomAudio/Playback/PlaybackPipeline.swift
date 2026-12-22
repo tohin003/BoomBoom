@@ -106,12 +106,22 @@ public final class PlaybackPipeline: @unchecked Sendable {
         var held: TimeInterval = 0
     }
 
+    /// From which frame of which ring a song's audio lies, for telling what song a frame just heard was of.
+    private struct Join: Sendable {
+        var ring: UInt64
+        var frame: UInt64
+        var item: PipelineItem
+    }
+
     private let queue = DispatchQueue(label: "boom.pipeline", qos: .userInitiated)
     private let renderer: OpaquePointer
     private let timeline = Mutex(Timeline())
-    private var timer: DispatchSourceTimer?
+    /// The last few songs that went into a ring, oldest first.
+    private let joins = Mutex([Join]())
 
     // Everything below is touched on `queue` only.
+    /// Runs `tick()` every 20 ms. Nil while nothing can change: see `tick()`, which starts and stops it.
+    private var timer: DispatchSourceTimer?
     private var decks: [Deck] = []
     private var ring: OpaquePointer?
     /// What is coming out. Changed only in `setOutput(_:)`.
@@ -142,10 +152,62 @@ public final class PlaybackPipeline: @unchecked Sendable {
 
     // MARK: The render thread
 
-    /// Fills the hardware's buffers. Real-time safe. Returns true when it wrote only silence.
+    /// Fills the hardware's buffers, whose first frame reaches the device at `time` (seconds of the host clock).
+    /// Real-time safe. Returns true when it wrote only silence.
     @inline(__always)
-    public func render(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: UInt32) -> Bool {
-        boom_renderer_render(renderer, left, right, frames)
+    public func render(
+        left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: UInt32, at time: TimeInterval
+    ) -> Bool {
+        boom_renderer_render_at(renderer, left, right, frames, time)
+    }
+
+    // MARK: Listening ahead (one thread, `SoundAhead`'s)
+
+    /// What the render thread took since the last call, and when each stretch reaches the device.
+    func takeMarks(_ body: (BoomMark) -> Void) {
+        withUnsafeTemporaryAllocation(of: BoomMark.self, capacity: 256) { marks in
+            guard let base = marks.baseAddress else { return }
+            while true {
+                let count = Int(boom_renderer_take_marks(renderer, base, UInt32(marks.count)))
+                marks[..<count].forEach(body)
+                if count < marks.count { return }
+            }
+        }
+    }
+
+    /// True while audio is meant to be coming out: what follows the last mark is the next frames of the same ring.
+    var isSounding: Bool { boom_renderer_is_playing(renderer) }
+
+    /// The ring that is playing now, and its frames that are decoded and not yet taken by the render thread. Nil
+    /// between a jump and the first audio at the new place.
+    var decoded: (ring: UInt64, frames: Range<UInt64>)? {
+        timeline.withLock { timeline in
+            guard let ring = timeline.ring?.raw else { return nil }
+            let read = boom_ring_frames_read(ring)
+            return (boom_ring_id(ring), read..<max(read, boom_ring_frames_written(ring)))
+        }
+    }
+
+    /// Copies decoded frames of ring `id` that the render thread has not taken yet. False when it has, or when another
+    /// ring is playing by now.
+    func peek(
+        ring id: UInt64, from frame: UInt64, frames: Int, left: UnsafeMutablePointer<Float>,
+        right: UnsafeMutablePointer<Float>
+    ) -> Bool {
+        // A ring is freed a second after it left the timeline, so inside the lock it is there.
+        timeline.withLock { timeline in
+            guard let ring = timeline.ring?.raw, boom_ring_id(ring) == id else { return false }
+            return withUnsafeTemporaryAllocation(of: UnsafeMutablePointer<Float>.self, capacity: 2) { planes in
+                planes[0] = left
+                planes[1] = right
+                return boom_ring_peek(ring, frame, planes.baseAddress!, UInt32(frames))
+            }
+        }
+    }
+
+    /// The song that a frame of a ring belongs to.
+    func song(ring: UInt64, frame: UInt64) -> PipelineItem? {
+        joins.withLock { $0.last { $0.ring == ring && $0.frame <= frame }?.item }
     }
 
     // MARK: Control (any thread)
@@ -160,9 +222,8 @@ public final class PlaybackPipeline: @unchecked Sendable {
         let start = max(0, seconds)
         timeline.withLock { $0 = Timeline(ring: nil, itemID: item.id, startOffset: 0, ringStart: 0, held: start) }
         queue.async {
-            self.decks = [Deck(item: item, startAt: 0)]
+            self.decks = [self.deck(for: item)]
             self.rebuild(at: max(0, seconds), then: autoplay ? .waiting : .held)
-            self.startTimer()
         }
     }
 
@@ -173,13 +234,14 @@ public final class PlaybackPipeline: @unchecked Sendable {
             if self.decks.count > 1, self.decks[1].item.id == item?.id, self.decks.count == 2 { return }
             // Some of the old follower may already be queued in the ring behind the current song.
             let alreadyQueued = self.decks.dropFirst().contains { $0.framesWritten > 0 }
-            self.decks = [current] + (item.map { [Deck(item: $0, startAt: 0)] } ?? [])
+            self.decks = [current] + (item.map { [self.deck(for: $0)] } ?? [])
             if alreadyQueued {
                 self.rebuild(at: self.currentSeconds(), then: self.output == .held ? .held : .waiting)
             } else if let ring = self.ring, item != nil, self.output != .ended {
                 // Reopen a ring that was closed because nothing followed.
                 boom_ring_set_finished(ring, false)
             }
+            self.startTimer()
         }
     }
 
@@ -218,11 +280,11 @@ public final class PlaybackPipeline: @unchecked Sendable {
         queue.async {
             self.setOutput(.held)
             self.decks = []
-            self.timer?.cancel()
-            self.timer = nil
+            self.stopTimer()
             self.retire(boom_renderer_swap_ring(self.renderer, nil))
             self.ring = nil
             self.timeline.withLock { $0 = Timeline() }
+            self.joins.withLock { $0 = [] }
         }
     }
 
@@ -240,7 +302,8 @@ public final class PlaybackPipeline: @unchecked Sendable {
             var item = old.item
             item.gain = gain
             let needsRebuild = old.framesWritten > 0
-            self.decks[index] = Deck(item: item, startAt: 0)
+            self.decks[index] = self.deck(for: item)
+            self.startTimer()
             if needsRebuild {
                 self.rebuild(
                     at: self.currentSeconds(),
@@ -270,6 +333,23 @@ public final class PlaybackPipeline: @unchecked Sendable {
 
     private func currentSeconds() -> TimeInterval {
         position
+    }
+
+    /// A deck for a song, whose audio wakes the timer as it arrives.
+    private func deck(for item: PipelineItem) -> Deck {
+        item.buffer.setArrivalHandler { [weak self] in
+            guard let self else { return }
+            self.queue.async { if !self.decks.isEmpty { self.startTimer() } }
+        }
+        return Deck(item: item, startAt: 0)
+    }
+
+    /// True while nothing wakes the processor.
+    var isAsleep: Bool { queue.sync { timer == nil } }
+
+    private func stopTimer() {
+        timer?.cancel()
+        timer = nil
     }
 
     private func startTimer() {
@@ -322,7 +402,15 @@ public final class PlaybackPipeline: @unchecked Sendable {
 
     private func tick() {
         guard let ring, !decks.isEmpty else { return }
-        decodeAhead(budget: 48_000)
+        let hasDecodedAll = decodeAhead(budget: 48_000)
+        // Asked before the place is read below: once the fade is over, that place stays.
+        let hasFadedOut = boom_renderer_is_idle(renderer)
+        defer {
+            // Silent and the ring as full as it gets: only a call from outside or more audio changes anything, and each
+            // of those starts the timer again.
+            let isResting = hasFadedOut && (output == .held || output == .ended)
+            if hasDecodedAll, isResting { stopTimer() } else { startTimer() }
+        }
 
         // Has the render thread crossed into the next song?
         let read = boom_ring_frames_read(ring)
@@ -380,25 +468,28 @@ public final class PlaybackPipeline: @unchecked Sendable {
     }
 
     /// Decodes into the ring until it is full, the audio in hand runs out, or `budget` frames were written.
-    private func decodeAhead(budget: Int) {
-        guard let ring else { return }
+    /// True when there is no more to do until audio arrives or is heard.
+    @discardableResult
+    private func decodeAhead(budget: Int) -> Bool {
+        guard let ring else { return true }
         var produced = 0
         while produced < budget {
             guard let deck = decks.first(where: { !$0.isFinished }) else {
                 if !boom_ring_is_finished(ring) { boom_ring_set_finished(ring, true) }
-                return
+                return true
             }
-            guard place(deck), let decoder = deck.decoder else { return }
+            // A deck that cannot be decoded at all is finished: the one after it is next.
+            guard place(deck), let decoder = deck.decoder else { return !deck.isFinished }
 
             let ratio = Self.sampleRate / decoder.outputFormat.sampleRate
             let framesPerPacket = Int((Double(decoder.framesPerPacket) * ratio).rounded(.up)) + 8
             let room = Int(boom_ring_available_write(ring))
             let count = min(12, (room - framesPerPacket) / framesPerPacket)
-            guard count >= 1 else { return }
+            guard count >= 1 else { return true }
 
             let packets = deck.item.buffer.packets(from: deck.nextPacket, limit: count)
             if packets.isEmpty {
-                guard deck.item.buffer.hasReachedEnd(at: deck.nextPacket) else { return }
+                guard deck.item.buffer.hasReachedEnd(at: deck.nextPacket) else { return true }
                 deck.stage = .finished
                 continue
             }
@@ -410,9 +501,10 @@ public final class PlaybackPipeline: @unchecked Sendable {
             } catch {
                 deck.stage = .finished
                 emit(.failed(deck.item.id, "This song's audio couldn't be decoded."))
-                return
+                return false
             }
         }
+        return false
     }
 
     /// Gets an unplaced deck ready to decode from its start position. That needs the stream's header (to make the
@@ -505,7 +597,11 @@ public final class PlaybackPipeline: @unchecked Sendable {
             vDSP_vsmul(left, 1, &gain, left, 1, vDSP_Length(frames))
             if right != left { vDSP_vsmul(right, 1, &gain, right, 1, vDSP_Length(frames)) }
         }
-        if deck.framesWritten == 0 { deck.ringStart = boom_ring_frames_written(ring) }
+        if deck.framesWritten == 0 {
+            deck.ringStart = boom_ring_frames_written(ring)
+            let join = Join(ring: boom_ring_id(ring), frame: deck.ringStart, item: deck.item)
+            joins.withLock { $0 = $0.suffix(7) + [join] }
+        }
         var planes: [UnsafePointer<Float>?] = [UnsafePointer(left), UnsafePointer(right)]
         let written = planes.withUnsafeMutableBufferPointer { pointer -> UInt32 in
             pointer.baseAddress.map { base in

@@ -1,7 +1,7 @@
 // BoomBoom's script inside the hidden YouTube Music tab. It runs at document start, in the page's own world, and:
 //   1. removes the ad instructions from the player's answers, so no ad is ever fetched or played;
 //   2. keeps the page silent (the app plays the audio itself);
-//   3. narrows the formats to the best audio (never a low-bitrate fallback) and the smallest picture, or, when the
+//   3. narrows the formats to the best audio (never a low-bitrate fallback) and the smallest picture or none, or, when the
 //      app asks for a song's picture (the Mac's video mode), one H.264 picture of a size the app names;
 //   4. copies the audio (and that picture) the player appends to the browser's media pipeline to the app, for the
 //      song the app asked for;
@@ -18,6 +18,7 @@
   const num = (x) => (typeof x === 'number' && isFinite(x) ? x : null);
   const report = (where, error) => post({ t: 'error', where, message: String(error && error.message || error).slice(0, 300) });
   const base64 = (bytes) => {
+    if (bytes.toBase64) return bytes.toBase64();
     let text = '';
     const step = 0x8000;
     for (let i = 0; i < bytes.length; i += step) text += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
@@ -38,30 +39,33 @@
   // Audio appended before the app claimed the song is held here, up to this many bytes.
   const HELD_LIMIT = 4 * 1024 * 1024;
 
+  // What the app has set: see `boom.setVideo` and `boom.setShelves`.
+  const settings = { video: 'lowest', shelves: true };
+
   // ---- 1. Ads --------------------------------------------------------------------------------------------------
   const AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
+  const MENTIONS_ADS = new RegExp('"(' + AD_KEYS.join('|') + ')"');
   const nativeParse = JSON.parse;
+  /// Takes the ad instructions out of an answer, however deep they sit in it.
   function pruneAds(value) {
-    if (!value || typeof value !== 'object') return value;
-    const strip = (object) => {
-      if (!object || typeof object !== 'object') return;
+    const rest = [value];
+    while (rest.length) {
+      const object = rest.pop();
+      if (!object || typeof object !== 'object') continue;
       for (const key of AD_KEYS) if (key in object) delete object[key];
-    };
-    strip(value);
-    strip(value.playerResponse);
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        if (item && typeof item === 'object') { strip(item); strip(item.playerResponse); }
-      }
+      for (const item of Object.values(object)) if (item && typeof item === 'object') rest.push(item);
     }
     return value;
   }
+  // Everything the page parses comes through here; only a text that names an ad instruction is gone through.
   JSON.parse = new Proxy(nativeParse, {
-    apply(target, self, args) { return pruneAds(Reflect.apply(target, self, args)); },
+    apply(target, self, args) {
+      const value = Reflect.apply(target, self, args);
+      if (MENTIONS_ADS.test(String(args[0]))) pruneAds(value);
+      return settings.shelves ? value : emptyShelves(value);
+    },
   });
-  Response.prototype.json = new Proxy(Response.prototype.json, {
-    apply(target, self, args) { return Reflect.apply(target, self, args).then(pruneAds); },
-  });
+  Response.prototype.json = function () { return this.text().then((text) => JSON.parse(text)); };
   let initialPlayerResponse;
   try {
     Object.defineProperty(window, 'ytInitialPlayerResponse', {
@@ -71,12 +75,27 @@
     });
   } catch (error) { report('initial response trap', error); }
 
+  // ---- What nobody sees -----------------------------------------------------------------------------------------
+  /// Leaves the shelves out of a page of the site (its start page above all), for an app that shows its own: they
+  /// are most of the elements the page would build. The rest of the page, and its player, are as ever.
+  function emptyShelves(value) {
+    const browse = value && value.contents && value.contents.singleColumnBrowseResultsRenderer;
+    for (const tab of (browse && browse.tabs) || []) {
+      const list = tab.tabRenderer && tab.tabRenderer.content && tab.tabRenderer.content.sectionListRenderer;
+      if (!list) continue;
+      list.contents = [];
+      delete list.header;
+      // Without this the page would ask for more shelves to fill the empty space.
+      delete list.continuations;
+    }
+    return value;
+  }
+
   // ---- Formats: always the best audio, never more video than needed ----------------------------------------------
   // The player chooses among the formats its answer lists, and on its own it may drop to a low-bitrate audio format
   // (a slow moment on the network, a small picture). The app plays what is captured, so the choice is made here:
   // the answer is cut down to the single best stereo audio format (256 kbps with Premium, otherwise about 130-150
   // kbps Opus) and the smallest picture the browser can decode.
-  const settings = { video: 'lowest' };
   const AUDIO_RANK = { AUDIO_QUALITY_ULTRALOW: 0, AUDIO_QUALITY_LOW: 1, AUDIO_QUALITY_MEDIUM: 2, AUDIO_QUALITY_HIGH: 3 };
   const typeSupport = (window.ManagedMediaSource || window.MediaSource || {}).isTypeSupported;
   const canDecode = (mime) => {
@@ -141,6 +160,9 @@
       }
     }
     streaming.adaptiveFormats = kept.concat([best]);
+    // The whole video in one plain file: the app cannot take its audio, and a player that is not let play (a page
+    // opened with no song asked for) would load all of it.
+    delete streaming.formats;
     return { itag: best.itag, mime: String(best.mimeType), bitrate: best.bitrate || 0, quality: best.audioQuality || null, video: kept.length ? kept[0].itag : null, picture };
   }
 
@@ -404,6 +426,7 @@
     }
     const element = player();
     if (!element) return 'no-player';
+    announce(element);
     element.loadVideoById(videoId);
     return 'ok';
   };
@@ -480,6 +503,9 @@
 
   /// 'lowest' (the smallest picture), 'none' (audio only) or 'all' (the player's own choice).
   boom.setVideo = function (mode) { settings.video = mode; return settings.video; };
+
+  /// false: the page's own shelves are left out (see `emptyShelves`). To be set before the page's scripts run.
+  boom.setShelves = function (shown) { settings.shelves = shown; };
 
   /// What the app needs to talk to YouTube Music's data API as this page does.
   boom.session = function () {
@@ -568,13 +594,20 @@
     } catch (error) { out.player = 'threw ' + error; }
     return out;
   };
-  const watch = setInterval(() => {
-    const element = player();
-    if (!element || announced === element) return;
+  function announce(element) {
+    if (announced === element) return;
     announced = element;
     try { element.addEventListener('onError', '__boomPlayerError'); } catch (error) { /* older players */ }
     post({ t: 'ready', href: location.href });
-  }, 150);
+  }
+  // Looked for until it is there: a song may be waiting for it. Should the page ever make another one, the next song
+  // asked for finds it.
+  const watch = setInterval(() => {
+    const element = player();
+    if (!element) return;
+    clearInterval(watch);
+    announce(element);
+  }, 50);
   window.addEventListener('pagehide', () => clearInterval(watch));
 
   post({ t: 'hello', href: location.href, mediaSource: typeof window.ManagedMediaSource !== 'undefined' ? 'managed' : typeof window.MediaSource });

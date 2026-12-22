@@ -27,10 +27,13 @@ public final class BoomRuntime {
         cache = AudioCache()
         downloads = DownloadLibrary()
         broker = StreamBroker(browser: browser, cache: cache, downloads: downloads)
-        engine = LiveEngine(broker: broker, system: SystemAudio())
+        let system = SystemAudio()
+        engine = LiveEngine(broker: broker, system: system)
 
         let player = PlayerStore(api: api, engine: engine)
         let equalizer = EqualizerStore()
+        equalizer.outputChanged(to: system.output)
+        system.onOutputChanged = { [weak equalizer] in equalizer?.outputChanged(to: $0) }
         equalizer.attach(engine)
         let downloadStore = DownloadStore(backend: engine, indexURL: downloads.indexURL)
         services = AppServices(

@@ -86,8 +86,15 @@ public final class HiddenBrowser: NSObject, SessionBackend {
     private let defaults: UserDefaults
     /// The profiles' data stores, made when first needed. The sign-in sheet and the tab use the same object.
     private var stores: [String: WKWebsiteDataStore] = [:]
-    /// The ad rules, compiled once and given to every web view.
-    private var adRules: WKContentRuleList?
+    /// The rules on what the tab may fetch (see `prepareRules()`).
+    private enum Rules {
+        /// WebKit is still compiling them. No page is loaded before they are in force: `page` is the one that waits.
+        case compiling(page: URL?)
+        /// In force in the tab, and given to every web view made from now on.
+        case ready([WKContentRuleList])
+    }
+
+    private var rules = Rules.compiling(page: nil)
     private var hasStarted = false
     /// While the tab is failed: the wait before it is loaded again by itself, and how many times that was tried.
     private var retry: Task<Void, Never>?
@@ -137,6 +144,7 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         stores[active] = store
         saveProfiles()
         wire(webView)
+        prepareRules()
         Task {
             await refreshCookies()
             if sweepsForgottenStores { await deleteForgottenStores() }
@@ -154,13 +162,34 @@ public final class HiddenBrowser: NSObject, SessionBackend {
 
     public func reload() {
         move(to: .loading)
-        webView.load(URLRequest(url: Self.home))
+        load(startPage)
     }
 
-    /// Opens a page of the site in the tab (a song's own page, when the player is not there yet).
+    /// Opens a page of the site in the tab: a song's own page, when the player is not there yet or brought nothing.
     func open(_ url: URL) {
         move(to: .switchingPage)
-        webView.load(URLRequest(url: url))
+        load(url)
+    }
+
+    private var startPage: URL {
+        Self.startPage(isSignedIn: isSignedIn, lastSong: defaults.string(forKey: StreamBroker.lastSongKey))
+    }
+
+    /// The page a load starts on. The site's home page has no player for a signed-in account, and a song would wait
+    /// for a second page: such an account starts on the page of the song played last, the one `StreamBroker` opens
+    /// for a player anyway (nothing plays there by itself: the script refuses that while no song is asked for).
+    static func startPage(isSignedIn: Bool, lastSong: String?) -> URL {
+        guard isSignedIn, let lastSong, let page = URL(string: "https://music.youtube.com/watch?v=\(lastSong)")
+        else { return home }
+        return page
+    }
+
+    /// Every page the tab loads goes through here, so that none is asked for before the rules are in force.
+    private func load(_ url: URL) {
+        switch rules {
+        case .compiling: rules = .compiling(page: url)
+        case .ready: webView.load(URLRequest(url: url))
+        }
     }
 
     #if os(macOS)
@@ -406,7 +435,7 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         // A profile whose Google session ended while it was active holds nothing worth keeping.
         if previous != Self.defaultProfileID, !isSignedIn(profile: previous) { forget(previous) }
         move(to: .loading, always: true)
-        if hasStarted { webView.load(URLRequest(url: Self.home)) }
+        if hasStarted { load(startPage) }
         if wasHeld { setHeldAwake(true) }
         Task { await refreshCookies() }
     }
@@ -522,11 +551,7 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         configuration.allowsPictureInPictureMediaPlayback = false
         #endif
         tune(configuration.preferences)
-        if let url = Bundle.module.url(forResource: "boom-tap", withExtension: "js"),
-           let source = try? String(contentsOf: url, encoding: .utf8) {
-            configuration.userContentController.addUserScript(WKUserScript(
-                source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
-        }
+        install(on: configuration.userContentController)
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 260), configuration: configuration)
         view.customUserAgent = userAgent
         muteAudio(of: view)
@@ -537,13 +562,27 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         return view
     }
 
+    static var tapSource: String? {
+        Bundle.module.url(forResource: "boom-tap", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
+    /// Gives the pages loaded from now on the script. Nobody sees them, so the site's shelves are left out. The
+    /// smallest picture is fetched along: a player given audio alone may open nothing, and the song then waits 14 s.
+    private static func install(on controller: WKUserContentController) {
+        guard let tapSource else { return }
+        let settings = "\nif (window.__boom) { window.__boom.setShelves(false); }\n"
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(
+            source: tapSource + settings, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+    }
+
     /// Connects a new web view to this object: the script's messages, the navigation, the cookies, the ad rules.
     private func wire(_ view: WKWebView) {
         let controller = view.configuration.userContentController
         controller.add(MessageRelay(self), name: "boom")
         view.navigationDelegate = self
         view.configuration.websiteDataStore.httpCookieStore.add(self)
-        installAdRules(on: controller)
+        if case .ready(let lists) = rules { lists.forEach(controller.add) }
     }
 
     /// Takes a web view out of service for good: nothing of it reaches this object again, and its page stops.
@@ -619,28 +658,44 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         if let data = try? JSONEncoder().encode(snapshot) { defaults.set(data, forKey: snapshotKey(of: id)) }
     }
 
-    // MARK: Ads at the network level
+    // MARK: What the tab may fetch
 
-    /// Requests to ad and tracking hosts are refused outright. The ad *instructions* inside the player's answers are
-    /// removed by the script; this is the second line. No rule may match the media requests themselves
-    /// (`googlevideo.com/videoplayback`): one that refused requests marked `ctier=A` refused every stream of a
-    /// Premium account.
-    private func installAdRules(on controller: WKUserContentController) {
-        if let adRules {
-            controller.add(adRules)
-            return
-        }
-        guard let url = Bundle.module.url(forResource: "ad-rules", withExtension: "json"),
-              let rules = try? String(contentsOf: url, encoding: .utf8) else { return }
-        WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "boom-ad-rules-1", encodedContentRuleList: rules
-        ) { [weak self] list, _ in
-            guard let list else { return }
-            Task { @MainActor in
-                self?.adRules = list
-                controller.add(list)
+    /// Two lists refuse requests before they leave the device. `ad-rules.json`: ad and tracking hosts, the second
+    /// line behind the script, which removes the ad *instructions* from the player's answers. `tab-rules.json`: what
+    /// the site fetches only to be looked at, as nobody sees this page. No rule may match the media requests
+    /// themselves (`googlevideo.com/videoplayback`): one that refused requests marked `ctier=A` refused every stream
+    /// of a Premium account. They are compiled at every launch, so a new version of the app never runs on old ones.
+    private func prepareRules() {
+        Task {
+            var lists: [WKContentRuleList] = []
+            for name in Self.ruleFiles {
+                do {
+                    if let list = try await Self.compileRules(name) { lists.append(list) }
+                } catch {
+                    BoomTrace.note("the rules in \(name) could not be compiled: \(error.localizedDescription)")
+                }
             }
+            guard case .compiling(let page) = rules else { return }
+            lists.forEach(webView.configuration.userContentController.add)
+            rules = .ready(lists)
+            BoomTrace.note("tab rules in force: \(lists.count) of \(Self.ruleFiles.count)")
+            if let page { load(page) }
         }
+    }
+
+    static let ruleFiles = ["ad-rules", "tab-rules"]
+
+    static func rulesURL(_ name: String) -> URL? { Bundle.module.url(forResource: name, withExtension: "json") }
+
+    var areRulesInForce: Bool {
+        if case .ready = rules { return true }
+        return false
+    }
+
+    static func compileRules(_ name: String) async throws -> WKContentRuleList? {
+        guard let url = rulesURL(name) else { return nil }
+        return try await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "boom-\(name)", encodedContentRuleList: String(contentsOf: url, encoding: .utf8))
     }
 
     // MARK: WebKit switches without a public name
@@ -651,6 +706,10 @@ public final class HiddenBrowser: NSObject, SessionBackend {
         setFeature("HiddenPageDOMTimerThrottlingAutoIncreases", false, on: preferences)
         setFeature("DOMTimersThrottlingEnabled", false, on: preferences)
         setFeature("HiddenPageCSSAnimationSuspensionEnabled", true, on: preferences)
+        // The page a song's own page replaces is let go at once: nobody goes back to it.
+        setFeature("UsesBackForwardCache", false, on: preferences)
+        // The site's service worker keeps the site for later visits; a web view on the iPhone has none either.
+        setFeature("ServiceWorkersEnabled", false, on: preferences)
         #if os(macOS)
         // On the Mac the page's process is slowed down, then suspended, while its view is not on screen: with the
         // app's windows closed or hidden, and the page muted, it would look idle. It is the one fetching the music.

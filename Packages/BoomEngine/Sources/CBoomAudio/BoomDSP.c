@@ -1,5 +1,8 @@
 #include "BoomDSP.h"
+#include "BoomAmplifier.h"
+#include "BoomEqualizer.h"
 #include "BoomHRIR.h"
+#include "BoomLoudness.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -11,7 +14,7 @@
 #define FILTERS (BOOM_DSP_BANDS + 2)   // the ten bands, then the bass shelf, then the treble shelf
 #define BASS BOOM_DSP_BANDS
 #define TREBLE (BOOM_DSP_BANDS + 1)
-#define SUB 32                         // frames between steps of a gliding setting
+#define SUB BOOM_EQUALIZER_STEP         // 32: frames between steps of a gliding setting
 #define FFT_SIZE 4096
 #define ANALYSIS_RING 8192             // a power of two, at least FFT_SIZE
 
@@ -26,6 +29,8 @@ static const double kTrebleFrequency = 10000;
 
 /// The limiter never lets a sample past this: 0.3 dB under full scale.
 static const double kCeiling = 0.9660508789898133;
+/// The full processor's is 0.44 dB under: its sound is denser, and the height between samples is only known to about a tenth.
+static const double kFullCeiling = 0.9506047936562816;
 /// How far ahead the limiter looks, which is also how long it takes to turn down: no peak arrives unannounced.
 static const double kLookAheadSeconds = 0.005;
 /// After a peak the level stays down this long before it starts back: long enough to span a low bass note's
@@ -136,30 +141,13 @@ static double gain_at(const Coef *c, double frequency, double sampleRate) {
     return 10 * log10(numerator / denominator);
 }
 
-/// Works out each band filter's own gain so that the ten together give exactly `wanted[i]` at band i's centre.
-/// A band's filter also lifts its neighbours a little; left alone, ten sliders at +6 would give nearly +9.
-static void solve_bands(const float *wanted, double sampleRate, double *filterDb) {
-    bool flat = true;
+/// What ten band filters with these gains come to at the ten centres.
+static void respond(const double *filterDb, double sampleRate, double *atCentres) {
+    Coef coefs[BOOM_DSP_BANDS];
+    for (int j = 0; j < BOOM_DSP_BANDS; j++) design_peaking(kBandFrequency[j], kBandOctaves, filterDb[j], sampleRate, &coefs[j]);
     for (int i = 0; i < BOOM_DSP_BANDS; i++) {
-        filterDb[i] = wanted[i];
-        if (wanted[i] != 0) flat = false;
-    }
-    if (flat) return;
-    for (int pass = 0; pass < 48; pass++) {
-        Coef coefs[BOOM_DSP_BANDS];
-        for (int j = 0; j < BOOM_DSP_BANDS; j++) design_peaking(kBandFrequency[j], kBandOctaves, filterDb[j], sampleRate, &coefs[j]);
-        double worst = 0;
-        double next[BOOM_DSP_BANDS];
-        for (int i = 0; i < BOOM_DSP_BANDS; i++) {
-            double response = 0;
-            for (int j = 0; j < BOOM_DSP_BANDS; j++) response += gain_at(&coefs[j], kBandFrequency[i], sampleRate);
-            double error = wanted[i] - response;
-            if (fabs(error) > worst) worst = fabs(error);
-            double value = filterDb[i] + 0.7 * error;
-            next[i] = value > 36 ? 36 : (value < -36 ? -36 : value);
-        }
-        if (worst < 0.002) break;
-        memcpy(filterDb, next, sizeof next);
+        atCentres[i] = 0;
+        for (int j = 0; j < BOOM_DSP_BANDS; j++) atCentres[i] += gain_at(&coefs[j], kBandFrequency[i], sampleRate);
     }
 }
 
@@ -171,7 +159,7 @@ static double clampd(double value, double low, double high) {
 static void filter_gains(const BoomSoundParams *params, double sampleRate, double *filterDb) {
     memset(filterDb, 0, sizeof(double) * FILTERS);
     if (!params->enabled) return;
-    solve_bands(params->band_gain_db, sampleRate, filterDb);
+    boom_solve_bands(params->band_gain_db, sampleRate, respond, filterDb);
     filterDb[BASS] = params->bass_db;
     filterDb[TREBLE] = params->treble_db;
 }
@@ -209,24 +197,40 @@ double boom_dsp_band_frequency(uint32_t band) {
 
 // ---- The processor ---------------------------------------------------------------------------------------------
 
+/// What the control thread asks for.
+typedef struct {
+    double filterDb[FILTERS];          // the filters of the plain processor...
+    BoomFilterPlan plan;               // ...and of the full one
+    double gain, boost, left, right, width, bass, air, feed, spatial;
+    bool isOn, limiter;
+    BoomAmplifierMode amplifier;       // the full processor's
+    double favourDb[BOOM_AMPLIFIER_PARTS];
+    bool full;
+} Wanted;
+
+#define FRESH 4u                       // marks a letter nobody has read yet
+
 struct BoomDSP {
     double sampleRate;
 
-    // What the control thread asked for. Each value is its own atom; `version` says that something changed.
-    _Atomic double wantedFilterDb[FILTERS];
-    _Atomic double wantedGain;
-    _Atomic double wantedLeft, wantedRight, wantedWidth;
-    _Atomic double wantedBass, wantedAir, wantedFeed, wantedSpatial;
+    // The stages only the full processor has (all three or none).
+    BoomEqualizer *equalizer;
+    BoomAmplifier *amplifier;
+    BoomLoudnessMeter *loudness;
+
+    // The way from the control thread to the audio thread: the writer fills its own letter and swaps it for the one
+    // in the middle, the reader swaps its own for that. Nobody waits, and a letter is always read whole.
+    Wanted letters[3];
+    uint32_t writing, reading;         // whose letter is whose; the middle one says whether it is fresh
+    _Atomic uint32_t middle;
+    BoomFilterPlan plan;               // the control thread's: the plan sent last
     _Atomic float headTurn;            // radians to the right
-    _Atomic int wantedLimiter;
-    _Atomic uint32_t version;
 
     // The audio thread's side: where each setting is now and where it is going.
-    uint32_t seenVersion;
     double targetFilterDb[FILTERS], filterDb[FILTERS];
     Coef coefs[FILTERS];
     State states[FILTERS][2];
-    double targetGain, gain;
+    double targetGain, gain, targetBoost, boost;   // the boost alone is known for the loudness reading; `gain` has it in
     double targetLeft, left, targetRight, right, targetWidth, width;
     double targetBass, bass, targetAir, air, targetFeed, feed;
 
@@ -255,7 +259,10 @@ struct BoomDSP {
     uint32_t peakAt;
     int peakWatch;
     double peakWeights[PEAK_POINTS][PEAK_TAPS];
-    bool limiterEngaged;
+    bool isOn, limiterEngaged;
+    BoomAmplifierMode amplifierMode;
+    bool full;
+    double ceiling;
     bool gliding;
     bool started;   // the audio thread has run at least once
     double glide;   // the share of the remaining way a setting goes per SUB frames
@@ -313,11 +320,12 @@ static uint32_t power_of_two_above(uint32_t value) {
     return result;
 }
 
-BoomDSP *boom_dsp_create(double sampleRate) {
+static BoomDSP *create(double sampleRate, bool isFull) {
     if (!(sampleRate >= 8000)) return NULL;
     BoomDSP *d = calloc(1, sizeof(BoomDSP));
     if (!d) return NULL;
     d->sampleRate = sampleRate;
+    d->ceiling = isFull ? kFullCeiling : kCeiling;
     d->lookAhead = (uint32_t)lround(kLookAheadSeconds * sampleRate);
     if (d->lookAhead < 8) d->lookAhead = 8;
     d->window = d->lookAhead + (uint32_t)lround(kHoldSeconds * sampleRate);
@@ -333,6 +341,15 @@ BoomDSP *boom_dsp_create(double sampleRate) {
     if (!d->delayLeft || !d->delayRight || !d->queueValue || !d->queueFrame || !d->deficit) {
         boom_dsp_destroy(d);
         return NULL;
+    }
+    if (isFull) {
+        d->equalizer = boom_equalizer_create(sampleRate);
+        d->amplifier = boom_amplifier_create(sampleRate, kFullCeiling);
+        if (d->amplifier) d->loudness = boom_loudness_create(sampleRate, boom_dsp_latency(d));
+        if (!d->equalizer || !d->amplifier || !d->loudness) {
+            boom_dsp_destroy(d);
+            return NULL;
+        }
     }
     d->fastCoef = exp(-1 / (kFastReleaseSeconds * sampleRate));
     d->slowAttack = 1 - exp(-1 / (kSlowAttackSeconds * sampleRate));
@@ -385,13 +402,13 @@ BoomDSP *boom_dsp_create(double sampleRate) {
     }
 
     d->gain = d->targetGain = 1;
+    d->boost = d->targetBoost = 1;
     d->left = d->targetLeft = 1;
     d->right = d->targetRight = 1;
     d->width = d->targetWidth = 1;
-    atomic_store(&d->wantedGain, 1);
-    atomic_store(&d->wantedLeft, 1);
-    atomic_store(&d->wantedRight, 1);
-    atomic_store(&d->wantedWidth, 1);
+    d->writing = 0;
+    d->reading = 1;
+    atomic_store(&d->middle, 2);
 
     for (int i = 0; i < FFT_SIZE; i++) d->fftWindow[i] = (float)(0.5 - 0.5 * cos(2 * kPi * i / FFT_SIZE));
     for (int i = 0; i < FFT_SIZE / 2; i++) {
@@ -401,8 +418,14 @@ BoomDSP *boom_dsp_create(double sampleRate) {
     return d;
 }
 
+BoomDSP *boom_dsp_create(double sampleRate) { return create(sampleRate, false); }
+BoomDSP *boom_dsp_create_full(double sampleRate) { return create(sampleRate, true); }
+
 void boom_dsp_destroy(BoomDSP *d) {
     if (!d) return;
+    boom_equalizer_destroy(d->equalizer);
+    boom_amplifier_destroy(d->amplifier);
+    boom_loudness_destroy(d->loudness);
     free(d->delayLeft);
     free(d->delayRight);
     free(d->queueValue);
@@ -412,57 +435,109 @@ void boom_dsp_destroy(BoomDSP *d) {
 }
 
 uint32_t boom_dsp_latency(const BoomDSP *d) {
-    return d->lookAhead - 1 + PEAK_BACK;
+    return d->lookAhead - 1 + PEAK_BACK + (d->amplifier ? boom_amplifier_latency(d->amplifier) : 0);
+}
+
+/// Everything besides the filters, whose part in it `filtersAreFlat` tells.
+static void want_the_rest(Wanted *w, const BoomSoundParams *params, bool filtersAreFlat) {
+    double gainDb = 0, boostDb = 0;
+    w->left = w->right = w->width = 1;
+    w->bass = w->air = w->feed = w->spatial = 0;
+    w->isOn = params->enabled;
+    w->limiter = false;
+    if (params->enabled) {
+        w->bass = clampd(params->deep_bass, 0, 1);
+        w->air = clampd(params->air, 0, 1);
+        w->feed = clampd(params->crossfeed, 0, 1);
+        boostDb = params->boost_db;
+        gainDb = (double)params->preamp_db - fmax(0, (double)params->headroom_db) + (double)params->boost_db;
+        double balance = clampd(params->balance, -1, 1);
+        if (balance > 0) w->left = 1 - balance;
+        if (balance < 0) w->right = 1 + balance;
+        w->width = clampd(params->width, 0, 2);
+        w->spatial = clampd(params->spatial, 0, 1);
+        bool changesNothing = filtersAreFlat && gainDb == 0 && w->left == 1 && w->right == 1 && w->width == 1 && w->bass == 0
+            && w->air == 0 && w->feed == 0 && w->spatial == 0;
+        w->limiter = params->limiter && !changesNothing;
+    }
+    w->gain = gainDb == 0 ? 1 : exp(gainDb * kLn10Over20);
+    w->boost = boostDb == 0 ? 1 : exp(boostDb * kLn10Over20);
+}
+
+static void send(BoomDSP *d) {
+    d->writing = atomic_exchange_explicit(&d->middle, d->writing | FRESH, memory_order_acq_rel) & ~FRESH;
 }
 
 void boom_dsp_set_params(BoomDSP *d, const BoomSoundParams *params) {
-    double filterDb[FILTERS];
-    filter_gains(params, d->sampleRate, filterDb);
-    double gainDb = 0, left = 1, right = 1, width = 1, bass = 0, air = 0, feed = 0, spatial = 0;
-    int limiter = 0;
-    if (params->enabled) {
-        bass = clampd(params->deep_bass, 0, 1);
-        air = clampd(params->air, 0, 1);
-        feed = clampd(params->crossfeed, 0, 1);
-        gainDb = (double)params->preamp_db - fmax(0, (double)params->headroom_db) + (double)params->boost_db;
-        double balance = clampd(params->balance, -1, 1);
-        if (balance > 0) left = 1 - balance;
-        if (balance < 0) right = 1 + balance;
-        width = clampd(params->width, 0, 2);
-        spatial = clampd(params->spatial, 0, 1);
-        bool changesNothing = gainDb == 0 && left == 1 && right == 1 && width == 1 && bass == 0 && air == 0 && feed == 0
-            && spatial == 0;
-        for (int i = 0; i < FILTERS; i++) if (filterDb[i] != 0) changesNothing = false;
-        limiter = params->limiter && !changesNothing;
+    if (d->equalizer) {
+        BoomSound sound;
+        memset(&sound, 0, sizeof sound);
+        sound.params = *params;
+        boom_dsp_set_sound(d, &sound);
+        return;
     }
-    for (int i = 0; i < FILTERS; i++) atomic_store_explicit(&d->wantedFilterDb[i], filterDb[i], memory_order_relaxed);
-    atomic_store_explicit(&d->wantedGain, gainDb == 0 ? 1 : exp(gainDb * kLn10Over20), memory_order_relaxed);
-    atomic_store_explicit(&d->wantedLeft, left, memory_order_relaxed);
-    atomic_store_explicit(&d->wantedRight, right, memory_order_relaxed);
-    atomic_store_explicit(&d->wantedWidth, width, memory_order_relaxed);
-    atomic_store_explicit(&d->wantedBass, bass, memory_order_relaxed);
-    atomic_store_explicit(&d->wantedAir, air, memory_order_relaxed);
-    atomic_store_explicit(&d->wantedFeed, feed, memory_order_relaxed);
-    atomic_store_explicit(&d->wantedSpatial, spatial, memory_order_relaxed);
-    atomic_store_explicit(&d->wantedLimiter, limiter, memory_order_relaxed);
-    atomic_fetch_add_explicit(&d->version, 1, memory_order_release);
+    Wanted *w = &d->letters[d->writing];
+    filter_gains(params, d->sampleRate, w->filterDb);
+    bool isFlat = true;
+    for (int i = 0; i < FILTERS; i++) if (w->filterDb[i] != 0) isFlat = false;
+    want_the_rest(w, params, isFlat);
+    send(d);
+}
+
+static float sensible(float value, float low, float high, float otherwise) {
+    return isfinite(value) ? (float)clampd(value, low, high) : otherwise;
+}
+
+void boom_dsp_set_sound(BoomDSP *d, const BoomSound *sound) {
+    if (!d->equalizer) return;
+    BoomSoundParams params = sound->params;
+    params.preamp_db = sensible(params.preamp_db, -36, 36, 0);
+    params.headroom_db = sensible(params.headroom_db, 0, 300, 0);
+    params.boost_db = sensible(params.boost_db, -36, 36, 0);
+    params.balance = sensible(params.balance, -1, 1, 0);
+    params.width = sensible(params.width, 0, 2, 1);
+    params.deep_bass = sensible(params.deep_bass, 0, 1, 0);
+    params.air = sensible(params.air, 0, 1, 0);
+    params.crossfeed = sensible(params.crossfeed, 0, 1, 0);
+    params.spatial = sensible(params.spatial, 0, 1, 0);
+    Wanted *w = &d->letters[d->writing];
+    boom_equalizer_plan(sound, d->sampleRate, &d->plan, &w->plan);
+    d->plan = w->plan;
+    // The sound stays under the ceiling whatever the limiter's switch says; the switch chooses how.
+    const bool isSoft = params.enabled && !params.limiter;
+    params.limiter = true;
+    want_the_rest(w, &params, boom_equalizer_is_flat(&w->plan));
+    boom_amplifier_shares(sound, d->sampleRate, w->favourDb);
+    w->full = sound->full;
+    w->limiter |= w->full;
+    w->amplifier = !w->limiter ? BoomAmplifierOff : isSoft ? BoomAmplifierSoft
+        : params.enabled ? BoomAmplifierSmooth : BoomAmplifierAlone;
+    send(d);
 }
 
 /// Picks up what the control thread asked for.
 static void take_wanted(BoomDSP *d) {
-    uint32_t version = atomic_load_explicit(&d->version, memory_order_acquire);
-    if (version == d->seenVersion) return;
-    d->seenVersion = version;
-    for (int i = 0; i < FILTERS; i++) d->targetFilterDb[i] = atomic_load_explicit(&d->wantedFilterDb[i], memory_order_relaxed);
-    d->targetGain = atomic_load_explicit(&d->wantedGain, memory_order_relaxed);
-    d->targetLeft = atomic_load_explicit(&d->wantedLeft, memory_order_relaxed);
-    d->targetRight = atomic_load_explicit(&d->wantedRight, memory_order_relaxed);
-    d->targetWidth = atomic_load_explicit(&d->wantedWidth, memory_order_relaxed);
-    d->targetBass = atomic_load_explicit(&d->wantedBass, memory_order_relaxed);
-    d->targetAir = atomic_load_explicit(&d->wantedAir, memory_order_relaxed);
-    d->targetFeed = atomic_load_explicit(&d->wantedFeed, memory_order_relaxed);
-    d->targetSpatial = atomic_load_explicit(&d->wantedSpatial, memory_order_relaxed);
-    d->limiterEngaged = atomic_load_explicit(&d->wantedLimiter, memory_order_relaxed) != 0;
+    if (!(atomic_load_explicit(&d->middle, memory_order_relaxed) & FRESH)) return;
+    d->reading = atomic_exchange_explicit(&d->middle, d->reading, memory_order_acq_rel) & ~FRESH;
+    const Wanted *w = &d->letters[d->reading];
+    memcpy(d->targetFilterDb, w->filterDb, sizeof d->targetFilterDb);
+    if (d->equalizer) boom_equalizer_aim(d->equalizer, &w->plan, !d->started);
+    bool isOn = w->isOn || w->full;
+    if (d->loudness && isOn != d->isOn) boom_loudness_restart(d->loudness);
+    d->isOn = isOn;
+    if (d->amplifier) boom_amplifier_aim(d->amplifier, w->favourDb, !d->started);
+    d->amplifierMode = w->amplifier;
+    d->full = w->full;
+    d->targetGain = w->gain;
+    d->targetBoost = w->boost;
+    d->targetLeft = w->left;
+    d->targetRight = w->right;
+    d->targetWidth = w->width;
+    d->targetBass = w->bass;
+    d->targetAir = w->air;
+    d->targetFeed = w->feed;
+    d->targetSpatial = w->spatial;
+    d->limiterEngaged = w->limiter;
     d->gliding = true;
     if (!d->started) {
         // Nothing has been heard yet, so there is nothing to glide from: the settings simply are what was asked.
@@ -471,6 +546,7 @@ static void take_wanted(BoomDSP *d) {
             if (d->filterDb[i] != 0) design_filter(i, d->filterDb[i], d->sampleRate, &d->coefs[i]);
         }
         d->gain = d->targetGain;
+        d->boost = d->targetBoost;
         d->left = d->targetLeft;
         d->right = d->targetRight;
         d->width = d->targetWidth;
@@ -491,7 +567,7 @@ static double step_toward(double value, double target, double share, double near
 
 /// Moves the filters one step toward where they were asked to be.
 static void glide_filters(BoomDSP *d) {
-    bool moving = false;
+    bool moving = d->equalizer && boom_equalizer_is_moving(d->equalizer);
     for (int i = 0; i < FILTERS; i++) {
         if (d->filterDb[i] == d->targetFilterDb[i]) continue;
         d->filterDb[i] = step_toward(d->filterDb[i], d->targetFilterDb[i], d->glide, 0.002);
@@ -503,7 +579,7 @@ static void glide_filters(BoomDSP *d) {
         }
         if (d->filterDb[i] != d->targetFilterDb[i]) moving = true;
     }
-    if (d->gain != d->targetGain || d->left != d->targetLeft || d->right != d->targetRight || d->width != d->targetWidth
+    if (d->gain != d->targetGain || d->boost != d->targetBoost || d->left != d->targetLeft || d->right != d->targetRight || d->width != d->targetWidth
         || d->bass != d->targetBass || d->air != d->targetAir || d->feed != d->targetFeed
         || d->spatial != d->targetSpatial) {
         moving = true;
@@ -551,6 +627,7 @@ static bool shape(BoomDSP *d, float *left, float *right, uint32_t frames) {
     if (d->gliding) {
         glide_filters(d);
         d->gain = step_toward(d->gain, d->targetGain, d->glide, 1e-6);
+        d->boost = step_toward(d->boost, d->targetBoost, d->glide, 1e-6);
         d->left = step_toward(d->left, d->targetLeft, d->glide, 1e-6);
         d->right = step_toward(d->right, d->targetRight, d->glide, 1e-6);
         d->width = step_toward(d->width, d->targetWidth, d->glide, 1e-6);
@@ -585,7 +662,8 @@ static bool shape(BoomDSP *d, float *left, float *right, uint32_t frames) {
         memset(d->pastRight, 0, sizeof d->pastRight);
         d->pathsReady = false;
     }
-    if (!filters && !stereo && !level && !deepBass && !air && !feed && !spatial) return false;
+    bool equalizer = d->equalizer && boom_equalizer_is_active(d->equalizer);
+    if (!filters && !equalizer && !stereo && !level && !deepBass && !air && !feed && !spatial) return false;
 
     double l[SUB], r[SUB];
     for (uint32_t n = 0; n < frames; n++) { l[n] = left[n]; r[n] = right[n]; }
@@ -616,6 +694,7 @@ static bool shape(BoomDSP *d, float *left, float *right, uint32_t frames) {
             d->states[i][1] = b;
         }
     }
+    if (equalizer) boom_equalizer_process(d->equalizer, l, r, frames);
     if (deepBass) {
         double step = (d->bass - bass0) / frames, amount = bass0;
         State cutA = d->bassCutStateA, cutB = d->bassCutStateB, floor = d->bassFloorState, top = d->bassTopState;
@@ -773,7 +852,7 @@ static double limit(BoomDSP *d, float *left, float *right, uint32_t frames) {
                     peak = fmax(peak, fmax(fabs(sumLeft), fabs(sumRight)));
                 }
             }
-            if (peak > kCeiling) needed = 20 * log10(peak / kCeiling);
+            if (peak > d->ceiling) needed = 20 * log10(peak / d->ceiling);
         }
         double fast = d->envelopeFast * d->fastCoef;
         if (fast < 1e-4) fast = 0;
@@ -856,9 +935,23 @@ static void keep_highest(_Atomic float *slot, float value) {
     if (value > atomic_load_explicit(slot, memory_order_relaxed)) atomic_store_explicit(slot, value, memory_order_relaxed);
 }
 
+/// A sample that is no number would stay in the filters for good, and a huge one for long: they are taken as silence and
+/// as thirty-six decibels over full scale.
+static void make_sensible(float *left, float *right, uint32_t frames) {
+    const float most = 64;
+    bool isSensible = true;
+    for (uint32_t n = 0; n < frames; n++) isSensible &= (fabsf(left[n]) <= most) & (fabsf(right[n]) <= most);
+    if (isSensible) return;
+    for (uint32_t n = 0; n < frames; n++) {
+        left[n] = sensible(left[n], -most, most, 0);
+        right[n] = sensible(right[n], -most, most, 0);
+    }
+}
+
 bool boom_dsp_process(BoomDSP *d, float *left, float *right, uint32_t frames, bool inputSilent) {
     take_wanted(d);
     d->started = true;
+    if (d->equalizer && !inputSilent) make_sensible(left, right, frames);
 
     // After a long silence everything has run out: nothing to compute until sound returns.
     if (inputSilent) {
@@ -866,6 +959,11 @@ bool boom_dsp_process(BoomDSP *d, float *left, float *right, uint32_t frames, bo
         if (d->silentFrames > (uint64_t)(2 * d->sampleRate) && !d->gliding) {
             if (!d->drained) {
                 memset(d->states, 0, sizeof d->states);
+                if (d->equalizer) {
+                    boom_equalizer_clear(d->equalizer);
+                    boom_amplifier_clear(d->amplifier);
+                    boom_loudness_restart(d->loudness);
+                }
                 memset(d->delayLeft, 0, sizeof(float) * (d->delayMask + 1));
                 memset(d->delayRight, 0, sizeof(float) * (d->delayMask + 1));
                 d->envelopeFast = d->envelopeSlow = 0;
@@ -887,14 +985,22 @@ bool boom_dsp_process(BoomDSP *d, float *left, float *right, uint32_t frames, bo
     }
 
     float peakLeft = 0, peakRight = 0;
-    double lowest = 1;
+    double reduction = 0;
     uint32_t analysisAt = atomic_load_explicit(&d->analysisAt, memory_order_relaxed);
     for (uint32_t done = 0; done < frames; done += SUB) {
         uint32_t count = frames - done < SUB ? frames - done : SUB;
         float *l = left + done, *r = right + done;
         shape(d, l, r, count);
+        double reducedDb = 0;
+        if (d->amplifier) {
+            if (d->isOn) boom_loudness_before(d->loudness, l, r, count, d->boost);
+            reducedDb = boom_amplifier_process(d->amplifier, l, r, count, d->amplifierMode, d->full,
+                d->boost == 1 ? 0 : 20 * log10(d->boost));
+        }
         double gain = limit(d, l, r, count);
-        if (gain < lowest) lowest = gain;
+        if (d->amplifier && d->isOn) boom_loudness_after(d->loudness, l, r, count);
+        if (gain < 1) reducedDb -= 20 * log10(gain > 1e-6 ? gain : 1e-6);
+        if (reducedDb > reduction) reduction = reducedDb;
         for (uint32_t n = 0; n < count; n++) {
             float a = fabsf(l[n]), b = fabsf(r[n]);
             if (a > peakLeft) peakLeft = a;
@@ -915,7 +1021,7 @@ bool boom_dsp_process(BoomDSP *d, float *left, float *right, uint32_t frames, bo
     atomic_store_explicit(&d->analysisAt, analysisAt, memory_order_release);
     keep_highest(&d->peakLeft, peakLeft);
     keep_highest(&d->peakRight, peakRight);
-    if (lowest < 1) keep_highest(&d->reduction, (float)(-20 * log10(lowest > 1e-6 ? lowest : 1e-6)));
+    if (reduction > 0) keep_highest(&d->reduction, (float)reduction);
     return false;
 }
 
@@ -929,6 +1035,10 @@ void boom_dsp_take_levels(BoomDSP *d, BoomLevels *levels) {
     levels->rms_left = atomic_load_explicit(&d->rmsLeft, memory_order_relaxed);
     levels->rms_right = atomic_load_explicit(&d->rmsRight, memory_order_relaxed);
     levels->gain_reduction_db = atomic_exchange_explicit(&d->reduction, 0, memory_order_relaxed);
+}
+
+BoomLoudness boom_dsp_loudness(BoomDSP *d) {
+    return d->loudness ? boom_loudness_read(d->loudness) : (BoomLoudness){0, 0, false};
 }
 
 // ---- The spectrum ----------------------------------------------------------------------------------------------

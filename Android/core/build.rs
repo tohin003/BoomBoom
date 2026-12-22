@@ -5,7 +5,7 @@ use std::path::PathBuf;
 fn main() {
     let shared = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Packages/BoomEngine/Sources/CBoomAudio");
     let shared = shared.canonicalize().expect("the shared C folder (Packages/BoomEngine/Sources/CBoomAudio) is missing");
-    let files = ["BoomRing.c", "BoomRenderer.c", "BoomDSP.c", "BoomHRIR.c"];
+    let files = ["BoomRing.c", "BoomRenderer.c", "BoomDSP.c", "BoomHRIR.c", "BoomEqualizer.c", "BoomAmplifier.c", "BoomLoudness.c"];
 
     let mut build = cc::Build::new();
     build.include(shared.join("include")).include(&shared).std("c11").warnings(true);
@@ -17,7 +17,7 @@ fn main() {
     build.compile("boomaudio");
 
     println!("cargo:rerun-if-changed={}", shared.join("include").display());
-    for file in files.iter().chain(["BoomHRIR.h"].iter()) {
+    for file in files.iter().chain(["BoomHRIR.h", "BoomEqualizer.h", "BoomAmplifier.h", "BoomLoudness.h"].iter()) {
         println!("cargo:rerun-if-changed={}", shared.join(file).display());
     }
     for header in ["BoomDSP.h", "BoomRenderer.h", "BoomRing.h"] {

@@ -15,7 +15,7 @@ import Testing
         let store: VideoStore
 
         init() {
-            let defaults = UserDefaults(suiteName: "boom.video.\(UUID().uuidString)")!
+            let defaults = MemoryDefaults()
             engine = LiveEngine(broker: capture.broker, system: SystemAudio(), rendersOffline: true)
             player = PlayerStore(api: StubAPI(), engine: engine, defaults: defaults)
             player.isAutoplayEnabled = false

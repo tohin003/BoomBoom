@@ -240,6 +240,8 @@ public protocol AudioCacheBackend: AnyObject {
     func songCount() async -> Int
     func clear() async
     var limitBytes: Int64 { get set }
+    /// Called when a song has been kept, so the totals have changed.
+    var onChange: (@MainActor () -> Void)? { get set }
 }
 
 @MainActor
@@ -266,6 +268,10 @@ public final class CacheStore {
         let saved = defaults.object(forKey: Self.limitKey) as? Int64
         limitBytes = saved ?? 2_000_000_000
         backend?.limitBytes = limitBytes
+        // Weak: the backend holds this closure and the store holds the backend.
+        backend?.onChange = { [weak self] in
+            Task { await self?.refresh() }
+        }
     }
 
     public func refresh() async {

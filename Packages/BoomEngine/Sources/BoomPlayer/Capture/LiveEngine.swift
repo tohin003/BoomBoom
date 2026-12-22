@@ -31,7 +31,7 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
 
     private let broker: StreamBroker
     private let pipeline = PlaybackPipeline()
-    private let output: AudioOutput
+    let output: AudioOutput
     /// The listener's volume, and the level a diagnostic run sets (0 for a silent run).
     private var listenerVolume: Float = 1
     private var runLevel: Float = 1
@@ -39,7 +39,9 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
     private var current: Loaded?
     private var next: Loaded?
     private var audio = Audio.none
-    private var wantsPlay = false
+    private var wantsPlay = false {
+        didSet { if !wantsPlay { letOutputRest() } }
+    }
     private var reported: EngineState?
     /// The system took the audio away (a call) while the listener wanted it playing: resume when it is given back.
     private var resumesAfterInterruption = false
@@ -68,10 +70,11 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
 
     /// - Parameter rendersOffline: For tests: nothing is sent to the speakers; a thread pulls the audio through
     ///   the whole engine at listening speed instead, as the hardware would.
-    init(broker: StreamBroker, system: SystemAudio, rendersOffline: Bool = false) {
+    /// - Parameter coolDown: Seconds the audio engine goes on after the sound is over (the Mac only).
+    init(broker: StreamBroker, system: SystemAudio, rendersOffline: Bool = false, coolDown: TimeInterval = 10) {
         self.broker = broker
         self.system = system
-        output = AudioOutput(pipeline: pipeline)
+        output = AudioOutput(pipeline: pipeline, coolDown: coolDown)
         if rendersOffline {
             try? output.enableOfflineRendering(maximumFrames: 480)
             let output = output, heard = heard
@@ -131,13 +134,13 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
         watch(track)
         broker.setPlayhead(startAt, for: song.videoId)
         if let failure = track.failure {
-            audio = .failed(failure)
-            report()
+            fail(failure)
             return
         }
         audio = .awaited(heardBefore: false)
         report()
         startOutput()
+        if !autoplay { letOutputRest() }
         pipeline.load(item, at: startAt, autoplay: autoplay)
         startPlayheadReports()
     }
@@ -370,12 +373,19 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
 
     private func startOutput() {
         system.activate()
-        guard !output.isRunning else { return }
         do {
             try output.start()
         } catch {
             BoomTrace.note("audio engine failed to start: \(String(describing: error))")
         }
+    }
+
+    /// Lets the Mac go to sleep once the sound is over. Not on the iPhone: there the running engine is what keeps the app
+    /// alive in the background, so that Play works on the Lock Screen.
+    private func letOutputRest() {
+        #if os(macOS)
+        output.rest()
+        #endif
     }
 
     private func startPlayheadReports() {
@@ -453,5 +463,9 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
 
     public func spectrum(bands: Int) -> [Float] {
         output.spectrum(bands: bands)
+    }
+
+    public func listenAhead(at time: TimeInterval) -> SoundAhead {
+        output.listenAhead(at: time)
     }
 }

@@ -37,6 +37,14 @@ uint64_t boom_ring_frames_read(const BoomRing *_Nonnull ring);
 /// Total frames ever written.
 uint64_t boom_ring_frames_written(const BoomRing *_Nonnull ring);
 
+/// A number no other ring of this run has: a ring made later may well get the address of one that was freed.
+uint64_t boom_ring_id(const BoomRing *_Nonnull ring);
+
+/// A thread that neither writes nor reads: copies the `frames` frames from number `from` on into `planes` and leaves the
+/// ring as it is. False when they were not all there, or when the reader reached them meanwhile (from then on the
+/// writer may put new ones in their place): `planes` then holds nothing of use.
+bool boom_ring_peek(const BoomRing *_Nonnull ring, uint64_t from, float *_Nonnull const *_Nonnull planes, uint32_t frames);
+
 /// The writer marks that no more frames will come (the end of the queue). The reader sees it once the ring is empty.
 void boom_ring_set_finished(BoomRing *_Nonnull ring, bool finished);
 bool boom_ring_is_finished(const BoomRing *_Nonnull ring);

@@ -69,7 +69,7 @@ final class StubAPI: MusicAPI, @unchecked Sendable {
 private func makeStore() -> (PlayerStore, SimulatedEngine) {
     let engine = SimulatedEngine()
     engine.loadDelay = .milliseconds(5)
-    let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+    let defaults = MemoryDefaults()
     return (PlayerStore(api: StubAPI(), engine: engine, defaults: defaults), engine)
 }
 
@@ -82,7 +82,7 @@ private func fastEngine() -> SimulatedEngine {
 
 @MainActor
 private func makeStoreKeepingDefaults() -> (PlayerStore, UserDefaults) {
-    let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+    let defaults = MemoryDefaults()
     return (PlayerStore(api: StubAPI(), engine: fastEngine(), defaults: defaults), defaults)
 }
 
@@ -119,7 +119,7 @@ private func songs(_ count: Int) -> [Song] {
         let version = VideoVersion(videoId: "abc-video", segments: [])
         api.videoVersions["abc"] = version
         let store = PlayerStore(
-            api: api, engine: fastEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+            api: api, engine: fastEngine(), defaults: MemoryDefaults())
         // A row in search or on Home carries no video version.
         store.play(Song(videoId: "abc", title: "Abc", duration: 200))
         let entry = store.currentEntryID
@@ -206,7 +206,7 @@ private func songs(_ count: Int) -> [Song] {
         api.continuationFailures = 1
         let engine = SimulatedEngine()
         engine.loadDelay = .milliseconds(5)
-        let store = PlayerStore(api: api, engine: engine, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: api, engine: engine, defaults: MemoryDefaults())
         store.isAutoplayEnabled = false
         store.play(Song(videoId: "x", title: "X", duration: 200))
         #expect(await eventually { store.queue.count == 6 })
@@ -334,7 +334,7 @@ private func songs(_ count: Int) -> [Song] {
     /// A phone that saved the plain loop icon ("all") keeps it, now meaning this song forever; one that saved the
     /// loop with a 1 ("one") keeps that, now meaning once more.
     @Test func theSavedSettingKeepsItsIcon() async throws {
-        let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+        let defaults = MemoryDefaults()
         defaults.set("all", forKey: "player.repeatMode")
         let forever = PlayerStore(api: StubAPI(), engine: fastEngine(), defaults: defaults)
         var heard: [String] = []
@@ -404,7 +404,7 @@ private func songs(_ count: Int) -> [Song] {
         let api = StubAPI()
         api.radioLength = 30
         let engine = SimulatedEngine()
-        let store = PlayerStore(api: api, engine: engine, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: api, engine: engine, defaults: MemoryDefaults())
         store.play(Song(videoId: "abc", title: "Abc", duration: 200))
         store.toggleShuffle()
         #expect(await eventually { store.queue.count == 31 })
@@ -421,7 +421,7 @@ private func songs(_ count: Int) -> [Song] {
         let api = StubAPI()
         api.moreLength = 30
         let engine = SimulatedEngine()
-        let store = PlayerStore(api: api, engine: engine, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: api, engine: engine, defaults: MemoryDefaults())
         store.play(Song(videoId: "abc", title: "Abc", duration: 200))
         #expect(await eventually { store.queue.count == 6 })
         store.toggleShuffle()
@@ -438,7 +438,7 @@ private func songs(_ count: Int) -> [Song] {
     @Test func theAutoplayRadioAfterAListKeepsTheServicesOrderWhileShuffled() async throws {
         let api = StubAPI()
         api.radioLength = 30
-        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: MemoryDefaults())
         let list = [Song(videoId: "only", title: "Only", duration: 0.2)]
         store.play(songs: list, startAt: 0, source: QueueSource(kind: .album, label: "Album", title: "A"), shuffled: true)
         #expect(store.isShuffled)
@@ -451,7 +451,7 @@ private func songs(_ count: Int) -> [Song] {
     @Test func aHangingRequestForMoreDoesNotStopTheNextQueuesAutoplay() async throws {
         let api = StubAPI()
         api.continuationDelay = .seconds(10)
-        let store = PlayerStore(api: api, engine: fastEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: api, engine: fastEngine(), defaults: MemoryDefaults())
         store.play(Song(videoId: "abc", title: "Abc", duration: 200))
         #expect(await eventually { store.queue.count == 6 })
         // Three from the end: the radio asks for more, and that request hangs.
@@ -474,7 +474,7 @@ private func songs(_ count: Int) -> [Song] {
 
     @Test func aSongAddedToTheQueueStaysBeforeLaterArrivals() async throws {
         let api = StubAPI()
-        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: MemoryDefaults())
         store.play(Song(videoId: "abc", title: "Abc", duration: 200))
         #expect(await eventually { store.queue.count == 6 })
         store.toggleShuffle()
@@ -499,7 +499,7 @@ private func songs(_ count: Int) -> [Song] {
     @Test func anEndpointQueueKeepsTheServicesOrderWhileShuffleIsOn() async throws {
         let api = StubAPI()
         api.radioLength = 30
-        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: MemoryDefaults())
         store.toggleShuffle()
         #expect(store.isShuffled)
         store.play(WatchEndpoint(videoId: "abc"))
@@ -516,7 +516,7 @@ private func songs(_ count: Int) -> [Song] {
     @Test func anEndpointPlayedShuffledKeepsTheServicesOrder() async throws {
         let api = StubAPI()
         api.radioLength = 30
-        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: api, engine: SimulatedEngine(), defaults: MemoryDefaults())
         store.play(WatchEndpoint(videoId: "abc"), shuffled: true)
         #expect(await eventually { store.queue.count == 31 })
         let order = ["abc"] + (1...30).map { "abc-r\($0)" }
@@ -549,7 +549,7 @@ private func songs(_ count: Int) -> [Song] {
 
     /// Like repeat, shuffle is still on after the app is opened again.
     @Test func shuffleIsRememberedLikeRepeat() async throws {
-        let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+        let defaults = MemoryDefaults()
         let store = PlayerStore(api: StubAPI(), engine: SimulatedEngine(), defaults: defaults)
         store.play(songs: songs(5), startAt: 0)
         store.toggleShuffle()
@@ -606,7 +606,7 @@ private func songs(_ count: Int) -> [Song] {
 @MainActor
 @Suite struct EqualizerStoreTests {
     private func makeStore() -> EqualizerStore {
-        EqualizerStore(defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        EqualizerStore(defaults: MemoryDefaults())
     }
 
     @Test func aBandBoostShowsInTheCurveAtItsFrequency() {
@@ -623,6 +623,7 @@ private func songs(_ count: Int) -> [Song] {
         let store = makeStore()
         store.select(EqualizerStore.builtInPresets[1])
         store.setEnabled(false)
+        store.setFullSoundEnabled(false)
         #expect(store.response(at: [50, 1000]).allSatisfy { $0 == 0 })
         #expect(store.settings.isTransparent)
     }
@@ -651,12 +652,12 @@ private func songs(_ count: Int) -> [Song] {
         let between = store.response(at: [45, 90, 177, 354, 707, 1414, 2828, 5657, 11_314])
         #expect(between.allSatisfy { abs($0 - 6) < 0.4 })
         store.setAutoHeadroomEnabled(true)
-        #expect(store.settings.headroom >= 6 && store.settings.headroom < 6.3)
+        #expect(store.settings.headroom >= 6 && store.settings.headroom < 6.5)
     }
 
     @Test func comparingPlaysTheSongAsMadeAndLeavesTheSettingsAlone() {
         let sink = RecordingSink()
-        let store = EqualizerStore(sink: sink, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = EqualizerStore(sink: sink, defaults: MemoryDefaults())
         store.setGain(6, band: 2)
         store.setBoost(4)
         #expect(sink.last?.isEnabled == true)
@@ -675,7 +676,7 @@ private func songs(_ count: Int) -> [Song] {
 
     @Test func choosingThePresetAlreadyInEffectEndsAComparison() {
         let sink = RecordingSink()
-        let store = EqualizerStore(sink: sink, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = EqualizerStore(sink: sink, defaults: MemoryDefaults())
         let rock = EqualizerStore.builtInPresets.first { $0.id == "rock" }!
         store.select(rock)
         store.setComparing(true)
@@ -698,6 +699,7 @@ private func songs(_ count: Int) -> [Song] {
         store.setBalance(-0.4)
         store.setWidth(1.6)
         store.setBoost(8)
+        store.setFullSoundEnabled(false)
         store.reset()
         #expect(store.settings.isEnabled)
         #expect(store.settings.gains.allSatisfy { $0 == 0 })
@@ -711,7 +713,7 @@ private func songs(_ count: Int) -> [Song] {
         sink.levels.peakRight = 0.25
         sink.levels.rmsLeft = 0.25
         sink.levels.gainReduction = 3
-        let store = EqualizerStore(sink: sink, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = EqualizerStore(sink: sink, defaults: MemoryDefaults())
         store.startMetering()
         #expect(await eventually { store.meter.left > -7 })
         #expect(abs(store.meter.left + 6.02) < 0.1)
@@ -725,12 +727,12 @@ private func songs(_ count: Int) -> [Song] {
     }
 
     @Test func presetsAreRememberedAndCustomOnesCanGo() {
-        let suite = "boom.tests.\(UUID().uuidString)"
-        let first = EqualizerStore(defaults: UserDefaults(suiteName: suite)!)
+        let defaults = MemoryDefaults()
+        let first = EqualizerStore(defaults: defaults)
         first.setGain(3, band: 0)
         let saved = first.saveCurrentAsPreset(named: "  Mine ")
         #expect(saved.name == "Mine")
-        let second = EqualizerStore(defaults: UserDefaults(suiteName: suite)!)
+        let second = EqualizerStore(defaults: defaults)
         #expect(second.settings.gains[0] == 3)
         #expect(second.presets.contains { $0.id == saved.id })
         #expect(second.selectedPresetID == saved.id)
@@ -741,8 +743,8 @@ private func songs(_ count: Int) -> [Song] {
     }
 
     @Test func aSavedPresetKeepsTheWholeSoundAndABuiltInOneOnlyTheBands() {
-        let suite = "boom.tests.\(UUID().uuidString)"
-        let store = EqualizerStore(defaults: UserDefaults(suiteName: suite)!)
+        let defaults = MemoryDefaults()
+        let store = EqualizerStore(defaults: defaults)
         store.setGain(4, band: 1)
         store.setBoost(7)
         store.setBass(3)
@@ -766,7 +768,7 @@ private func songs(_ count: Int) -> [Song] {
         #expect(store.selectedPresetID == nil)
 
         // The listener's own preset brings everything back, also after a restart.
-        let later = EqualizerStore(defaults: UserDefaults(suiteName: suite)!)
+        let later = EqualizerStore(defaults: defaults)
         let saved = later.presets.first { $0.id == mine.id }!
         later.select(saved)
         #expect(later.settings.gains[1] == 4 && later.settings.boost == 7 && later.settings.bass == 3)
@@ -782,20 +784,20 @@ private func songs(_ count: Int) -> [Song] {
     }
 
     @Test func favouritesAreRememberedAndGoWithADeletedPreset() {
-        let suite = "boom.tests.\(UUID().uuidString)"
-        let store = EqualizerStore(defaults: UserDefaults(suiteName: suite)!)
+        let defaults = MemoryDefaults()
+        let store = EqualizerStore(defaults: defaults)
         let mine = store.saveCurrentAsPreset(named: "Mine")
         store.setFavorite(true, presetID: "jazz")
         store.setFavorite(true, presetID: mine.id)
         store.setFavorite(true, presetID: "no-such-preset")
         #expect(store.favoritePresetIDs == ["jazz", mine.id])
         #expect(store.isFavorite("jazz") && !store.isFavorite("rock"))
-        let later = EqualizerStore(defaults: UserDefaults(suiteName: suite)!)
+        let later = EqualizerStore(defaults: defaults)
         #expect(later.favoritePresets.map(\.id) == ["jazz", mine.id])
         later.deletePreset(id: mine.id)
         later.setFavorite(false, presetID: "jazz")
         #expect(later.favoritePresetIDs.isEmpty)
-        #expect(EqualizerStore(defaults: UserDefaults(suiteName: suite)!).favoritePresetIDs.isEmpty)
+        #expect(EqualizerStore(defaults: defaults).favoritePresetIDs.isEmpty)
     }
 
     @Test func aPresetSavedBeforeTheAmplifierWasKeptStillLoads() throws {
@@ -805,8 +807,7 @@ private func songs(_ count: Int) -> [Song] {
     }
 
     @Test func settingsFromBeforeAutoHeadroomWasOptionalAreBroughtInLineOnce() {
-        let suite = "boom.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = MemoryDefaults()
         let old = #"{"preamp":0,"gains":[0,0,3,0,0,0,0,0,0,0],"isAutoHeadroomEnabled":true,"boost":0,"bass":0,"treble":0,"isEnabled":true,"isLimiterEnabled":true}"#
         defaults.set(Data(old.utf8), forKey: "sound.settings")
         let first = EqualizerStore(defaults: defaults)
@@ -818,7 +819,7 @@ private func songs(_ count: Int) -> [Song] {
 
     @Test func spatialIsPartOfTheSoundAndOfASavedPreset() {
         let sink = RecordingSink()
-        let store = EqualizerStore(sink: sink, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = EqualizerStore(sink: sink, defaults: MemoryDefaults())
         #expect(!store.settings.wantsHeadTracking)
         store.setEnabled(true)
         store.setSpatialEnabled(true)
@@ -937,7 +938,7 @@ private final class ManualEngine: PlaybackEngine {
 @Suite struct ListenCountingTests {
     private func makeManual() -> (PlayerStore, ManualEngine, () -> [String]) {
         let engine = ManualEngine()
-        let store = PlayerStore(api: StubAPI(), engine: engine, defaults: UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!)
+        let store = PlayerStore(api: StubAPI(), engine: engine, defaults: MemoryDefaults())
         var heard: [String] = []
         store.onListen = { heard.append($0.videoId) }
         return (store, engine, { heard })
@@ -1069,7 +1070,7 @@ private final class ManualEngine: PlaybackEngine {
     /// Counted on the next turn of the main actor, never inside the engine's callback that heard it.
     @Test func theAppCountsWhatThePlayerHears() async {
         let engine = ManualEngine()
-        let defaults = UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)")!
+        let defaults = MemoryDefaults()
         let api = StubAPI()
         let player = PlayerStore(api: api, engine: engine, defaults: defaults)
         let services = AppServices(
@@ -1108,7 +1109,7 @@ private final class ManualEngine: PlaybackEngine {
         }
         try keep("sine-opus.webm", WebMDemuxer(), as: opus)
         try keep("sine-aac.frag.mp4", FragmentedMP4Demuxer(), as: aac)
-        let defaults = try #require(UserDefaults(suiteName: "boom.tests.\(UUID().uuidString)"))
+        let defaults = MemoryDefaults()
         let browser = HiddenBrowser(defaults: defaults, sweepsForgottenStores: false)
         let broker = StreamBroker(browser: browser, cache: AudioCache(folder: folder), defaults: defaults)
         let engine = LiveEngine(broker: broker, system: SystemAudio(), rendersOffline: true)

@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { markSlots = 1024 };
+
 struct BoomRenderer {
     _Atomic(BoomRing *) ring;
     _Atomic bool playing;
@@ -12,6 +14,10 @@ struct BoomRenderer {
     _Atomic bool idle;
     // Render thread only: the level reached at the end of the last render call.
     float level;
+    // A queue of its own from the render thread to whoever takes the marks; the counts never wrap in practice.
+    BoomMark marks[markSlots];
+    _Atomic uint64_t marksWritten;
+    _Atomic uint64_t marksTaken;
 };
 
 BoomRenderer *boom_renderer_create(void) {
@@ -22,6 +28,8 @@ BoomRenderer *boom_renderer_create(void) {
     atomic_init(&renderer->gain, 1.0f);
     atomic_init(&renderer->renders, 0);
     atomic_init(&renderer->idle, true);
+    atomic_init(&renderer->marksWritten, 0);
+    atomic_init(&renderer->marksTaken, 0);
     renderer->level = 0;
     return renderer;
 }
@@ -57,7 +65,28 @@ bool boom_renderer_is_idle(const BoomRenderer *renderer) {
     return atomic_load_explicit(&renderer->idle, memory_order_acquire);
 }
 
+static void leave_mark(BoomRenderer *renderer, BoomMark mark) {
+    uint64_t written = atomic_load_explicit(&renderer->marksWritten, memory_order_relaxed);
+    uint64_t taken = atomic_load_explicit(&renderer->marksTaken, memory_order_acquire);
+    if (written - taken >= markSlots) return;
+    renderer->marks[written % markSlots] = mark;
+    atomic_store_explicit(&renderer->marksWritten, written + 1, memory_order_release);
+}
+
+uint32_t boom_renderer_take_marks(BoomRenderer *renderer, BoomMark *marks, uint32_t capacity) {
+    uint64_t taken = atomic_load_explicit(&renderer->marksTaken, memory_order_relaxed);
+    uint64_t written = atomic_load_explicit(&renderer->marksWritten, memory_order_acquire);
+    uint32_t count = written - taken < capacity ? (uint32_t)(written - taken) : capacity;
+    for (uint32_t i = 0; i < count; i++) marks[i] = renderer->marks[(taken + i) % markSlots];
+    atomic_store_explicit(&renderer->marksTaken, taken + count, memory_order_release);
+    return count;
+}
+
 bool boom_renderer_render(BoomRenderer *renderer, float *left, float *right, uint32_t frames) {
+    return boom_renderer_render_at(renderer, left, right, frames, 0);
+}
+
+bool boom_renderer_render_at(BoomRenderer *renderer, float *left, float *right, uint32_t frames, double time) {
     BoomRing *ring = atomic_load_explicit(&renderer->ring, memory_order_acquire);
     bool playing = atomic_load_explicit(&renderer->playing, memory_order_acquire);
     float target = playing ? atomic_load_explicit(&renderer->gain, memory_order_acquire) : 0;
@@ -68,7 +97,9 @@ bool boom_renderer_render(BoomRenderer *renderer, float *left, float *right, uin
     // Holding and already faded out: take nothing, so the place in the ring is kept.
     if (ring && boom_ring_channels(ring) == 2 && (playing || level > 0)) {
         float *planes[2] = { left, right };
+        uint64_t from = boom_ring_frames_read(ring);
         got = boom_ring_read(ring, planes, frames);
+        if (got > 0) leave_mark(renderer, (BoomMark){ boom_ring_id(ring), from, got, time });
     }
 
     if (got > 0) {

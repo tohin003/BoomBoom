@@ -28,7 +28,9 @@ final class FakeTab: CaptureTab {
         return expression.hasPrefix("window.__boom.load(") ? "ok" : nil
     }
 
-    func open(_ url: URL) { log.append("open \(url.absoluteString)") }
+    func open(_ url: URL) {
+        log.append("open \(url.absoluteString)")
+    }
 
     /// The tab's phase changes, as the real tab reports it.
     func turn(to phase: HiddenBrowser.TabPhase) {
@@ -108,7 +110,7 @@ final class CaptureRig {
     init(hasPlayer: Bool = true) {
         tab = FakeTab(phase: .loaded(at: clock.now, hasPlayer: hasPlayer))
         folder = FileManager.default.temporaryDirectory.appending(path: "boom.capture.\(UUID().uuidString)")
-        let defaults = UserDefaults(suiteName: "boom.capture.\(UUID().uuidString)")!
+        let defaults = MemoryDefaults()
         broker = StreamBroker(
             browser: tab, cache: AudioCache(folder: folder.appending(path: "cache")),
             downloads: DownloadLibrary(folder: folder.appending(path: "downloads")), defaults: defaults,
