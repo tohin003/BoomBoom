@@ -118,6 +118,16 @@ public enum RenewScript {
         }
     }
 
+    /// The step a line of renew.sh's says it has come to, or nil for a line that says nothing about that.
+    public static func step(in line: String) -> RenewalStep? {
+        guard line.hasPrefix(prefix) else { return nil }
+        let words = line.dropFirst(prefix.count)
+        if words.hasPrefix("renewing snapshot") { return .preparing }
+        if words.hasPrefix("building for iOS") { return .building }
+        if words.hasPrefix("installing on") { return .installing }
+        return nil
+    }
+
     /// The end date in renew.sh's last line:
     /// "renew.sh: installed. This build expires Fri 06 Nov 2026, 02:07 (in 5.0 days). Run ...".
     /// The state file is the first source; this is the fallback when it couldn't be written.

@@ -91,6 +91,9 @@ struct CopyTests {
             Copy.planSeveral, Copy.notRenewedYet, Copy.seeLog, Copy.unreachable, Copy.stillExpired,
             Copy.expires("x"), Copy.expired("x"), Copy.planIn("x"), Copy.planRetry("x"), Copy.renewed("x"),
             Copy.renewedUnmoved("x"), Copy.couldNotRenew("x"), Copy.installed("x"),
+            Copy.panelTitle, Copy.panelRenewNow, Copy.panelRenewAutomatically, Copy.panelAutomaticNote,
+            Copy.panelRenewingNote, Copy.panelElsewhere, Copy.expiredAgo("x"), Copy.renewing(.findingPhone),
+            Copy.renewing(.preparing), Copy.renewing(.building), Copy.renewing(.installing),
         ]
         strings += outcomes.map { Copy.reason($0) }
         strings += refusals.map { Copy.reason($0) }

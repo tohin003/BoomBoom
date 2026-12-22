@@ -1,5 +1,6 @@
 import Foundation
 import RenewerCore
+import RenewerKit
 
 /// `BoomBoomRenewer --check`: prints what the item sees and would do right now, then exits. It renews nothing and
 /// writes nothing; it runs `xcrun devicectl list devices`, which only reads.

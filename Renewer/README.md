@@ -5,6 +5,12 @@ for 7 days. The item shows the days left and renews the app on the iPhone: when 
 It starts at every login. Its menu-bar title carries a
 small music-note glyph (♪ 5 days).
 
+BoomBoom's own menu bar panel on the Mac shows the same under "iPhone app", with the same code (`RenewerKit`), files and
+script. What differs there: Renew automatically is off until it is turned on in that panel (kept in BoomBoom's
+preferences, not in `renewer.json`) and works while BoomBoom is open. Whichever of the two has work to do holds
+`renewer.lock`: this item for as long as it runs, BoomBoom while it renews or renews automatically. Started while
+BoomBoom holds it, this item quits; while this item runs, BoomBoom's controls are off.
+
 ## What it does
 
 **In the menu bar:** a music note and the days left, such as "♪ 5 days". It shows "Expired" after the end date,
@@ -127,10 +133,11 @@ the Personal Team by automatic signing, `-allowProvisioningUpdates`), installs i
 
 | Path | What |
 |---|---|
-| `Package.swift` | Its own Swift package (macOS 26, Swift 6). The app, `Packages/` and `Tools/` don't see it. |
-| `Sources/RenewerCore/` | Everything that decides, as plain values: days left and the menu's words (`Words.swift`, `Copy.swift`), the decision to renew (`Policy.swift`), devicectl's list (`Devices.swift`), renew.sh's output and exit codes (`RenewScript.swift`), the state file (`InstallState.swift`), the item's record (`RenewerRecord.swift`), profiles' dates (`Profiles.swift`), the log and its redaction (`LogFile.swift`, `Redaction.swift`, `LogWords.swift`) |
-| `Sources/BoomBoomRenewer/` | The app: SwiftUI `MenuBarExtra` (`RenewerApp.swift`), the model that schedules and acts (`RenewerModel.swift`), subprocesses (`Runner.swift`), notifications (`Notifier.swift`), `--check` (`CheckCommand.swift`), the entry point and single-copy lock (`Entry.swift`) |
-| `Tests/RenewerCoreTests/` | Swift Testing tests for every part of RenewerCore |
+| `Package.swift` | Its own Swift package (macOS 26, Swift 6). The Mac app uses its library; the iPhone app and `Tools/` don't see it. |
+| `Sources/RenewerCore/` | Everything that decides, as plain values: days left and the menu's words (`Words.swift`, `Copy.swift`), the decision to renew (`Policy.swift`), devicectl's list (`Devices.swift`), renew.sh's output and exit codes (`RenewScript.swift`), what the renewer is doing (`Activity.swift`), the state file (`InstallState.swift`), the item's record (`RenewerRecord.swift`), profiles' dates (`Profiles.swift`), the log and its redaction (`LogFile.swift`, `Redaction.swift`, `LogWords.swift`) |
+| `Sources/RenewerKit/` | The renewer at work, for this app and BoomBoom's panel: the model that schedules and acts (`RenewerModel.swift`), subprocesses (`Runner.swift`), files (`RenewerFiles.swift`), the lock (`InstanceLock.swift`), notifications (`Notifier.swift`), where the repository is (`AppConfiguration.swift`) |
+| `Sources/BoomBoomRenewer/` | The app: SwiftUI `MenuBarExtra` (`RenewerApp.swift`), `--check` (`CheckCommand.swift`), the entry point (`Entry.swift`) |
+| `Tests/RenewerCoreTests/`, `Tests/RenewerKitTests/` | Swift Testing tests for every part of RenewerCore, and for the model on a made-up repository |
 | `Support/Info.plist` | The app bundle's Info.plist (`LSUIElement`: no Dock icon). install.sh adds the repository's path. |
 | `Support/LaunchAgent.plist` | The login agent's template. install.sh fills in the app's path. |
 | `install.sh`, `uninstall.sh` | Put it in place and take it away (both have `--dry-run`) |

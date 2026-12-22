@@ -17,12 +17,30 @@ public enum Copy {
     public static let barNoDate = "No date"
     public static let barExpired = "Expired"
 
+    // MARK: BoomBoom's own panel, whose rows are in sentence case
+
+    public static let panelTitle = "iPhone app"
+    public static let panelRenewNow = "Renew now"
+    public static let panelRenewAutomatically = "Renew automatically"
+    public static let panelAutomaticNote = "Works while BoomBoom is open"
+    public static let panelRenewingNote = "This takes a few minutes. The music plays on."
+    public static let panelElsewhere = "BoomBoom Renewer is open and takes care of this. Quit it to renew from here."
+    public static func renewing(_ step: RenewalStep) -> String {
+        switch step {
+        case .findingPhone: return "Renewing: finding your iPhone…"
+        case .preparing: return "Renewing: getting ready…"
+        case .building: return "Renewing: building…"
+        case .installing: return "Renewing: installing…"
+        }
+    }
+
     // MARK: The end date
 
     public static let noEndDate = "No end date found"
     public static let fromXcode = "Date from Xcode's newest profile"
     public static func expires(_ when: String) -> String { "Expires \(when)" }
     public static func expired(_ when: String) -> String { "Expired \(when)" }
+    public static func expiredAgo(_ span: String) -> String { "Expired \(span) ago" }
 
     // MARK: What happens next
 
@@ -98,20 +116,20 @@ public enum Copy {
 
     public static func unreachableNotice(when: String, expired: Bool) -> NoticeWords {
         NoticeWords(
-            title: expired ? "BoomBoom has expired" : "BoomBoom expires \(when)",
+            title: expired ? "BoomBoom on your iPhone has expired" : "BoomBoom on your iPhone expires \(when)",
             body: "Your iPhone wasn't reachable, so it wasn't renewed. Unlock it on the same Wi-Fi as this Mac, "
                 + "or connect it with a cable. It renews by itself once your iPhone is reachable.")
     }
 
     public static func failedNotice(reason: String, when: String, expired: Bool) -> NoticeWords {
         NoticeWords(
-            title: "BoomBoom wasn't renewed",
+            title: "BoomBoom on your iPhone wasn't renewed",
             body: reason + (expired ? " It has expired." : " It expires \(when)."))
     }
 
     public static func noBuildNotice(when: String, expired: Bool) -> NoticeWords {
         NoticeWords(
-            title: expired ? "BoomBoom has expired" : "BoomBoom expires \(when)",
+            title: expired ? "BoomBoom on your iPhone has expired" : "BoomBoom on your iPhone expires \(when)",
             body: "It can't be renewed from the menu bar until it's installed once with scripts/renew.sh --from-tree.")
     }
 }

@@ -3,20 +3,37 @@ import Foundation
 import Observation
 import RenewerCore
 
-/// The menu-bar item's state and actions. It reads the dates, checks at login, on wake and every 30 minutes, and
-/// renews through scripts/renew.sh. Everything that decides lives in RenewerCore (RenewalPolicy, Words); this class
-/// only gathers the facts, runs the subprocesses and keeps the record.
+/// Which app this renewer works in, and with that how it shares the Mac with the other one.
+public enum RenewerHost {
+    /// BoomBoom Renewer, whose only work this is. It took the lock before it started and keeps it until it quits, and
+    /// Renew Automatically is in renewer.json, on unless the person turned it off.
+    case ownApp
+    /// BoomBoom's menu bar panel. It holds the lock only while it renews or renews automatically, and keeps its switch in
+    /// its own preferences, off until the person turns it on there, whatever renewer.json says for the other app.
+    case boomBoom(UserDefaults)
+}
+
+/// The renewer's state and actions, for BoomBoom Renewer's menu and BoomBoom's menu bar panel. It reads the dates,
+/// checks at login, on wake and every 30 minutes, and renews through scripts/renew.sh. Everything that decides lives in
+/// RenewerCore (RenewalPolicy, RenewerActivity, Words); this class only gathers the facts, runs the subprocesses and
+/// keeps the record.
 @MainActor
 @Observable
-final class RenewerModel {
+public final class RenewerModel {
+    /// BoomBoom's own switch, in its preferences.
+    public static let switchKey = "BoomRenewAutomatically"
+
     private(set) var now: Date = Date()
     private(set) var state: InstallState? = nil
     private(set) var xcodeProfile: ProfileSummary? = nil
     private(set) var record: RenewerRecord
-    private(set) var renewing: Bool = false
+    private(set) var activity: RenewerActivity = .idle
     private(set) var decision: Decision? = nil
+    public private(set) var autoRenew: Bool
 
     let configuration: AppConfiguration
+    private let host: RenewerHost
+    private let files: RenewerFiles
     private let log: FileLog
     private let notifier: Notifier
     private let probes: Probes
@@ -24,18 +41,26 @@ final class RenewerModel {
     @ObservationIgnored private var ticker: Task<Void, Never>? = nil
     @ObservationIgnored private var wakeObserver: (any NSObjectProtocol)? = nil
     @ObservationIgnored private var checking: Bool = false
-    @ObservationIgnored private var stateStamp: Date? = nil
     @ObservationIgnored private var unreachableSince: Date? = nil
     @ObservationIgnored private var lastNote: String? = nil
 
-    init(configuration: AppConfiguration) {
+    public init(configuration: AppConfiguration, host: RenewerHost) {
         let log = FileLog(url: configuration.paths.logFile)
         self.configuration = configuration
+        self.host = host
         self.log = log
-        self.notifier = Notifier(log: log)
+        self.files = RenewerFiles(configuration: configuration, log: log)
+        self.notifier = Notifier(log: log, isAllowed: configuration.postsNotices)
         self.probes = Probes(configuration: configuration, log: log)
-        self.record = RenewerRecord.load(from: configuration.paths.recordFile)
-        reload()
+        switch host {
+        case .ownApp:
+            let record = RenewerRecord.load(from: configuration.paths.recordFile)
+            self.record = record
+            self.autoRenew = record.autoRenew
+        case .boomBoom(let defaults):
+            self.record = RenewerRecord()
+            self.autoRenew = defaults.bool(forKey: Self.switchKey)
+        }
     }
 
     // MARK: What the menu shows
@@ -44,50 +69,55 @@ final class RenewerModel {
 
     var situation: Situation {
         Situation(
-            now: now, expires: expiry?.expires, hasBuild: state?.buildSnapshot != nil, autoRenew: record.autoRenew,
+            now: now, expires: expiry?.expires, hasBuild: state?.buildSnapshot != nil, autoRenew: autoRenew,
             unmovedExpiry: record.unmovedExpiry, lastAutomaticFailure: record.lastAutomaticFailure,
             automaticFailures: record.automaticFailures)
     }
 
     var stage: Stage { configuration.policy.stage(situation) }
 
-    var words: MenuWords {
-        Words.menu(MenuFacts(
-            now: now, expiry: expiry, stage: stage, decision: decision, renewing: renewing,
+    private var facts: MenuFacts {
+        MenuFacts(
+            now: now, expiry: expiry, stage: stage, decision: decision, renewing: activity.isRenewing,
             waitsForExpiry: configuration.policy.waitsForExpiry(situation), lastAttempt: record.lastAttempt,
-            installedAt: state?.installedAt))
+            installedAt: state?.installedAt)
     }
 
-    var canRenewNow: Bool { !renewing && state?.buildSnapshot != nil }
+    public var words: MenuWords { Words.menu(facts) }
+    public var panelWords: PanelWords { Words.panel(facts, activity: activity) }
 
-    var autoRenew: Bool { record.autoRenew }
+    public var isRenewing: Bool { activity.isRenewing }
+    public var canRenewNow: Bool { activity == .idle && state?.buildSnapshot != nil }
+    /// Off while another app does the renewing.
+    public var canSwitch: Bool { activity != .elsewhere }
 
     // MARK: Starting
 
     /// Called once at launch; the work starts when the app's run loop does.
-    func start() {
-        Task { self.begin() }
+    public func start() {
+        Task { await self.begin() }
     }
 
-    private func begin() {
-        _ = NSApplication.shared.setActivationPolicy(.accessory)
-        do {
-            try OwnerOnlyFile.makeFolder(configuration.paths.supportFolder)
-        } catch {
-            log.write("Couldn't make the support folder: \(error.localizedDescription)")
-        }
+    private func begin() async {
         let timing = configuration.policy.timing == .beforeExpiry
             ? "from 1 day before the end date" : "right after the end date"
         log.write(
-            "Started. Renew Automatically is \(record.autoRenew ? "on" : "off"); renewals run \(timing). "
+            "Started. Renew Automatically is \(autoRenew ? "on" : "off"); renewals run \(timing). "
                 + "Repository: \(configuration.repository.path(percentEncoded: false))")
         if !FileManager.default.isExecutableFile(atPath: configuration.renewScript.path(percentEncoded: false)) {
             log.write("scripts/renew.sh wasn't found in that repository, so nothing can be renewed.")
         }
-        notifier.requestPermission()
+        await refresh()
+        if checksByItself { notifier.requestPermission() }
         observeWake()
         startTicker()
         scheduleChecks(after: configuration.policy.startDelay)
+    }
+
+    /// BoomBoom leaves everything alone until its switch is on; the renewer's own app also warns while its is off.
+    private var checksByItself: Bool {
+        if case .ownApp = host { return true }
+        return autoRenew
     }
 
     private func observeWake() {
@@ -108,6 +138,7 @@ final class RenewerModel {
     /// The check loop: after `delay`, then every 30 minutes or at the next edge (RenewalPolicy.nextCheck).
     private func scheduleChecks(after delay: TimeInterval) {
         loop?.cancel()
+        guard checksByItself else { return }
         loop = Task { [weak self] in
             var wait = delay
             while !Task.isCancelled {
@@ -123,56 +154,72 @@ final class RenewerModel {
         configuration.policy.nextCheck(after: Date(), expires: expiry?.expires, stage: stage)
     }
 
-    /// Once a minute the bar's count moves on, and a state file that renew.sh rewrote (a run by hand) is read again.
+    /// Once a minute the count moves on, and what a run by hand or the other app wrote or took is seen.
     private func startTicker() {
         ticker?.cancel()
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard let self else { return }
-                self.refresh()
+                await self.refresh()
             }
         }
     }
 
-    func refresh() {
-        now = Date()
-        if OwnerOnlyFile.modificationDate(of: configuration.paths.stateFile) != stateStamp { reload() }
+    public func refresh() async {
+        await reload()
+        await settle()
     }
 
-    func reload() {
+    func reload() async {
+        let dates = await files.dates()
         now = Date()
-        stateStamp = OwnerOnlyFile.modificationDate(of: configuration.paths.stateFile)
-        let loaded = InstallState.load(from: configuration.paths.stateFile)
-        if loaded != state { state = loaded }
-        let profile = loaded?.profileExpires == nil
-            ? ProvisioningProfiles.newest(for: configuration.bundleId, in: configuration.paths.profileFolders)
-            : nil
-        if profile != xcodeProfile { xcodeProfile = profile }
+        if dates.state != state { state = dates.state }
+        if dates.xcodeProfile != xcodeProfile { xcodeProfile = dates.xcodeProfile }
+    }
+
+    /// BoomBoom's hold on the lock follows what it has to do, and shows when the other app has it. The other app's
+    /// lock is settled for life before it starts.
+    private func settle() async {
+        guard case .boomBoom = host else { return }
+        let standing = await files.settle(holding: autoRenew || activity.isRenewing)
+        if let newer = standing.record, newer != record { record = newer }
+        let next = activity.after(standing.isHeldElsewhere ? .lockHeldElsewhere : .lockFree)
+        if next != activity { activity = next }
     }
 
     // MARK: The menu's actions
 
-    func setAutoRenew(_ on: Bool) {
-        guard record.autoRenew != on else { return }
-        record.autoRenew = on
-        saveRecord()
+    public func setAutoRenew(_ on: Bool) {
+        guard canSwitch, autoRenew != on else { return }
+        autoRenew = on
         log.write("Renew Automatically turned \(on ? "on" : "off").")
-        if on { scheduleChecks(after: 2) }
+        switch host {
+        case .ownApp:
+            record.autoRenew = on
+            saveRecord()
+            if on { scheduleChecks(after: 2) }
+        case .boomBoom(let defaults):
+            defaults.set(on, forKey: Self.switchKey)
+            if on { notifier.requestPermission() }
+            scheduleChecks(after: 2)
+            Task { await self.settle() }
+        }
     }
 
-    func renewNow() {
-        guard !renewing else { return }
+    public func renewNow() {
+        guard canRenewNow else { return }
         Task { await self.renew(automatic: false, device: nil) }
     }
 
     // MARK: The check (at login, on wake, every 30 minutes)
 
     func check() async {
-        guard !checking, !renewing else { return }
+        guard !checking, !activity.isRenewing else { return }
         checking = true
         defer { checking = false }
-        reload()
+        await refresh()
+        guard activity == .idle else { return }
         let stage = self.stage
         var phone: Reachability? = nil
         switch stage {
@@ -189,7 +236,7 @@ final class RenewerModel {
         decision = decided
         note(stage, decided, phone)
         switch decided {
-        case .renew(let device):
+        case .renew(let device) where autoRenew: // finding the iPhone takes a while: it may be off by now
             await renew(automatic: true, device: device)
         case .waitForPhone(notify: true):
             if let expires {
@@ -231,18 +278,23 @@ final class RenewerModel {
     // MARK: Renewing
 
     private func renew(automatic: Bool, device chosen: String?) async {
-        guard !renewing else { return }
-        reload()
+        guard activity == .idle else { return }
+        activity = activity.after(.started)
+        await refresh()
+        guard activity.isRenewing else { return }
+        await runRenewal(automatic: automatic, device: chosen)
+        activity = activity.after(.ended)
+        now = Date()
+        await settle()
+        if !automatic { scheduleChecks(after: 60) }
+    }
+
+    private func runRenewal(automatic: Bool, device chosen: String?) async {
         let startedAt = Date()
         let before = expiry?.expires
         guard let snapshot = state?.shortSnapshot else {
             refuse(.noBuild, automatic: automatic, at: startedAt, before: before)
             return
-        }
-        renewing = true
-        defer {
-            renewing = false
-            now = Date()
         }
         var target = chosen
         if target == nil {
@@ -262,21 +314,19 @@ final class RenewerModel {
 
         log.write("Renewing (\(automatic ? "automatic" : "Renew Now")): snapshot \(snapshot) on iPhone \(device).")
         let sink = log
-        let result = await Runner.run(RunRequest(
-            executable: configuration.renewScript,
-            arguments: ["--device", device],
-            environment: Runner.environment(developerDir: configuration.developerDir),
-            directory: configuration.repository,
-            timeout: configuration.renewTimeout,
-            streamsLines: true,
-            onLine: { line in sink.write(line) }))
+        let result = await Runner.run(configuration.renewal(["--device", device]) { [weak self] line in
+            sink.write(line)
+            guard let step = RenewScript.step(in: line) else { return }
+            // In the order the lines came, which a task for each would not promise.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.reach(step) } }
+        })
         let finishedAt = Date()
         if let failure = result.launchFailure { log.write("renew.sh couldn't start: \(failure)") }
         let outcome = RenewScript.outcome(
             status: result.status, output: result.lines, timedOut: result.timedOut,
             couldNotStart: result.launchFailure != nil)
 
-        reload()
+        await reload()
         var after: Date? = nil
         if outcome.succeeded {
             if let recorded = state?.profileExpires, let installedAt = state?.installedAt,
@@ -327,7 +377,10 @@ final class RenewerModel {
                 post(.failed, words, for: expires)
             }
         }
-        if !automatic { scheduleChecks(after: 60) }
+    }
+
+    private func reach(_ step: RenewalStep) {
+        activity = activity.after(.reached(step))
     }
 
     /// Renew Now that didn't start renew.sh: the reason becomes the last result.
@@ -353,10 +406,6 @@ final class RenewerModel {
     }
 
     private func saveRecord() {
-        do {
-            try OwnerOnlyFile.write(record.encoded(), to: configuration.paths.recordFile)
-        } catch {
-            log.write("Couldn't save renewer.json: \(error.localizedDescription)")
-        }
+        files.save(record)
     }
 }

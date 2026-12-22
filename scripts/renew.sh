@@ -69,7 +69,15 @@ restore_needed=0
 tmp=""
 started=$SECONDS
 
-say() { printf 'renew.sh: %s\n' "$*"; }
+# The Mac app reads this through a pipe, and may be quit in the middle of a renewal. The install goes on without it: a
+# write then fails instead of ending the script. (A caught signal, unlike an ignored one, is not passed on to tools.)
+trap : PIPE
+say() {
+  printf 'renew.sh: %s\n' "$*" 2>/dev/null && return 0
+  # No reader. The echo empties bash's buffer of the lost line, so it cannot turn up in a later $(...).
+  exec > /dev/null 2>&1
+  echo
+}
 die() { local code=$1; shift; say "$*"; exit "$code"; }
 
 usage() { /usr/bin/awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; }
@@ -531,6 +539,7 @@ fi
 
 # 5. Build. -allowProvisioningUpdates lets Xcode make a fresh 7-day profile for the Personal Team. Nice 19 and two jobs:
 #    the build must not slow the Mac down while someone is using it.
+#    macOS lists the apps it finds among the Mac's own, but looks into no folder whose name ends in .noindex.
 if out_of_time; then die 78 "the time limit was reached before the build started."; fi
 say "building for iOS (this renews the signing profile)..."
 /bin/mkdir -p "$RENEWER_DIR"
@@ -538,7 +547,7 @@ build_status=0
 # shellcheck disable=SC2016  # the $1 and $@ belong to the inner bash
 run_limited "$(seconds_left)" "$BUILD_LOG" /bin/bash -c 'cd "$1" && shift && exec "$@"' _ "$src" \
   /usr/bin/nice -n 19 "$XCRUN" xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
-  -destination 'generic/platform=iOS' -derivedDataPath build/ios -jobs 2 -allowProvisioningUpdates build \
+  -destination 'generic/platform=iOS' -derivedDataPath build/ios.noindex -jobs 2 -allowProvisioningUpdates build \
   || build_status=$?
 /bin/chmod 600 "$BUILD_LOG" 2>/dev/null || true
 if [ "$build_status" -eq 124 ]; then
@@ -550,9 +559,9 @@ elif [ "$build_status" -ne 0 ]; then
   fi
   die 76 "the build failed (see $BUILD_LOG)."
 fi
-app=$(/usr/bin/find "$src/build/ios/Build/Products" -maxdepth 2 -type d -name "$APP_NAME" -path '*-iphoneos/*' \
+app=$(/usr/bin/find "$src/build/ios.noindex/Build/Products" -maxdepth 2 -type d -name "$APP_NAME" -path '*-iphoneos/*' \
       2>/dev/null | /usr/bin/head -n 1)
-if [ -z "$app" ]; then die 1 "the build finished, but no $APP_NAME was found under build/ios/Build/Products/*-iphoneos/."; fi
+if [ -z "$app" ]; then die 1 "the build finished, but no $APP_NAME was found under build/ios.noindex/Build/Products/*-iphoneos/."; fi
 say "built."
 
 # 6. The end date, from the profiles inside the app that is about to be installed: the app's and its extensions'.

@@ -3,33 +3,41 @@ import RenewerCore
 import UserNotifications
 
 /// Mac notifications. Only the installed app posts them: a bare executable (a development run) has no bundle id to
-/// post with, so it logs the words instead.
+/// post with, and a test run must not show any, so they log the words instead.
 @MainActor
-final class Notifier {
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let log: FileLog
     let isAvailable: Bool
 
-    init(log: FileLog) {
+    init(log: FileLog, isAllowed: Bool) {
         self.log = log
-        isAvailable = Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+        isAvailable = isAllowed && Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
-    /// Asked at launch, while someone is looking (macOS shows its question once), not at 2 a.m. when one is needed.
+    /// Without this, a notice that comes while the app is in front would not be seen, and each comes only once.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
+    }
+
+    /// Asked while someone is looking (macOS shows its question once), not at 2 a.m. when one is needed.
     func requestPermission() {
         guard isAvailable else { return }
         let log = self.log
+        UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { @Sendable granted, error in
             if let error {
                 log.write("Notifications: asking for permission failed: \(error.localizedDescription)")
             } else if !granted {
-                log.write("Notifications are off for BoomBoom Renewer (System Settings › Notifications).")
+                log.write("Notifications are off for this app (System Settings › Notifications).")
             }
         }
     }
 
     func post(_ notice: Notice, words: NoticeWords) {
         guard isAvailable else {
-            log.write("Notification not shown (not running as the installed app): \(words.title) \(words.body)")
+            log.write("Notification not shown (only the installed app shows them): \(words.title) \(words.body)")
             return
         }
         let content = UNMutableNotificationContent()

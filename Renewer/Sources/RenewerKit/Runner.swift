@@ -130,14 +130,19 @@ enum Runner {
 }
 
 /// The check before a renewal: is the iPhone reachable.
-struct Probes: Sendable {
+public struct Probes: Sendable {
     let configuration: AppConfiguration
     let log: FileLog?
 
+    public init(configuration: AppConfiguration, log: FileLog?) {
+        self.configuration = configuration
+        self.log = log
+    }
+
     /// `xcrun devicectl list devices`: lists what the Mac knows; it never changes anything on the iPhone.
-    func phone(preferring device: String?) async -> Reachability {
+    public func phone(preferring device: String?) async -> Reachability {
         let result = await Runner.run(RunRequest(
-            executable: URL(filePath: "/usr/bin/xcrun"),
+            executable: configuration.xcrun,
             arguments: ["devicectl", "list", "devices", "--quiet", "--timeout", "30", "--json-output", "-"],
             environment: Runner.environment(developerDir: configuration.developerDir),
             directory: nil, timeout: configuration.probeTimeout))

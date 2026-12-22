@@ -102,6 +102,18 @@ struct RenewScriptContractTests {
         /// Runs renew.sh. `env` adds to or replaces the fake machine's environment.
         @discardableResult
         func renew(_ arguments: [String] = [], env: [String: String] = [:]) throws -> Result {
+            let process = process(arguments, env: env)
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return Result(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
+        }
+
+        /// renew.sh in this fake Mac, ready to run.
+        func process(_ arguments: [String], env: [String: String] = [:]) -> Process {
             let process = Process()
             process.executableURL = URL(filePath: "/bin/bash")
             process.arguments = [repo.appending(path: "scripts/renew.sh").path(percentEncoded: false)] + arguments
@@ -115,14 +127,8 @@ struct RenewScriptContractTests {
             environment["FAKE_BASE"] = base.path(percentEncoded: false)
             for (key, value) in env { environment[key] = value }
             process.environment = environment
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
             process.standardInput = FileHandle.nullDevice
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return Result(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
+            return process
         }
 
         func calls() -> [String] {
@@ -136,6 +142,12 @@ struct RenewScriptContractTests {
             #!/bin/bash
             # Fake xcrun: devicectl list devices, devicectl device install app, xcodebuild.
             echo "$*" >> "$FAKE_BASE/calls.log"
+            # While hold-<step> is there, say so and wait (at most 30 s).
+            hold() {
+              [ -e "$FAKE_BASE/hold-$1" ] || return 0
+              : > "$FAKE_BASE/holding-$1"
+              for _ in $(seq 600); do [ -e "$FAKE_BASE/hold-$1" ] || break; sleep 0.05; done
+            }
             case "$1" in
               devicectl)
                 if [ "$2" = list ]; then
@@ -143,13 +155,15 @@ struct RenewScriptContractTests {
                   while [ $# -gt 0 ]; do [ "$1" = "--json-output" ] && out="$2"; shift; done
                   cp "$FAKE_BASE/devices.json" "$out"
                 else
+                  hold install
                   if [ -e "$FAKE_BASE/install-fails" ]; then cat "$FAKE_BASE/install-fails" >&2; exit 1; fi
                   echo "App installed"
                 fi ;;
               xcodebuild)
+                hold build
                 if [ -e "$FAKE_BASE/build-sleeps" ]; then exec /bin/sleep 60; fi
                 if [ -e "$FAKE_BASE/build-fails" ]; then cat "$FAKE_BASE/build-fails"; exit 65; fi
-                app=build/ios/Build/Products/Release-iphoneos/BoomBoom.app
+                app=build/ios.noindex/Build/Products/Release-iphoneos/BoomBoom.app
                 mkdir -p "$app"
                 { printf '\\x30\\x82\\x01garbage'; cat "$FAKE_BASE/profile.plist"; printf 'tail\\x00\\x01'; } \\
                   > "$app/embedded.mobileprovision"
@@ -225,13 +239,14 @@ struct RenewScriptContractTests {
         try box.setProfile(expires: Date().addingTimeInterval(7 * 86_400))
         let result = try box.renew(["--device", box.iPhone])
         #expect(result.status == 0, "\(result.output)")
+        #expect(result.lines.compactMap { RenewScript.step(in: $0) } == [.preparing, .building, .installing])
         let second = try #require(box.state())
         #expect(second.snapshot == first.snapshot, "the snapshot did not change")
         #expect(second.builtFrom == "snapshot")
         #expect(second.snapshotAt == first.snapshotAt)
         #expect(second.profileExpires != first.profileExpires)
         let built = try String(
-            contentsOf: box.snapshot.appending(path: "build/ios/Build/Products/Release-iphoneos/BoomBoom.app/App/Main.swift"),
+            contentsOf: box.snapshot.appending(path: "build/ios.noindex/Build/Products/Release-iphoneos/BoomBoom.app/App/Main.swift"),
             encoding: .utf8)
         #expect(built == "let version = 1\n")
         #expect(!result.output.contains("did not move"))
@@ -536,6 +551,35 @@ struct RenewScriptContractTests {
         let source = try String(contentsOf: box.snapshot.appending(path: "App/Main.swift"), encoding: .utf8)
         #expect(source == "let version = 1\n")
         #expect(!result.output.contains("differ"), "\(result.output)")
+    }
+
+    // MARK: The reader goes away (the Mac app is quit) and the renewal goes on to its end
+
+    @Test(.enabled(if: xcodeInstalled), arguments: ["build", "install"])
+    func losingTheReaderDoesNotStopARenewal(during step: String) throws {
+        let box = try Sandbox()
+        try box.write("hold-\(step)", "", in: box.base)
+        let process = box.process(["--from-tree"])
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: box.base.appending(path: name).path) }
+        let deadline = Date().addingTimeInterval(30)
+        while !exists("holding-\(step)"), process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        #expect(exists("holding-\(step)"))
+        try pipe.fileHandleForReading.close()
+        try FileManager.default.removeItem(at: box.base.appending(path: "hold-\(step)"))
+        process.waitUntilExit()
+
+        #expect(process.terminationReason == .exit)
+        #expect(process.terminationStatus == RenewScript.done)
+        #expect(box.calls().filter { $0.contains("install app") }.count == 1)
+        let state = try #require(box.state())
+        #expect(state.device == box.iPhone)
+        #expect(abs(try #require(state.profileExpires).timeIntervalSinceNow - 6.5 * 86_400) < 600)
+        let left = try FileManager.default.contentsOfDirectory(atPath: box.support.path(percentEncoded: false))
+        #expect(!left.contains("renew.lock") && !left.contains { $0.hasPrefix(".run.") }, "\(left)")
     }
 
     // MARK: The script's header and RenewerCore list the same exit codes

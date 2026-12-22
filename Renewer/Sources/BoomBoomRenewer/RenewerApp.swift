@@ -1,5 +1,6 @@
 import AppKit
 import RenewerCore
+import RenewerKit
 import SwiftUI
 
 /// The menu-bar item (LSUIElement: no Dock icon, no windows).
@@ -11,8 +12,9 @@ struct RenewerApp: App {
     init() {
         let configuration = AppConfiguration.resolve(
             arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment, bundle: .main)
-        let model = RenewerModel(configuration: configuration)
+        let model = RenewerModel(configuration: configuration, host: .ownApp)
         _model = State(initialValue: model)
+        Task { NSApplication.shared.setActivationPolicy(.accessory) }
         model.start()
     }
 

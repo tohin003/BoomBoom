@@ -19,6 +19,12 @@ public struct RenewerPaths: Equatable, Sendable {
         self.profileFolders = profileFolders
     }
 
+    /// As renew.sh is given it (`BOOMBOOM_RENEWER_DIR`), so script and app always use the same folder.
+    public var supportFolderPath: String {
+        let path = supportFolder.path(percentEncoded: false)
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
     /// Written by renew.sh after a successful install: the build on the iPhone and its profile's dates.
     public var stateFile: URL { supportFolder.appending(path: "state.json") }
     /// The renewer's own memory: Renew Automatically, the last result, the notices already posted.

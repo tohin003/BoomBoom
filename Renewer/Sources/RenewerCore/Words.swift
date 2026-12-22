@@ -94,6 +94,19 @@ public struct MenuWords: Equatable, Sendable {
     }
 }
 
+/// The words in BoomBoom's own menu bar panel, which has room for two: where things stand, and a note under it.
+public struct PanelWords: Equatable, Sendable {
+    /// "Expires Fri 6 Nov at 02:07", "Expired 2 days ago", "Renewing: building…".
+    public var state: String
+    /// How the last renewal ended, what to do about it, when the next automatic one is due. Nil with nothing to say.
+    public var note: String?
+
+    public init(state: String, note: String?) {
+        self.state = state
+        self.note = note
+    }
+}
+
 public enum Words {
     public static func menu(_ facts: MenuFacts, calendar: Calendar = .current, locale: Locale = .current) -> MenuWords {
         MenuWords(
@@ -102,6 +115,26 @@ public enum Words {
             note: facts.expiry?.source == .xcodeProfile ? Copy.fromXcode : nil,
             plan: plan(facts, calendar: calendar, locale: locale),
             result: result(facts, calendar: calendar, locale: locale))
+    }
+
+    public static func panel(
+        _ facts: MenuFacts, activity: RenewerActivity, calendar: Calendar = .current, locale: Locale = .current
+    ) -> PanelWords {
+        if case .renewing(let step) = activity {
+            return PanelWords(state: Copy.renewing(step), note: Copy.panelRenewingNote)
+        }
+        var state = expiry(facts, calendar: calendar, locale: locale)
+        if let expires = facts.expiry?.expires, expires <= facts.now {
+            state = Copy.expiredAgo(TimeWords.span(facts.now.timeIntervalSince(expires)))
+        }
+        if activity == .elsewhere { return PanelWords(state: state, note: Copy.panelElsewhere) }
+        var notes = lastAttempt(facts, calendar: calendar, locale: locale) ?? []
+        if facts.expiry?.source == .xcodeProfile { notes.append(Copy.fromXcode) }
+        if facts.stage != .off { notes.append(plan(facts, calendar: calendar, locale: locale)) }
+        let note = notes.map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
+            // A saved reason names the button as the menu writes it.
+            .replacingOccurrences(of: Copy.renewNow, with: Copy.panelRenewNow)
+        return PanelWords(state: state, note: note.isEmpty ? nil : note)
     }
 
     static func bar(_ facts: MenuFacts) -> String {
@@ -144,21 +177,23 @@ public enum Words {
     }
 
     static func result(_ facts: MenuFacts, calendar: Calendar, locale: Locale) -> [String] {
-        if let attempt = facts.lastAttempt {
-            let finished = attempt.finishedAt ?? attempt.at
-            // renew.sh run by hand since then wins: its install is the newer news.
-            let installedSince = facts.installedAt.map { $0 > finished.addingTimeInterval(5) } ?? false
-            if !installedSince {
-                let when = TimeWords.when(finished, now: facts.now, calendar: calendar, locale: locale)
-                if attempt.succeeded {
-                    return [attempt.dateMoved == false ? Copy.renewedUnmoved(when) : Copy.renewed(when)]
-                }
-                return [Copy.couldNotRenew(when), attempt.message ?? Copy.seeLog]
-            }
-        }
+        if let attempt = lastAttempt(facts, calendar: calendar, locale: locale) { return attempt }
         if let installed = facts.installedAt {
             return [Copy.installed(TimeWords.when(installed, now: facts.now, calendar: calendar, locale: locale))]
         }
         return [Copy.notRenewedYet]
+    }
+
+    /// How the last renewal ended. Nil when there was none, or renew.sh was run by hand since: its install is the
+    /// newer news.
+    static func lastAttempt(_ facts: MenuFacts, calendar: Calendar, locale: Locale) -> [String]? {
+        guard let attempt = facts.lastAttempt else { return nil }
+        let finished = attempt.finishedAt ?? attempt.at
+        if let installed = facts.installedAt, installed > finished.addingTimeInterval(5) { return nil }
+        let when = TimeWords.when(finished, now: facts.now, calendar: calendar, locale: locale)
+        if attempt.succeeded {
+            return [attempt.dateMoved == false ? Copy.renewedUnmoved(when) : Copy.renewed(when)]
+        }
+        return [Copy.couldNotRenew(when), attempt.message ?? Copy.seeLog]
     }
 }
