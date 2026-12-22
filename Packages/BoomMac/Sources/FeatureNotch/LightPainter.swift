@@ -171,47 +171,70 @@ struct LightShader: Sendable {
         float2 p = in.at * u.size;
         float x = p.x - u.middle, out = abs(x), whole = max(u.middle, u.size.x - u.middle);
 
-        // How far from the edge: the screen's top, and round the notch, the corner between them turned as tightly as
-        // the black shape turns it.
-        float edge = p.y, d = p.y, under = 0;
+        // How far from the black edge: the screen's top and round the notch, the corner between them rounded off.
+        float edge = p.y, d = p.y;
+        float beside = max(out - u.half_, 0.0), drape = exp(-pow(beside / drapeWidth, drapePower));
+        // How much light may be here beyond what the titles bear: any amount under the notch, less and less round its
+        // corner, nothing beside it. `near` is 1 at the edge and 0 where the titles begin.
+        float room = 0, full = 0, cover = 0, near = 1 - smoothstep(0.0, u.height > 0 ? 4.0 : 7.0, p.y);
         if (u.height > 0) {
             float2 q = float2(out - (u.half_ - u.cornerRadius), p.y - (u.height - u.cornerRadius));
-            float box = length(max(q, 0)) + min(max(q.x, q.y), 0.0) - u.cornerRadius;
+            float far = length(max(q, 0)), box = far + min(max(q.x, q.y), 0.0) - u.cornerRadius;
             edge = max(rounded(p.y, box, 6), 0.0);
+            near = max(near, saturate(1 - 0.25 * box));
             // The halo hangs from the notch's lower edge and, beside it, from a curve that runs up to the screen's
             // edge: one light, with no step where the notch ends.
-            float beside = max(out - u.half_, 0.0), drape = exp(-pow(beside / drapeWidth, drapePower));
             float over = p.y - u.height * drape;
             d = 0.5 * (over + sqrt(over * over + 16));
-            // Below the menu bar there are no titles to spare.
-            under = smoothstep(-6.0, 3.0 + 0.3 * beside, p.y - u.height) * drape;
+            // The way along the notch's edge, from the middle of the lower one and round the corner: whatever goes by it
+            // is the same straight out from the edge, so nothing sticks out at the corner.
+            float turn = 1 - max(q.y, 0.0) / max(far, 0.001);
+            float along = 0.5 * (q.x - sqrt(q.x * q.x + 700)) + 62 * turn;
+            // Below the menu bar there are no titles to spare: the farther down, the farther to the sides it may go.
+            float below = max(p.y - u.height, 0.0);
+            room = exp(5.8 - 1.1 * sqrt(max(along + 60 - 30 * below / (32 + below), 0.0)));
+            full = min(room, 1.0);
+            // There it covers what is underneath too, in the same bell, so that no upright side shows.
+            cover = 1 - smoothstep(-10.0, 24 + 3 * below, along);
         }
 
         float4 here = curve(profile, samples, pow(saturate(out / whole), 1 / 1.5) * float(samples - 1));
         float seen = saturate(here.w + (x < 0 ? -1 : 1) * u.drift * sin(M_PI_F * saturate(here.w)));
         float3 color = curve(strip, colors, seen * float(colors) - 0.5).rgb;
 
-        // The halo. Over the menu bar's titles and icons it comes near `titleLight` and never past it; all its
-        // strength is in the few points above them.
-        float bright = max(dot(color, float3(0.2126, 0.7152, 0.0722)), 0.1);
-        float spared = here.x / (1 + here.x * bright / u.titleLight), depth = max(here.y, 0.5);
-        float shape = 0.6 * exp(-d / depth) + 0.4 * exp(-pow(d / (2 * depth), 2));
-        float e = mix(spared, here.x, under) * shape + 0.5 * here.x * exp(-edge / 1.6);
+        // One body: solid at the edge, thinning out into the halo without an end of its own. Over the menu bar's titles
+        // and icons it comes near `titleLight` and never past it.
+        here.xz *= 1 + 0.35 * u.tilt * x / sqrt(x * x + 120 * 120);
+        float bright = max(dot(color, float3(0.2126, 0.7152, 0.0722)), 0.1), depth = max(here.y, 0.5);
+        float core = 8 * here.z + 2 * here.x;
+        core *= 1.5 / sqrt(1 + 0.4 * core);
+        // Beside the notch it hangs from its curve; where it is full it thins out straight away from the edge, or it would
+        // end in upright sides.
+        float down = mix(d, edge, full) / depth, body = here.x * (0.6 * exp(-down) + 0.4 * exp(-0.25 * down * down));
+        float rim = exp(-edge / (2.4 + 4 * depth / (depth + 15)));
+        float most = u.titleLight / bright * (0.6 + 12 / (30 + edge)), more = 1.9 * body + core * rim;
+        body = body * most / sqrt(body * body + most * most) + more * room / sqrt(more * more + room * room);
+        // Along the notch's sides and the screen's edge only its thin core is left.
+        float thin = u.height > 0 ? saturate(1 - edge * edge / 4.5) : 1, line = near * thin * thin;
+        float e = body + core * (0.25 + 0.4 * drape) * line * line;
         // Nothing is left where the window ends.
-        float left = saturate(1 - pow(p.y / u.size.y, 3));
-        e = (e * left * left + here.z * exp(-edge * edge)) * (1 + 0.35 * u.tilt * x / sqrt(x * x + 120 * 120));
+        float way = p.y / u.size.y, left = 1 - way * way * way;
+        e *= left * left;
 
-        // Where it is strongest it turns white-hot, and brighter than white where the screen can.
-        float3 lit = mix(color, float3(1), 0.6 * smoothstep(1.0, 4.0, e)) * u.headroom * (1 - exp(-e / u.headroom));
-        float3 shown = encoded(lit);
-        float peak = max(max(shown.r, shown.g), shown.b);
+        // At a strong hit it turns lighter right at the edge, and all of it brighter than white where the screen can.
+        float hit = max(near, full);
+        float3 lit = mix(color, float3(1), 0.4 * hit * rim * rim * saturate((here.x - 1.2) / 1.8));
+        float top = 1 + (u.headroom - 1) * hit * saturate(0.4 * here.x);
+        float strength = 1 - exp(-e / top);
+        float3 shown = encoded(lit * top * strength);
         // A little grain, less than one step of the screen's, so the long falloff shows no bands.
+        float peak = max(max(shown.r, shown.g), shown.b);
         float grain = (hash(in.position.xy) + hash(in.position.yx + 71) - 1) / 255;
-        shown = max(shown + grain * smoothstep(0.0, 0.03, peak), 0);
-        // An alpha smaller than the colour adds light to what is underneath instead of covering it; over the titles
-        // it is smaller still, or white ones would go dim.
-        float cover = min(0.8 * peak, mix(0.1, 0.8, max(under, exp(-edge * edge / 9))));
-        return float4(shown, cover);
+        shown = max(shown + grain * saturate(peak / 0.03), 0);
+        // It covers what is underneath as much as it shines. Only over the titles it adds its light instead: they
+        // would go dim.
+        float solid = sqrt(min(top * strength, 1.0));
+        return float4(shown, mix(solid * 0.12 / (solid + 0.12), solid, max(near, cover)));
     }
     """
 }

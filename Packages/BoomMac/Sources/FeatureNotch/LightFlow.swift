@@ -238,7 +238,7 @@ struct LightProfile {
                 let passing = far * loud * 0.22 * exp(-1.2 * out)
                 (usual.halo, usual.rim) = (gain * (end * calm + 2 * passing), gain * (end * edge + 1.5 * passing))
             }
-            total += width * Self.light(usual, beside: x - middle / 2, notchHeight: notchHeight)
+            total += width * Self.light(usual, at: x, half: middle / 2, notchHeight: notchHeight)
             // A swell brings the colour it started with to those it passes.
             sample.seen = total * (1 - 0.4 * carried * (1 - out) * (1 - out))
             samples.append(sample)
@@ -249,7 +249,7 @@ struct LightProfile {
     /// A swell as it lies on the edge at one moment, in points.
     private struct Run {
         let drum: Drum
-        private let hit: Double, crest: Double, width: Double, strength: Double
+        private let hit: Double, crest: Double, width: Double, behind: Double, strength: Double
 
         init(_ swell: Swell, halfWidth: Double, middle: Double) {
             drum = swell.drum
@@ -262,6 +262,8 @@ struct LightProfile {
             }
             crest = start + (halfWidth - start) * swell.way
             width = narrow + wider * crest
+            // Just after it has left, the light under the notch is still full: no hole opens there.
+            behind = width * (1.3 + 0.8 * exp(-pow(crest / 250, 2)))
             // Half of it at once, all of it three pictures later: it blooms, it does not flash.
             strength = most * swell.strength * (1 - pow(swell.way, 5)) * (0.5 + 0.5 * min(swell.age / 0.05, 1))
         }
@@ -272,7 +274,7 @@ struct LightProfile {
 
         /// 1 at the crest; steeper ahead of it than behind.
         private func shape(at x: Double) -> Double {
-            let away = (x - crest) / (x > crest ? width : 1.3 * width)
+            let away = (x - crest) / (x > crest ? width : behind)
             return exp(-away * away)
         }
     }
@@ -290,12 +292,20 @@ struct LightProfile {
         return tones[index] + (tones[index + 1] - tones[index]) * smooth
     }
 
-    /// About how much light one column of the picture holds, `beside` points from the notch: as the shader draws it,
-    /// summed down, for a colour of middling brightness.
-    private static func light(_ sample: Sample, beside: Double, notchHeight: Double) -> Double {
-        let spared = sample.halo / (1 + sample.halo * 0.35 / LightPainter.titleLight)
-        let drape = notchHeight > 0 ? exp(-pow(max(beside, 0) / drapeWidth, drapePower)) : 0
-        let hanging = (spared + (sample.halo - spared) * drape) * 1.31 * sample.depth
-        return hanging + (beside > 0 ? spared * notchHeight * drape : 0) + 0.8 * sample.halo + 0.89 * sample.rim
+    /// About how much light one column of the picture holds, `x` points from the middle: as the shader draws it, summed
+    /// down, for a colour of middling brightness. Where it is solid, more of it only makes the solid part deeper.
+    private static func light(_ sample: Sample, at x: Double, half: Double, notchHeight: Double) -> Double {
+        func solid(_ light: Double) -> Double { log(1 + 1.6 * light) }
+        let beside = max(x - half, 0), drape = exp(-pow(beside / drapeWidth, drapePower))
+        // How much of the column has the light's full strength, and how much keeps to what the titles bear.
+        let inside = x - half + 8, along = 0.5 * (inside - (inside * inside + 700).squareRoot())
+        let full = notchHeight > 0 && beside == 0 ? min(exp(5.8 - 1.1 * max(along + 52, 0).squareRoot()), 1) : 0
+        let strength = 8 * sample.rim + 2 * sample.halo, core = 1.5 * strength / (1 + 0.4 * strength).squareRoot()
+        let most = 0.8 * LightPainter.titleLight / 0.35
+        let spared = 1.31 * sample.depth * most * asinh(sample.halo / most)
+            + (beside > 0 ? notchHeight * drape * sample.halo / hypot(1, sample.halo / most) : 0)
+            + (notchHeight > 0 ? 0.8 : 2.8) * solid(core * (0.25 + 0.4 * drape))
+        return full * ((2.4 + 4 * sample.depth / (sample.depth + 15)) * solid(core) + 1.31 * sample.depth * solid(2.4 * sample.halo))
+            + (1 - full) * spared
     }
 }
