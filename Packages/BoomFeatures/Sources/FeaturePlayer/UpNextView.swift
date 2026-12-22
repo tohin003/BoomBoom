@@ -166,9 +166,20 @@ private struct QueueList: UIViewRepresentable {
         private enum Stage {
             /// Nothing shown yet: the first rows appear without animation.
             case empty
-            /// Rows shown; the list still has to scroll past the playing entry once it is among them.
+            /// Rows given; the list still has to open past the playing entry once it is among them.
             case waitingForCurrent
             case settled
+        }
+
+        /// Opens past the playing entry in the layout that makes its first rows: scrolled after that one, the list
+        /// would make a screenful of rows twice, the second time while the cover is already moving.
+        private final class QueueView: UICollectionView {
+            var willLayOut: (() -> Void)?
+
+            override func layoutSubviews() {
+                if bounds.height > 0 { willLayOut?() }
+                super.layoutSubviews()
+            }
         }
 
         private struct Row: Equatable {
@@ -203,7 +214,8 @@ private struct QueueList: UIViewRepresentable {
                 self?.swipeActions(at: indexPath)
             }
             let layout = UICollectionViewCompositionalLayout.list(using: configuration)
-            let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+            let view = QueueView(frame: .zero, collectionViewLayout: layout)
+            view.willLayOut = { [weak self] in self?.openPastCurrent() }
             view.backgroundColor = .clear
             view.delegate = self
             view.contentInset.bottom = 24
@@ -271,18 +283,19 @@ private struct QueueList: UIViewRepresentable {
             snapshot.appendItems(ids.map(Item.entry) + [.autoplay])
             snapshot.reconfigureItems(changed.map(Item.entry))
             dataSource.apply(snapshot, animatingDifferences: !isFirst)
+            if stage == .waitingForCurrent { collectionView?.setNeedsLayout() }
+        }
 
-            if stage == .waitingForCurrent, let currentIndex {
-                stage = .settled
-                // The playing song stands above the list already: the first row is the one after it.
-                Task { @MainActor [weak self] in
-                    guard let view = self?.collectionView, currentIndex + 1 < view.numberOfItems(inSection: 0) else {
-                        return
-                    }
-                    view.layoutIfNeeded()
-                    view.scrollToItem(at: IndexPath(item: currentIndex + 1, section: 0), at: .top, animated: false)
-                }
-            }
+        /// The playing song stands above the list already: the first row is the one after it.
+        private func openPastCurrent() {
+            guard stage == .waitingForCurrent, let view = collectionView,
+                  let currentIndex = dataSource?.snapshot().itemIdentifiers.firstIndex(where: { item in
+                      if case .entry(let id) = item { rows[id]?.isCurrent == true } else { false }
+                  })
+            else { return }
+            stage = .settled
+            guard currentIndex + 1 < view.numberOfItems(inSection: 0) else { return }
+            view.scrollToItem(at: IndexPath(item: currentIndex + 1, section: 0), at: .top, animated: false)
         }
 
         private func didReorder(_ transaction: NSDiffableDataSourceTransaction<Int, Item>) {

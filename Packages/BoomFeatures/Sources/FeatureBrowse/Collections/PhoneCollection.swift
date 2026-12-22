@@ -6,6 +6,67 @@ import SwiftUI
 
 // The iPhone's album and playlist: a native list of songs under a centred cover, with the shelves after them.
 
+/// An album's or playlist's page from the slide that brings it to its songs. `card` is what the tapped card said of it.
+struct ArrivingCollection<Value, Content: View>: View {
+    let state: LoadState<Value>
+    let card: Value?
+    let retry: () -> Void
+    @ViewBuilder let content: (Value, CollectionArrival.Part) -> Content
+
+    @State private var arrival = CollectionArrival.arriving
+
+    var body: some View {
+        let part = arrival.part(of: state, hasCard: card != nil)
+        Group {
+            if part != .none, let value = part == .whole ? state.value : card {
+                content(value, part)
+            } else {
+                LoadStateView(state: arrival == .settled ? state : .loading, style: .collection, retry: retry) { _ in }
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: part)
+        .background(ArrivalReader { arrival = .settled })
+    }
+}
+
+/// Says when the page it is in has come to rest, or at once when nothing slides.
+private struct ArrivalReader: UIViewControllerRepresentable {
+    let onRest: () -> Void
+
+    func makeUIViewController(context: Context) -> Reader {
+        let reader = Reader()
+        reader.onRest = onRest
+        return reader
+    }
+
+    func updateUIViewController(_ reader: Reader, context: Context) {}
+
+    final class Reader: UIViewController {
+        var onRest: (() -> Void)?
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            restAfterSlide()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            restAfterSlide()
+        }
+
+        /// The navigation controller is asked: SwiftUI tells the controllers inside a page `animated: false` in a slide too.
+        private func restAfterSlide() {
+            guard let slide = navigationController?.transitionCoordinator else { return rest() }
+            slide.animate(alongsideTransition: nil) { [weak self] _ in self?.rest() }
+        }
+
+        private func rest() {
+            onRest?()
+            onRest = nil
+        }
+    }
+}
+
 /// The page of an album or a playlist, its songs given by the screen as `CollectionSongRow`s.
 struct CollectionList<Lines: View, Songs: View>: View {
     let artwork: Artwork
@@ -18,6 +79,8 @@ struct CollectionList<Lines: View, Songs: View>: View {
     let download: CollectionDownloadSource
     /// The screen's width: the cover takes its part of it.
     let width: CGFloat
+    /// How much of the page shows (`ArrivingCollection`).
+    let part: CollectionArrival.Part
     let play: (_ shuffled: Bool) -> Void
     @ViewBuilder let lines: () -> Lines
     @ViewBuilder let songs: () -> Songs
@@ -29,20 +92,9 @@ struct CollectionList<Lines: View, Songs: View>: View {
 
     var body: some View {
         List {
-            header.clearListRow()
-            songs()
-            if let closing {
-                Text(closing)
-                    .font(.footnote)
-                    .foregroundStyle(BoomColor.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, BoomMetrics.margin)
-                    .padding(.top, 16)
-                    .clearListRow()
-            }
-            ForEach(shelves) { shelf in
-                ShelfView(shelf).padding(.top, BoomMetrics.shelfSpacing).clearListRow()
-            }
+            front.clearListRow()
+            if part == .frontAndRows { LoadingView(.list).clearListRow() }
+            if part == .whole { whole }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -57,7 +109,26 @@ struct CollectionList<Lines: View, Songs: View>: View {
         .collapsingTitle(title, isShown: isTitleShown)
     }
 
-    private var header: some View {
+    @ViewBuilder
+    private var whole: some View {
+        details.clearListRow()
+        songs()
+        if let closing {
+            Text(closing)
+                .font(.footnote)
+                .foregroundStyle(BoomColor.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, BoomMetrics.margin)
+                .padding(.top, 16)
+                .clearListRow()
+        }
+        ForEach(shelves) { shelf in
+            ShelfView(shelf).padding(.top, BoomMetrics.shelfSpacing).clearListRow()
+        }
+    }
+
+    /// The cover and the title: a row of their own, so that they stay where they are when the rest comes.
+    private var front: some View {
         VStack(spacing: 0) {
             ArtworkView(artwork, width: cover, cornerRadius: 12)
                 .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
@@ -70,6 +141,15 @@ struct CollectionList<Lines: View, Songs: View>: View {
                     .accessibilityAddTraits(.isHeader)
                 if isExplicit { ExplicitBadge() }
             }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, BoomMetrics.margin)
+        .padding(.top, 8)
+    }
+
+    private var details: some View {
+        VStack(spacing: 0) {
             VStack(spacing: 4, content: lines)
                 .font(.footnote)
                 .foregroundStyle(BoomColor.textSecondary)
@@ -85,7 +165,6 @@ struct CollectionList<Lines: View, Songs: View>: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, BoomMetrics.margin)
-        .padding(.top, 8)
         .padding(.bottom, 14)
     }
 }

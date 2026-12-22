@@ -36,7 +36,10 @@ struct RootView: View {
         .background(WindowReader { window in
             if PhoneDiagnostics.madeUpServices == nil { model.start(in: window) }
         })
-        .task { await PhoneDiagnostics.run(services: model.shownServices, router: router, panel: $playerPanel) }
+        .task {
+            await PhoneDiagnostics.run(
+                services: model.shownServices, router: router, panel: $playerPanel, openEqualizer: { sheet = .equalizer })
+        }
         .task {
             // Diagnostic launches can open a screen without a finger: -BoomShow player | equalizer.
             guard let show = UserDefaults.standard.string(forKey: "BoomShow") else { return }

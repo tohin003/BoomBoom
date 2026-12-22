@@ -29,9 +29,18 @@ struct HomeScreen: View {
                 .pageTitle("Home")
                 .id("top")
                 #else
-                LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     page(proxy)
-                    moreRow
+                    LazyVStack {
+                        if model.hasShelvesToMake {
+                            // The finger was faster: it has come to the end of what is made.
+                            Color.clear.frame(height: 300)
+                                .onAppear { model.makeNextShelf() }
+                                .id(model.made)
+                        } else {
+                            moreRow
+                        }
+                    }
                 }
                 .padding(.bottom, 24)
                 #endif
@@ -43,6 +52,15 @@ struct HomeScreen: View {
         }
         .background(BoomColor.background.ignoresSafeArea())
         .tabRootBar("Home")
+        #if os(iOS)
+        .task(id: model.hasShelvesToMake) {
+            while model.hasShelvesToMake {
+                await idleMoment()
+                guard !Task.isCancelled else { return }
+                model.makeNextShelf()
+            }
+        }
+        #endif
         .task(id: services.session.revision) {
             model.sync(revision: services.session.revision, api: services.api)
         }
@@ -88,10 +106,18 @@ struct HomeScreen: View {
         case .failed(let message):
             PageErrorView(message) { model.retry(api: services.api) }
         case .loaded(let feed):
+            #if os(macOS)
             ForEach(feed.content) { shelf in
                 ShelfView(shelf)
                     .padding(.top, BoomMetrics.shelfSpacing)
             }
+            #else
+            ForEach(feed.content.prefix(model.made)) { shelf in
+                ShelfView(shelf)
+                    .loadsArtworkWhenNear()
+                    .padding(.top, BoomMetrics.shelfSpacing)
+            }
+            #endif
         }
     }
 

@@ -16,6 +16,7 @@ struct PlaylistScreen: View {
     @State private var tracker = ScrollTracker()
     #else
     @State private var width: CGFloat = 0
+    @State private var card: Paged<PlaylistPage>?
     #endif
     /// The editor is up (the listener's own playlists only).
     @State private var isEditing = false
@@ -24,6 +25,11 @@ struct PlaylistScreen: View {
     init(id: String) {
         self.id = id
         _model = State(initialValue: PlaylistModel(id: id))
+        #if os(iOS)
+        if case .playlist(let playlist) = TappedCard.last, playlist.id == id {
+            _card = State(initialValue: Paged(content: PlaylistPage(playlist: playlist), more: .end))
+        }
+        #endif
     }
 
     var body: some View {
@@ -108,13 +114,13 @@ struct PlaylistScreen: View {
     }
     #else
     private var page: some View {
-        LoadStateView(state: model.state, style: .collection, retry: { model.retry(api: services.api) }) { list in
+        ArrivingCollection(state: model.state, card: card, retry: { model.retry(api: services.api) }) { list, part in
             let page = list.content
             let download = download(page, continuation: list.more.token)
             CollectionList(
                 artwork: page.playlist.artwork, title: page.playlist.title, description: page.description,
                 shelves: page.shelves, closing: list.more == .end && !page.tracks.isEmpty ? closing(page) : nil,
-                download: download, width: width, play: { play(page, shuffled: $0) }
+                download: download, width: width, part: part, play: { play(page, shuffled: $0) }
             ) {
                 lines(page)
             } songs: {
@@ -140,15 +146,17 @@ struct PlaylistScreen: View {
             }
             .refreshable { await model.refresh(api: services.api) }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if page.isEditable {
-                        Button("Edit playlist", systemImage: "pencil") { isEditing = true }
-                    } else {
-                        Button(savedLabel, systemImage: model.saved.isOn ? "checkmark" : "plus", action: toggleSaved)
-                            .tint(model.saved.isOn ? BoomColor.accent : BoomColor.textPrimary)
+                if part == .whole {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if page.isEditable {
+                            Button("Edit playlist", systemImage: "pencil") { isEditing = true }
+                        } else {
+                            Button(savedLabel, systemImage: model.saved.isOn ? "checkmark" : "plus", action: toggleSaved)
+                                .tint(model.saved.isOn ? BoomColor.accent : BoomColor.textPrimary)
+                        }
+                        CollectionDownloadButton(source: download)
+                        Menu("More actions", systemImage: "ellipsis") { ItemMenu(.playlist(page.playlist)) }
                     }
-                    CollectionDownloadButton(source: download)
-                    Menu("More actions", systemImage: "ellipsis") { ItemMenu(.playlist(page.playlist)) }
                 }
             }
         }

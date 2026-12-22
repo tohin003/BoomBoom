@@ -97,6 +97,17 @@ public enum PlayerSelfCheck {
             await extras.loadLyrics(song: "a", fetch: fetcher.fetch("a", milliseconds: 10))
             check("loaded: a later look does not ask again", fetcher.started == 2, "\(fetcher.started) requests")
         }
+
+        // 5. An answer that comes while the iPhone's cover is still moving shows once it has stopped. Measured by the clock,
+        // not by a pause: on a busy computer a pause can outlast the movement.
+        do {
+            let extras = PlayerExtras(), fetcher = Fetcher()
+            let still = ContinuousClock.now + .milliseconds(300)
+            extras.movesUntil = still
+            await extras.loadLyrics(song: "a", fetch: fetcher.fetch("a", milliseconds: 10))
+            check("cover moving: the answer waits", ContinuousClock.now >= still, "it showed too early")
+            check("cover still: the answer shows", shown(extras, "a") == "loaded a", shown(extras, "a"))
+        }
         #if os(macOS)
         // The Controls menu's keys that go to the text being typed in: Space alone and ⌘ with an arrow, nothing else.
         func key(_ characters: String, _ flags: NSEvent.ModifierFlags) -> NSEvent? {

@@ -53,6 +53,18 @@ extension View {
     }
 }
 
+#if os(iOS)
+/// Returns a moment later, once nothing is being scrolled: while a finger or its fling moves a page, the main run loop is
+/// not in its default mode.
+@MainActor
+func idleMoment() async {
+    try? await Task.sleep(for: .milliseconds(80))
+    await withCheckedContinuation { moment in
+        RunLoop.main.perform(inModes: [.default]) { moment.resume() }
+    }
+}
+#endif
+
 extension ToolbarItemPlacement {
     /// The leading end of the navigation bar; on the Mac, the toolbar's navigation place.
     static var barLeading: ToolbarItemPlacement {

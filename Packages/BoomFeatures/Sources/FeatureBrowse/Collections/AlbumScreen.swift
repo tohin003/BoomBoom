@@ -14,11 +14,15 @@ struct AlbumScreen: View {
     @State private var tracker = ScrollTracker()
     #else
     @State private var width: CGFloat = 0
+    @State private var card: AlbumPage?
     #endif
 
     init(id: String) {
         self.id = id
         _model = State(initialValue: AlbumModel(id: id))
+        #if os(iOS)
+        if case .album(let album) = TappedCard.last, album.id == id { _card = State(initialValue: AlbumPage(album: album)) }
+        #endif
     }
 
     #if os(macOS)
@@ -88,11 +92,11 @@ struct AlbumScreen: View {
     }
     #else
     var body: some View {
-        LoadStateView(state: model.state, style: .collection, retry: { model.retry(api: services.api) }) { page in
+        ArrivingCollection(state: model.state, card: card, retry: { model.retry(api: services.api) }) { page, part in
             let album = page.album
             CollectionList(
                 artwork: album.artwork, title: album.title, isExplicit: album.isExplicit, description: page.description,
-                shelves: page.shelves, closing: closing(page), download: download(page), width: width,
+                shelves: page.shelves, closing: closing(page), download: download(page), width: width, part: part,
                 play: { play(page, shuffled: $0) }
             ) {
                 lines(album)
@@ -104,13 +108,15 @@ struct AlbumScreen: View {
             }
             .refreshable { await model.refresh(api: services.api) }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if page.libraryTokens != nil {
-                        Button(libraryLabel, systemImage: model.library.isOn ? "checkmark" : "plus", action: toggleLibrary)
-                            .tint(model.library.isOn ? BoomColor.accent : BoomColor.textPrimary)
+                if part == .whole {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if page.libraryTokens != nil {
+                            Button(libraryLabel, systemImage: model.library.isOn ? "checkmark" : "plus", action: toggleLibrary)
+                                .tint(model.library.isOn ? BoomColor.accent : BoomColor.textPrimary)
+                        }
+                        CollectionDownloadButton(source: download(page))
+                        Menu("More actions", systemImage: "ellipsis") { ItemMenu(.album(album)) }
                     }
-                    CollectionDownloadButton(source: download(page))
-                    Menu("More actions", systemImage: "ellipsis") { ItemMenu(.album(album)) }
                 }
             }
         }

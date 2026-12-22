@@ -182,8 +182,10 @@ private struct TimedLyrics: View {
         } label: {
             Text(line.text.isEmpty ? "♪" : line.text)
                 .font(lyricsFont(isLarge: isLarge))
-                .foregroundStyle(.white.opacity(isActive ? 1 : 0.6))
+                .foregroundStyle(.white)
                 .blur(radius: CGFloat(min(distance, 4)) * 0.5)
+                // Not in the text's colour: the words would be drawn anew for every picture of the change.
+                .opacity(isActive ? 1 : 0.6)
                 .scaleEffect(isActive ? 1.0 : 0.96, anchor: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .multilineTextAlignment(.leading)

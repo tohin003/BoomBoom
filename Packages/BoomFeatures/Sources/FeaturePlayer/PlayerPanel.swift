@@ -34,6 +34,10 @@ final class PlayerExtras {
         case failed
     }
 
+    /// The iPhone's cover is on its way to the corner until then: an answer waits, as making its rows would hold up the
+    /// movement. Nil on the Mac, where nothing moves.
+    @ObservationIgnored var movesUntil: ContinuousClock.Instant?
+
     private var lyricsLoad: Load<Lyrics?> = .idle
     private var relatedLoad: Load<[Shelf]> = .idle
 
@@ -74,7 +78,9 @@ final class PlayerExtras {
         }
         let leave = { @MainActor in self.leave(slot, request) }
         let result = await withTaskCancellationHandler {
-            await request.result
+            let result = await request.result
+            if let movesUntil { try? await Task.sleep(until: movesUntil) }
+            return result
         } onCancel: {
             Task { await leave() }
         }

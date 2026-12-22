@@ -57,6 +57,7 @@ public struct ItemActions {
                 play(song, in: list.songs, source: source)
             }
         case .album, .artist, .playlist:
+            TappedCard.last = item
             if let endpoint = BrowseEndpoint(item) { navigator.open(endpoint) }
         }
     }
@@ -205,4 +206,11 @@ extension MusicItem {
         case .artist(let artist): URL(string: "https://music.youtube.com/channel/\(artist.id)")
         }
     }
+}
+
+/// The card or row last tapped to open a page: its cover and title are the page's own while the rest is on its way. A
+/// page looks for its own id, so one opened in another way finds nothing here that is not its own.
+@MainActor
+public enum TappedCard {
+    public static var last: MusicItem?
 }

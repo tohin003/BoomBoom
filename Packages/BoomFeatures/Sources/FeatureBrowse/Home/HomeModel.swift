@@ -3,6 +3,18 @@ import BoomModels
 import Foundation
 import Observation
 
+/// The iPhone's Home makes its shelves before they are scrolled to: one made as it came into view held up that picture
+/// by 10 to 25 ms.
+enum ShelvesAhead {
+    /// With the chips, Top picks and Recently played above them, these fill the first screen.
+    static let first = 2
+
+    /// How many shelves there are once the next one is made; nil when none is left.
+    static func next(after made: Int, of count: Int) -> Int? {
+        made < count ? made + 1 : nil
+    }
+}
+
 /// Home's content: the feed for the selected chip, and more shelves as the listener scrolls.
 @MainActor
 @Observable
@@ -12,6 +24,11 @@ final class HomeModel {
     private(set) var selectedChip: Chip?
     /// The shelves on screen and the next part of the feed.
     private(set) var state: LoadState<Paged<[Shelf]>> = .loading
+
+    #if os(iOS)
+    /// How many of the feed's shelves the page has made; the rest come one at a time (`makeNextShelf`).
+    private(set) var made = ShelvesAhead.first
+    #endif
 
     /// The feed itself: a chip tap, Retry or a refresh replaces the request out.
     @ObservationIgnored private let feed = RequestSlot()
@@ -73,7 +90,18 @@ final class HomeModel {
     private func show(_ new: LoadState<Paged<[Shelf]>>) {
         more.cancel()
         state = new
+        #if os(iOS)
+        made = ShelvesAhead.first
+        #endif
     }
+
+    #if os(iOS)
+    var hasShelvesToMake: Bool { ShelvesAhead.next(after: made, of: state.value?.content.count ?? 0) != nil }
+
+    func makeNextShelf() {
+        made = ShelvesAhead.next(after: made, of: state.value?.content.count ?? 0) ?? made
+    }
+    #endif
 
     func loadMore(api: any MusicAPI) {
         guard case .loaded(var feed) = state, let token = feed.more.askable else { return }

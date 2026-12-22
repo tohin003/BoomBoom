@@ -149,7 +149,8 @@ private struct PlayerStage: View {
 }
 
 /// How the cover gives its place to a list and takes it back.
-private let panelSpring = Animation.spring(duration: 0.42, bounce: 0.08)
+private let panelSpring = Animation.spring(duration: panelSpringDuration, bounce: 0.08)
+private let panelSpringDuration = 0.42
 
 /// The lyrics, or Up Next and Related with the switch between them. Fades out at both ends.
 private struct PlayerList: View {
@@ -157,6 +158,7 @@ private struct PlayerList: View {
     @Binding var panel: NowPlayingPanel?
 
     @Environment(AppServices.self) private var services
+    @Environment(PlayerExtras.self) private var extras
 
     var body: some View {
         let player = services.player
@@ -198,6 +200,7 @@ private struct PlayerList: View {
                 }
             }
         }
+        .onAppear { extras.movesUntil = .now + .seconds(panelSpringDuration) }
     }
 }
 #endif

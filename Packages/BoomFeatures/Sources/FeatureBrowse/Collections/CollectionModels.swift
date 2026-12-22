@@ -249,3 +249,29 @@ final class PlaylistModel {
         }
     }
 }
+
+/// Whether the iPhone's page of an album or playlist still slides in. It starts as arriving, and a page that is simply there (a deep
+/// link, the first of its tab) is said to have settled before it is drawn. It never goes back.
+enum CollectionArrival {
+    case arriving, settled
+
+    /// How much of the page shows. A page's list and its buttons take 50 to 100 ms to make, which held up the slide.
+    enum Part {
+        /// Grey shapes, or what went wrong.
+        case none
+        /// The cover and the title, from the card that was tapped.
+        case front
+        /// The same, and grey rows where the songs will be.
+        case frontAndRows
+        case whole
+    }
+
+    func part<Value>(of state: LoadState<Value>, hasCard: Bool) -> Part {
+        switch (self, state) {
+        case (.settled, .loaded): .whole
+        case (.settled, .failed): .none
+        case (.settled, .loading): hasCard ? .frontAndRows : .none
+        case (.arriving, _): hasCard ? .front : .none
+        }
+    }
+}

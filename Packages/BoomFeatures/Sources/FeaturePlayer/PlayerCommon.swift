@@ -51,11 +51,15 @@ struct MarqueeText: View {
 
     @State private var textWidth: CGFloat = 0
     @State private var boxWidth: CGFloat = 0
+    #if os(macOS)
     @State private var phase: CGFloat = 0
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isOnScreen) private var isOnScreen
 
     private let gap: CGFloat = 40
+    /// Seconds before it moves off again.
+    private let rest = 2.5
     private var overflows: Bool { textWidth > boxWidth + 1 && boxWidth > 0 }
 
     var body: some View {
@@ -67,14 +71,10 @@ struct MarqueeText: View {
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { boxWidth = $0 }
             .overlay(alignment: overflows && !reduceMotion ? .leading : alignment) {
                 if overflows && !reduceMotion {
-                    HStack(spacing: gap) {
-                        label
-                        label
-                    }
-                    .offset(x: phase)
-                    .frame(width: boxWidth, alignment: .leading)
-                    .clipped()
-                    .mask(fadeMask)
+                    copies
+                        .frame(width: boxWidth, alignment: .leading)
+                        .clipped()
+                        .mask(fadeMask)
                 } else {
                     label.frame(width: max(boxWidth, 1), alignment: alignment)
                 }
@@ -86,7 +86,23 @@ struct MarqueeText: View {
             }
             .accessibilityElement()
             .accessibilityLabel(text)
+            #if os(macOS)
             .task(id: "\(text)|\(overflows)|\(reduceMotion)|\(isOnScreen)") { await run() }
+            #endif
+    }
+
+    /// The text twice, on its way to the left.
+    private var copies: some View {
+        let pair = HStack(spacing: gap) {
+            label
+            label
+        }
+        #if os(iOS)
+        return SlidingView(distance: textWidth + gap, speed: speed, rest: rest) { pair }
+            .frame(width: 2 * textWidth + gap)
+        #else
+        return pair.offset(x: phase)
+        #endif
     }
 
     private var label: some View {
@@ -94,7 +110,8 @@ struct MarqueeText: View {
             .font(font)
             .foregroundStyle(color)
             .lineLimit(1)
-            .fixedSize()
+            // With Reduce Motion, one too long for its line ends in "…" instead of moving.
+            .fixedSize(horizontal: !(overflows && reduceMotion), vertical: true)
     }
 
     private var fadeMask: some View {
@@ -105,11 +122,12 @@ struct MarqueeText: View {
             ], startPoint: .leading, endPoint: .trailing)
     }
 
+    #if os(macOS)
     private func run() async {
         resetPhase()
         guard overflows, !reduceMotion, isOnScreen else { return }
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(rest))
             guard !Task.isCancelled else { return }
             let distance = textWidth + gap
             let duration = Double(distance / speed)
@@ -125,7 +143,74 @@ struct MarqueeText: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) { phase = 0 }
     }
+    #endif
 }
+
+#if os(iOS)
+/// Slides its content to the left by `distance`, then rests where it began, again and again.
+///
+/// Core Animation moves it, in the system's render server, at 60 pictures a second. Moved by SwiftUI it is worked out in
+/// the app for every picture the screen shows, for as long as a song with a long title plays: 120 a second.
+private struct SlidingView<Content: View>: UIViewRepresentable {
+    let distance: CGFloat
+    /// Points per second.
+    let speed: CGFloat
+    /// Seconds before each slide.
+    let rest: Double
+    @ViewBuilder let content: Content
+
+    func makeUIView(context: Context) -> Host { Host() }
+
+    func updateUIView(_ host: Host, context: Context) {
+        // Hosted content does not inherit the environment, and with it the player's limit on the text's size.
+        let textSize = context.environment.dynamicTypeSize
+        host.show(UIHostingConfiguration { content.dynamicTypeSize(textSize) }.margins(.all, 0))
+        host.slide(by: distance, speed: speed, rest: rest)
+    }
+
+    final class Host: UIView {
+        private var contentView: (UIView & UIContentView)?
+        private var sliding: CGFloat?
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        func show(_ configuration: some UIContentConfiguration) {
+            if let contentView {
+                contentView.configuration = configuration
+            } else {
+                let view = configuration.makeContentView()
+                contentView = view
+                addSubview(view)
+            }
+        }
+
+        func slide(by distance: CGFloat, speed: CGFloat, rest: Double) {
+            guard sliding != distance else { return }
+            sliding = distance
+            let moving = Double(distance / speed)
+            let animation = CAKeyframeAnimation(keyPath: "sublayerTransform.translation.x")
+            // The second copy ends where the first began, so the jump back is invisible.
+            animation.values = [0, 0, -distance]
+            animation.keyTimes = [0, NSNumber(value: rest / (rest + moving)), 1]
+            animation.duration = rest + moving
+            animation.repeatCount = .infinity
+            animation.isRemovedOnCompletion = false
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            layer.add(animation, forKey: "slide")
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            contentView?.frame = bounds
+        }
+    }
+}
+#endif
 
 extension View {
     /// Notices a drag the system took away (a call, Control Center): SwiftUI then never calls the gesture's
