@@ -7,6 +7,8 @@
 # A copy running from the place it installs to is asked to quit first, as ⌘Q would; open the new one yourself
 # afterwards. Any other copy (another folder, a test build) is left alone. The app is signed for this Mac only and
 # never expires; it keeps the app identifier set in Config/Local.xcconfig, so its settings and library carry over.
+# It remembers this folder, whose scripts/renew.sh its menu bar panel runs to renew the iPhone app: run this again
+# after moving the folder.
 set -euo pipefail
 
 say() { printf '%s\n' "$*"; }
@@ -16,7 +18,7 @@ destination="/Applications"
 while [ $# -gt 0 ]; do
   case "$1" in
     --to) [ $# -ge 2 ] || stop "--to needs a folder."; destination="$2"; shift 2 ;;
-    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) stop "Unknown option: $1 (see --help)" ;;
   esac
 done
@@ -30,10 +32,11 @@ built="$derived/Build/Products/Release/BoomBoom.app"
 
 say "Building the Mac app (Release)..."
 log="$derived.log"
-# Built for this Mac's processor only and without its symbol table: about 6 MB instead of 32.
+# Built for this Mac's processor only and without its symbol table: about 6 MB instead of 32. BOOM_REPOSITORY goes into
+# the app's Info.plist (BoomBoomRepository) before the build signs it; a build without it cannot renew anything.
 if ! xcodebuild -project "$root/BoomBoom.xcodeproj" -scheme BoomBoomMac -configuration Release \
     -destination 'platform=macOS' -derivedDataPath "$derived" \
-    ONLY_ACTIVE_ARCH=YES DEPLOYMENT_POSTPROCESSING=YES build >"$log" 2>&1; then
+    ONLY_ACTIVE_ARCH=YES DEPLOYMENT_POSTPROCESSING=YES BOOM_REPOSITORY="$root" build >"$log" 2>&1; then
   grep -E "error:" "$log" | sort -u | head -20 >&2 || true
   stop "The build failed. The whole log is in $log."
 fi
@@ -58,10 +61,11 @@ if [ -n "$pid" ]; then
   kill -0 "$pid" 2>/dev/null && stop "BoomBoom did not quit. Quit it yourself, then run this again."
 fi
 
-# Copied next to the old one first, then swapped in, so a failed copy never leaves no app at all.
+# Moved next to the old one first, then swapped in, so a failed move never leaves no app at all. Moved and not copied:
+# macOS lists every app it finds, and a copy left in the build folder would show up as a second BoomBoom.
 staging="$destination/.BoomBoom-installing.app"
 rm -rf "$staging"
-ditto "$built" "$staging"
+mv "$built" "$staging"
 rm -rf "$target"
 mv "$staging" "$target"
 

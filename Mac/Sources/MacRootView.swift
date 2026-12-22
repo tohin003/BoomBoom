@@ -14,11 +14,6 @@ struct MacRootView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @State private var sheet: MacSheet?
-    @State private var width: CGFloat = 0
-
-    /// Below this width the side panel takes the sidebar's place. Beside both, the pages ask for about 290 pt and the
-    /// panel's width twice: at their widest (sidebar 320, panel 420) that is 1450. With less, the layout never settled.
-    private static let roomForBoth: CGFloat = 1450
 
     var body: some View {
         @Bindable var links = app.links
@@ -26,20 +21,19 @@ struct MacRootView: View {
             BrowseWindow(
                 start: Diagnostics.launchStart, request: $links.pageToOpen,
                 willOpen: { links.isNowPlayingOpen = false },
-                isCrowded: links.panel != nil && width < Self.roomForBoth, isCovered: links.isNowPlayingOpen
+                isPanelOpen: links.panel != nil, cover: links.nowPlaying
             ) {
                 MacPlayerBar(panel: $links.panel, onOpenNowPlaying: { links.isNowPlayingOpen = true })
-            }
-            .inspector(isPresented: Binding(get: { links.panel != nil }, set: { if !$0 { links.panel = nil } })) {
+            } sidePanel: {
                 MacPlayerPanel(panel: $links.panel)
-                    .inspectorColumnWidth(min: 280, ideal: 330, max: 420)
             }
-            MacNowPlaying(isPresented: $links.isNowPlayingOpen)
+            MacNowPlaying(isPresented: $links.isNowPlayingOpen, onCovered: links.nowPlayingArrived)
         }
         // While the window cannot be seen, nothing in it follows the clock or animates.
         .watchesOnScreen()
-        .frame(minWidth: 900, minHeight: 580)
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        // Under the toolbar, which is 20 points higher than the bare title bar left once Now Playing covers the window:
+        // the least height stays the same, so the toolbar's return does not make the smallest window grow.
+        .frame(minWidth: 900, minHeight: links.nowPlaying == .full ? 600 : 580)
         .presentsSheets($sheet, app: app)
         .onAppear {
             let openWindow = openWindow
@@ -77,7 +71,9 @@ struct MacSettingsRoot: View {
     @State private var sheet: MacSheet?
 
     var body: some View {
-        BrowseSettings(section: "Notch") { NotchSettingsRows() }
+        BrowseSettings(notchTitle: NotchSettings.sectionTitle, showDownloads: { app.showMainWindow() }) {
+            NotchSettingsRows()
+        }
             .presentsSheets($sheet, app: app)
     }
 }

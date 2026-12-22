@@ -150,8 +150,11 @@ class BoomUITestCase: XCTestCase {
         return pause.exists && (pause.value as? String ?? "") != "Loading"
     }
 
-    /// The mini player's song line ("Title, Artist").
-    var nowPlayingLabel: String { miniSong.exists ? miniSong.label : "" }
+    /// The mini player's song line ("Title, Artist"), or the full player's title: the player covers the mini player.
+    var nowPlayingLabel: String {
+        let title = any("player.title").firstMatch
+        return title.exists ? title.label : miniSong.exists ? miniSong.label : ""
+    }
 
     func openFullPlayer(file: StaticString = #filePath, line: UInt = #line) {
         expect(miniSong, "the mini player", file: file, line: line).tap()
@@ -181,9 +184,22 @@ class BoomUITestCase: XCTestCase {
 
     // MARK: Moving around
 
+    /// A tab of the tab bar. A page scrolled down shrinks the bar to the selected tab: scrolling up a little brings
+    /// the others back.
     func tab(_ name: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
-            .last { $0.frame.minY > app.windows.firstMatch.frame.maxY - 140 } ?? app.buttons[name]
+        let button = app.tabBars.buttons[name].firstMatch
+        if !button.exists || !button.isHittable {
+            drag(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.6), hold: 0)
+            pause(0.6)
+        }
+        if !button.exists {
+            // An open search has its own way back. A bar shrunk by scrolling is one button, which iOS hides from tests: by place.
+            let close = app.buttons["Close"].firstMatch
+            let shrunk = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.94))
+            if close.exists, close.isHittable { close.tap() } else { shrunk.tap() }
+            pause(0.8)
+        }
+        return button
     }
 
     /// The navigation bar's back button, or an edge swipe when the page hides its bar.

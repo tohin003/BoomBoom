@@ -6,50 +6,43 @@ import FeaturePlayer
 import SwiftUI
 import UIKit
 
-/// The whole app on screen: the browsing frame, the mini player above its tab bar, the full player over everything,
-/// and the sheets any screen can ask for (equaliser, sign-in, save to playlist).
+/// The whole app on screen: the browsing frame with the mini player on its tab bar, what the router lays over it (the
+/// full player, the account sheet), and the sheets any screen can ask for (equaliser, sign-in, save to playlist).
 struct RootView: View {
     let model: AppModel
 
-    /// The sheets any screen can ask for. Only one shows at a time, so one value says which.
-    private enum Sheet: Identifiable {
-        case equalizer
-        /// Google's sign-in, into this browser profile: the active one, or a new one for another account.
-        case signIn(profile: String)
-        case saveToPlaylist([Song])
-
-        var id: String {
-            switch self {
-            case .equalizer: "equalizer"
-            case .signIn(let profile): "signIn:" + profile
-            case .saveToPlaylist(let songs): "save:" + songs.map(\.videoId).joined(separator: ",")
-            }
-        }
-    }
-
-    @State private var isPlayerOpen = false
-    @State private var sheet: Sheet?
-    /// A page asked for from outside the frame (the full player's "Go to album"): the relay inside the frame opens it.
-    @State private var pageToOpen: BrowseEndpoint?
+    @State private var router = ShellRouter(start: Diagnostics.launchStart)
+    @State private var sheet: BoomSheet?
+    /// What has the cover's place in the player; the cover itself each time the player opens.
+    @State private var playerPanel = PhoneDiagnostics.launchPanel
+    /// The player grows out of the mini player and shrinks back into it.
+    @Namespace private var playerZoom
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        ZStack {
-            BrowseShell(start: Diagnostics.launchStart, willOpen: { isPlayerOpen = false }) {
-                MiniPlayerBar(onExpand: { isPlayerOpen = true })
-                    .background(PageRelay(page: $pageToOpen))
-            }
-            NowPlayingOverlay(isExpanded: $isPlayerOpen)
+        BrowseShell(router: router) {
+            MiniPlayerBar(onExpand: { router.show(.player) })
+                .matchedTransitionSource(id: ShellRouter.Cover.player, in: playerZoom)
         }
-        .background(WindowReader { window in model.start(in: window) })
-        .environment(model.services)
-        .environment(\.boomNavigator, navigator)
+        .presentsSheets($sheet, model: model, router: router)
+        .fullScreenCover(isPresented: router.isShowing(.player), onDismiss: { playerPanel = nil }) {
+            CoverSheets(model: model, router: router) { PlayerScreen(panel: $playerPanel) }
+                .navigationTransition(.zoom(sourceID: ShellRouter.Cover.player, in: playerZoom))
+        }
+        .sheet(isPresented: router.isShowing(.account)) {
+            CoverSheets(model: model, router: router) { AccountScreen() }
+        }
+        // The hidden tab reaches the network, which the made-up account must not.
+        .background(WindowReader { window in
+            if PhoneDiagnostics.madeUpServices == nil { model.start(in: window) }
+        })
+        .task { await PhoneDiagnostics.run(services: model.shownServices, router: router, panel: $playerPanel) }
         .task {
             // Diagnostic launches can open a screen without a finger: -BoomShow player | equalizer.
             guard let show = UserDefaults.standard.string(forKey: "BoomShow") else { return }
             try? await Task.sleep(for: Diagnostics.showDelay)
             switch show {
-            case "player": isPlayerOpen = true
+            case "player": router.show(.player)
             case "equalizer": sheet = .equalizer
             case "signin": sheet = .signIn(profile: model.browser.activeProfileID)
             default: break
@@ -58,54 +51,90 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             BoomTrace.note("app \(phase == .active ? "active" : phase == .background ? "in the background" : "inactive")")
         }
-        .sheet(item: $sheet) { sheet in
-            switch sheet {
-            case .equalizer:
-                EqualizerScreen()
-                    .environment(model.services)
-                    .presentationDragIndicator(.visible)
-            case .signIn(let profile):
-                SignInSheet(browser: model.browser, session: model.services.session, profile: profile)
-            case .saveToPlaylist(let songs):
-                SaveToPlaylistSheet(songs: songs)
-                    .environment(model.services)
-                    .environment(\.boomNavigator, navigator)
-            }
+    }
+}
+
+/// The sheets any screen can ask for. Only one shows at a time, so one value says which.
+private enum BoomSheet: Identifiable {
+    case equalizer
+    /// Google's sign-in, into this browser profile: the active one, or a new one for another account.
+    case signIn(profile: String)
+    case saveToPlaylist([Song])
+
+    var id: String {
+        switch self {
+        case .equalizer: "equalizer"
+        case .signIn(let profile): "signIn:" + profile
+        case .saveToPlaylist(let songs): "save:" + songs.map(\.videoId).joined(separator: ",")
         }
+    }
+}
+
+/// What lies over the frame, with sheets of its own: a sheet can only come up from the view in front.
+private struct CoverSheets<Content: View>: View {
+    let model: AppModel
+    let router: ShellRouter
+    @ViewBuilder let content: Content
+    @State private var sheet: BoomSheet?
+
+    var body: some View {
+        content
+            .showsDownloadNotices()
+            .presentsSheets($sheet, model: model, router: router)
+    }
+}
+
+private extension View {
+    /// Gives the pages the app's services and a navigator, and shows the sheets that navigator asks for.
+    func presentsSheets(_ sheet: Binding<BoomSheet?>, model: AppModel, router: ShellRouter) -> some View {
+        modifier(SheetPresenter(sheet: sheet, model: model, router: router))
+    }
+}
+
+private struct SheetPresenter: ViewModifier {
+    @Binding var sheet: BoomSheet?
+    let model: AppModel
+    let router: ShellRouter
+
+    func body(content: Content) -> some View {
+        content
+            .environment(model.shownServices)
+            .environment(\.boomNavigator, navigator)
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .equalizer:
+                    EqualizerScreen()
+                        .environment(model.shownServices)
+                        .presentationDragIndicator(.visible)
+                case .signIn(let profile):
+                    SignInSheet(browser: model.browser, session: model.shownServices.session, profile: profile)
+                case .saveToPlaylist(let songs):
+                    SaveToPlaylistSheet(songs: songs)
+                        .environment(model.shownServices)
+                        .environment(\.boomNavigator, navigator)
+                }
+            }
     }
 
     private var navigator: BoomNavigator {
-        BoomNavigator(
-            open: { endpoint in
-                isPlayerOpen = false
-                pageToOpen = endpoint
-            },
+        let session = model.shownServices.session
+        return BoomNavigator(
+            open: { router.open($0) },
             openEqualizer: { sheet = .equalizer },
             addToPlaylist: { songs in
-                sheet = model.services.session.isSignedIn
-                    ? .saveToPlaylist(songs) : .signIn(profile: model.browser.activeProfileID)
+                sheet = session.isSignedIn ? .saveToPlaylist(songs) : .signIn(profile: model.browser.activeProfileID)
             },
             signIn: { sheet = .signIn(profile: model.browser.activeProfileID) },
             addAccount: {
-                guard let profile = model.services.session.beginAddingAccount() else { return }
+                guard let profile = session.beginAddingAccount() else { return }
                 sheet = .signIn(profile: profile)
             })
     }
 }
 
-/// Sits inside the frame, where the navigator pushes onto the current tab, and opens pages asked for from outside.
-private struct PageRelay: View {
-    @Binding var page: BrowseEndpoint?
-    @Environment(\.boomNavigator) private var navigator
-
-    var body: some View {
-        Color.clear
-            .onChange(of: page) { _, wanted in
-                guard let wanted else { return }
-                page = nil
-                navigator.open(wanted)
-            }
-    }
+private extension AppModel {
+    /// What the screens show: the listener's own, or the made-up account's.
+    var shownServices: AppServices { PhoneDiagnostics.madeUpServices ?? services }
 }
 
 /// Finds the window the app is drawn in.

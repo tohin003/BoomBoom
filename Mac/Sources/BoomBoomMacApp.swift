@@ -35,23 +35,23 @@ struct BoomBoomMacApp: App {
         }
 
         Window("Equaliser", id: MacAppDelegate.equalizerWindowID) {
-            EqualizerScreen(showsDone: false)
+            EqualizerScreen()
                 .watchesOnScreen()
                 .environment(services)
-                .frame(minWidth: 640, idealWidth: 860, minHeight: 520, idealHeight: 760)
-                .background(.black)
+                .frame(minWidth: 860, minHeight: 600)
                 .preferredColorScheme(.dark)
         }
-        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 860, height: 760)
+        .defaultSize(width: 900, height: 640)
 
         Settings {
             MacSettingsRoot(app: delegate)
         }
 
         MenuBarExtra("BoomBoom", systemImage: "music.note") {
-            MenuBarPlayer(openApp: { delegate.showMainWindow() })
+            MenuBarPlayer(
+                openApp: { delegate.showMainWindow() },
+                openEqualizer: { openWindow(id: MacAppDelegate.equalizerWindowID) }, renewer: delegate.renewer)
                 .environment(services)
         }
         .menuBarExtraStyle(.window)
@@ -62,7 +62,7 @@ struct BoomBoomMacApp: App {
 @MainActor
 func showAboutPanel() {
     let credits = NSAttributedString(
-        string: "Your music on your Mac, with downloads, lyrics, an equaliser and a light around the notch.",
+        string: "Your music on your Mac, with downloads, lyrics, an equaliser and a light that follows the song.",
         attributes: [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .foregroundColor: NSColor.secondaryLabelColor,

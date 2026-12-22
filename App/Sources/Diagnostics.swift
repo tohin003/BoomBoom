@@ -149,8 +149,8 @@ final class Diagnostics {
 
 extension Diagnostics {
     /// Diagnostic launches can open straight onto a screen: -BoomStart explore | library | settings | charts |
-    /// moods | downloads | top | search:<words> | suggest:<words> | album:<id> | artist:<id> | playlist:<id>, and on
-    /// the Mac history.
+    /// moods | downloads | top | search:<words> | suggest:<words> | album:<id> | artist:<id> | playlist:<id>
+    /// | history.
     /// Without it, Home.
     static var launchStart: BrowseStart {
         guard let spec = UserDefaults.standard.string(forKey: "BoomStart") else { return .tab(.home) }
@@ -164,9 +164,7 @@ extension Diagnostics {
         case "moods": return .moods
         case "downloads": return .downloads
         case "top": return .topSongs
-        #if os(macOS)
         case "history": return .history
-        #endif
         case "search": return .search(value.isEmpty ? nil : value)
         case "suggest": return .search(value.isEmpty ? nil : value, submitted: false)
         case "album": return .page(BrowseEndpoint(browseId: value, pageType: .album))

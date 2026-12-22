@@ -31,6 +31,8 @@ packages:
     path: Packages/BoomFeatures
   BoomMac:
     path: Packages/BoomMac
+  Renewer:
+    path: Renewer
 
 targets:
   BoomBoom:
@@ -119,6 +121,8 @@ targets:
         product: FeaturePlayer
       - package: BoomMac
         product: FeatureNotch
+      - package: Renewer
+        product: RenewerKit
     scheme:
       gatherCoverageData: false
 

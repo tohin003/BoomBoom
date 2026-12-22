@@ -1,14 +1,14 @@
 import XCTest
 
-/// The accounts, signed out as the simulator is: Settings offers the sign-in and can be reached from every tab,
-/// Home's account menu opens Google's sheet, and giving up leaves no empty account behind, now and after a relaunch.
+/// The accounts, signed out as the simulator is: the account sheet offers the sign-in and can be reached from every tab,
+/// its row opens Google's sheet, and giving up leaves no empty account behind, now and after a relaunch.
 /// Nothing is typed into Google's page: a real sign-in cannot be automated, and is checked on the phone.
 @MainActor
 final class AccountsUITests: BoomUITestCase {
     /// Settings signed out: the one "Sign in" row, under "Account", and nothing about other accounts.
     func testSettingsOffersSignIn() {
         launch(["-BoomStart", "settings"])
-        expect(app.navigationBars["Settings"], "Settings", timeout: 10)
+        expect(accountSheet, "Settings", timeout: 10)
         expectSignedOutLook("Settings at launch")
         checkpoint("settings signed out")
 
@@ -21,72 +21,59 @@ final class AccountsUITests: BoomUITestCase {
         checkpoint("settings after cancel")
     }
 
-    /// Home's account button is a menu, signed out too: "Sign in" opens the sign-in sheet, and Cancel leaves no
-    /// account (or empty profile) behind, in this run and after a relaunch.
-    func testHomeAccountMenuOpensSignInAndCancelLeavesNothing() {
+    /// The account sheet's "Sign in" opens the sign-in sheet over it, and Cancel leaves no account (or empty profile)
+    /// behind, in this run and after a relaunch.
+    func testAccountSheetOpensSignInAndCancelLeavesNothing() {
         launch()
         expect(any("shelf.header").firstMatch, "Home", timeout: network)
         let button = expect(any("topbar.account").firstMatch, "Home's account button", timeout: 10)
         XCTAssertEqual(button.label, "Account and settings")
         button.tap()
-        let signIn = menuItem("Sign in")
-        // Signed out: nothing to switch to and nothing to add, only the sign-in and Settings.
-        XCTAssertTrue(isOnScreen(menuItem("Settings")), "Settings in the account menu while signed out")
-        XCTAssertFalse(app.buttons["Add another account"].exists, "no Add another account while signed out")
-        checkpoint("account menu signed out")
-        signIn.tap()
+        expect(accountSheet, "the account sheet", timeout: 10)
+        expectSignedOutLook("the account sheet")
+        checkpoint("account sheet signed out")
+        any("settings.signIn").firstMatch.tap()
         expectSignInSheet()
         app.buttons["Cancel"].tap()
         expectGone(app.navigationBars["Sign in with Google"], "the sign-in sheet after Cancel")
 
-        // Still signed out: the menu offers the sign-in again. Swiping the sheet away is giving up too.
-        expect(any("topbar.account").firstMatch, "Home's account button after Cancel", timeout: 10).tap()
-        menuItem("Sign in").tap()
+        // Still signed out, on the account sheet. Swiping the sign-in away is giving up too.
+        any("settings.signIn").firstMatch.tap()
         expectSignInSheet()
         app.navigationBars["Sign in with Google"].swipeDown(velocity: .fast)
         if app.navigationBars["Sign in with Google"].exists { app.buttons["Cancel"].tap() }
         expectGone(app.navigationBars["Sign in with Google"], "the sign-in sheet after a swipe down")
-        checkpoint("home after giving up")
+        expectSignedOutLook("the account sheet after giving up")
+        checkpoint("account sheet after giving up")
 
         // A relaunch, straight onto Settings: the same signed-out look.
         app.terminate()
         launch(["-BoomStart", "settings"])
-        expect(app.navigationBars["Settings"], "Settings after a relaunch", timeout: 10)
-        expectSignedOutLook("Settings after a relaunch")
+        expect(accountSheet, "the account sheet after a relaunch", timeout: 10)
+        expectSignedOutLook("the account sheet after a relaunch")
         checkpoint("settings after relaunch")
     }
 
-    /// Settings can be reached without an account, from every tab: Home's and Explore's account menu, and the
-    /// Library's account button. (The sound, the cache, downloads and the diagnostic log live there.)
+    /// The account sheet can be reached without an account, from Home, Explore and Library, and Done goes back there. (The sound,
+    /// the cache, downloads and the diagnostic log live in it. Search opens its field at once, with no account button.)
     func testSettingsIsReachableSignedOut() {
         launch()
         expect(any("shelf.header").firstMatch, "Home", timeout: network)
-        expect(any("topbar.account").firstMatch, "Home's account button", timeout: 10).tap()
-        menuItem("Settings").tap()
-        expect(app.navigationBars["Settings"], "Settings from Home's account menu", timeout: 10)
-        expectSignedOutLook("Settings from Home")
-        checkpoint("settings from home")
-        goBack()
-        expect(any("shelf.header").firstMatch, "Home after leaving Settings", timeout: 10)
-
-        tab("Explore").tap()
-        expect(app.buttons["Charts"], "Explore", timeout: network)
-        firstHittable(any("topbar.account"), timeout: 10).tap()
-        menuItem("Settings").tap()
-        expect(app.navigationBars["Settings"], "Settings from Explore's account menu", timeout: 10)
-        goBack()
-        expect(app.buttons["Charts"], "Explore after leaving Settings", timeout: 10)
-
-        tab("Library").tap()
-        let library = firstHittable(any("library.account"), timeout: 10)
-        XCTAssertEqual(library.label, "Account and settings")
-        library.tap()
-        expect(app.navigationBars["Settings"], "Settings from the Library's account button", timeout: 10)
-        expectSignedOutLook("Settings from the Library")
-        checkpoint("settings from library")
+        for name in ["Home", "Explore", "Library"] {
+            tab(name).tap()
+            firstHittable(any("topbar.account"), timeout: 10).tap()
+            expect(accountSheet, "the account sheet from \(name)", timeout: 10)
+            expectSignedOutLook("the account sheet from \(name)")
+            checkpoint("account sheet from \(name)")
+            app.buttons["account.done"].tap()
+            expectGone(accountSheet, "the account sheet after Done")
+            XCTAssertTrue(tab(name).isSelected, "still on \(name)")
+        }
     }
 
     // MARK: Pieces
+
+    private var accountSheet: XCUIElement { app.navigationBars["Account and settings"] }
 
     /// The signed-out look: the "Account" header with the sign-in row, no account rows, nothing to add.
     private func expectSignedOutLook(_ moment: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -96,11 +83,6 @@ final class AccountsUITests: BoomUITestCase {
         XCTAssertFalse(any("settings.account").firstMatch.exists, "no account rows (\(moment))", file: file, line: line)
         XCTAssertFalse(any("settings.addAccount").firstMatch.exists, "no Add another account (\(moment))",
                        file: file, line: line)
-    }
-
-    /// An item of the account menu, once the menu is open.
-    private func menuItem(_ title: String) -> XCUIElement {
-        firstHittable(app.buttons.matching(NSPredicate(format: "label == %@", title)), timeout: 10)
     }
 
     private func expectSignInSheet() {

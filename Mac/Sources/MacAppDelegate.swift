@@ -1,8 +1,10 @@
 import AppKit
 import BoomModels
 import BoomPlayer
+import FeatureBrowse
 import FeatureNotch
 import FeaturePlayer
+import RenewerKit
 import SwiftUI
 import WebKit
 
@@ -15,6 +17,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
 
     let model = AppModel()
     let links = MacLinks()
+    /// Renews the iPhone app's 7-day signing from the menu bar panel. Nil in a copy Mac/install.sh did not put in place.
+    let renewer = RenewalDiagnostics.scripted
+        ?? AppConfiguration.installed().map { RenewerModel(configuration: $0, host: .boomBoom(.standard)) }
     /// SwiftUI's way to open the main window again, handed over by the window when it first appears.
     var openMainWindow: (() -> Void)?
 
@@ -37,6 +42,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         // the app's timers down then; idle sleep stays allowed (playing audio holds the Mac awake by itself).
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep, reason: "Fetches and plays music")
+        renewer?.start()
         diagnostics = MacDiagnostics(app: self)
     }
 
@@ -113,7 +119,14 @@ final class MacLinks {
     var pageToOpen: BrowseEndpoint?
     /// Up Next, Lyrics or Related in the window's side panel; nil while it is closed.
     var panel: NowPlayingPanel?
-    var isNowPlayingOpen = false
+    var isNowPlayingOpen: Bool {
+        get { nowPlaying != .none }
+        set { nowPlaying = nowPlaying.next(.asked(open: newValue)) }
+    }
+    /// How far the full Now Playing covers the window.
+    private(set) var nowPlaying = WindowCover.none
+
+    func nowPlayingArrived() { nowPlaying = nowPlaying.next(.arrived) }
 }
 
 /// The window the hidden tab lives in. WebKit runs a page properly only in a window; this one is fully transparent,

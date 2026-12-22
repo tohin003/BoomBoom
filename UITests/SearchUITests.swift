@@ -6,9 +6,11 @@ final class SearchUITests: BoomUITestCase {
     func testSearch() {
         launch()
         expect(any("shelf.header").firstMatch, "Home", timeout: network)
-        app.buttons["Search"].firstMatch.tap()
+        tab("Search").tap()
+        // A tap on the tab opens the field, ready to type.
         let field = expect(searchField, "the search field")
         eventually("the keyboard is up", timeout: 5) { app.keyboards.firstMatch.exists }
+        expect(any("mood.tile").firstMatch, "the moods and genres before typing", timeout: network)
         checkpoint("search open")
 
         // One character at a time: suggestions appear and change as the words grow.
@@ -58,26 +60,26 @@ final class SearchUITests: BoomUITestCase {
         XCTAssertGreaterThan(titles.count, max(firstPage, 20), "more songs load while scrolling (first \(firstPage), then \(titles.count))")
 
         // A song plays.
-        let row = firstHittable(songRows)
+        // Not the row under the floating chips: a finger there hits a chip.
+        let row = songRows.allElementsBoundByIndex.first { isOnScreen($0) && $0.frame.minY > 200 } ?? firstHittable(songRows)
         row.tap()
         waitUntilPlaying()
         checkpoint("search song playing")
 
         // Clearing the field shows the recent searches, with this one.
         scrollToTopOfSearch()
-        app.buttons["Clear search"].tap()
+        searchField.buttons["Clear text"].tap()
         expect(app.buttons["Remove \(words) from recent searches"], "\"\(words)\" in recent searches", timeout: 5)
         checkpoint("recent searches")
 
-        // Back to Home.
-        app.buttons["Back"].tap()
-        expectGone(searchField, "the search page after Back")
-        expect(any("shelf.header").firstMatch, "Home after Back", timeout: network)
+        // The field's cross goes back to the last tab, Home.
+        expect(app.buttons["Close"].firstMatch, "the search field's Close", timeout: 5).tap()
+        expect(any("shelf.header").firstMatch, "Home after Search", timeout: network)
         XCTAssertTrue(tab("Home").isSelected, "the Home tab is selected")
         checkpoint("back home")
     }
 
-    private var searchField: XCUIElement { app.textFields.firstMatch }
+    private var searchField: XCUIElement { app.searchFields.firstMatch }
 
     /// The arrows beside the query suggestions ("Use …").
     private var fillButtons: XCUIElementQuery {
@@ -92,7 +94,7 @@ final class SearchUITests: BoomUITestCase {
 
     /// The field sits above the results; a quick flick down brings it into reach if a scroll moved anything.
     private func scrollToTopOfSearch() {
-        if !app.buttons["Clear search"].isHittable {
+        if !searchField.buttons["Clear text"].isHittable {
             for _ in 0..<3 {
                 drag(from: CGVector(dx: 0.5, dy: 0.3), to: CGVector(dx: 0.5, dy: 0.9), velocity: .fast, hold: 0)
             }

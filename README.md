@@ -1,9 +1,9 @@
 # BoomBoom
 
-A native iPhone music player for personal use: a YouTube Music-style app with its own name, a yellow theme, a
-ten-band equaliser and an amplifier. It plays ad-free, in the background, with Lock Screen and Dynamic Island
-controls. It is installed from Xcode with a free Apple ID (never from the App Store) and re-signed every 7 days by a
-small Mac menu-bar item.
+A native iPhone music player for personal use: a YouTube Music-style app with its own name, a yellow theme, an
+equaliser (ten bands or parametric) and an amplifier. It plays ad-free, in the background, with Lock Screen and
+Dynamic Island controls. It is installed from Xcode with a free Apple ID (never from the App Store) and re-signed
+every 7 days by a small Mac menu-bar item.
 
 **To install it on your own iPhone, follow [INSTALL.md](INSTALL.md):** five small steps, no programming.
 
@@ -19,7 +19,7 @@ if they choose to sign in.
 |---|---|
 | **Hidden tab** (`BoomPlayer/Web`) | One `WKWebView`. A script injected at document start (`Resources/boom-tap.js`) removes the ad instructions from the player's answers, keeps the page silent, narrows the formats to the best audio on offer, and copies the audio the page's own player appends to the browser's media pipeline over to the app. |
 | **Capture broker** (`BoomPlayer/Capture/StreamBroker.swift`) | Tells the page's player which song to load, demuxes what arrives, and keeps moving the paused player's playhead so a whole song arrives in seconds. Fetches the playing song first, then the next, then a few more. Finished songs are kept on disk. |
-| **Audio engine** (`BoomAudio`, `CBoomAudio`) | WebM/Opus and fragmented-MP4/AAC demuxers, Apple's decoders, and the real-time side in portable C: a lock-free ring buffer, the render routine, and the sound processor (`BoomDSP`): level → ten bands, bass, treble → deep bass, air → width, balance, crossfeed → a look-ahead true-peak limiter, with meters and a spectrum for the screen. Everything runs at 48 kHz in 64-bit arithmetic with no resampling; with the equaliser off, or on but flat, the samples pass through bit for bit, 5 ms later. |
+| **Audio engine** (`BoomAudio`, `CBoomAudio`) | WebM/Opus and fragmented-MP4/AAC demuxers, Apple's decoders, and the real-time side in portable C: a lock-free ring buffer, the render routine, and the sound processor (`BoomDSP`): level → ten bands or up to sixteen points, bass, treble → deep bass, air → width, balance, crossfeed → an amplifier that rides five parts of the spectrum → a look-ahead true-peak limiter, with meters and a spectrum for the screen. Everything runs at 48 kHz in 64-bit arithmetic with no resampling, inside the render callback. Nothing goes past full scale, with the limiter's switch on or off; with the equaliser and Full Sound off, the samples pass through bit for bit, 13.5 ms later. Android runs the same C without the points, the amplifier and Full Sound (5 ms). |
 | **Data client** (`BoomCore/InnerTube`) | Search, suggestions, Home, Explore, albums, artists, playlists, the library and likes, from YouTube Music's own web API, using the hidden tab's cookies. |
 | **Screens** (`BoomFeatures`) | SwiftUI: the frame and browsing screens (`FeatureBrowse`), the player, queue, lyrics and equaliser (`FeaturePlayer`), shared pieces (`BoomDesign`). |
 | **App** (`App/`) | Wires the packages together. |
@@ -89,15 +89,21 @@ Renewer/install.sh
 builds and installs from there; the menu-bar item later rebuilds that same snapshot, so half-finished edits never
 reach the phone. See `Renewer/README.md`.
 
+The Mac app's menu bar panel does the same under **iPhone app**: when the build expires, Renew now, and Renew
+automatically, which is off until you turn it on there and works while BoomBoom is open. It is there only in the app
+`Mac/install.sh` installed, which remembers the repository's folder: run it again after moving the folder. One of the
+two renews at a time; while the menu-bar item runs, the panel says so and leaves it the work.
+
 ## The Mac app
 
 The same packages in a native Mac window (target `BoomBoomMac`, folder `Mac/`, macOS 26), laid out like the Music
 app: a sidebar with search and the library, one stack of pages, a player bar floating over their foot, a side panel
 for Up Next, Lyrics and Related, a full-window Now Playing, a Controls menu (Space, ⌘→, ⌘←, ⌘↑, ⌘↓, ⌥⌘E), the
 equaliser in a window of its own, and Settings (⌘,). Closing the window leaves the music playing; the Dock icon
-brings it back, and the Dock icon's menu has the song with Play/Pause, Next and Previous. On a MacBook with a notch,
-a soft light around the notch follows the beat and the cover's colours, and a click on the notch drops a small player
-out of it (`Packages/BoomMac`, settings under Notch in Settings). A player sits in the menu bar too.
+brings it back, and the Dock icon's menu has the song with Play/Pause, Next and Previous. A soft light along the top of
+the screen, from corner to corner, follows the song's beats, voice and loudness in the cover's colours, also on a Mac
+without a notch. On a MacBook with one, a click on the notch drops a small player out of it (`Packages/BoomMac`,
+settings under Notch in Settings). A player sits in the menu bar too.
 
 It is signed ad hoc for the Mac it is built on, so it never expires and needs no Apple ID, and it is not sandboxed.
 It keeps its data in `~/Library/Application Support/BoomBoom/` and its settings under the app identifier from

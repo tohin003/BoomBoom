@@ -47,6 +47,7 @@ import WebKit
 ///                                    that folder at those moments (for windows on another Space and sheets, which
 ///                                    cannot be captured from outside)
 ///   -BoomScroll <fraction>@<s>,...   scrolls each window's page that far down (0 top, 1 bottom) at that moment
+///   -BoomScrollTest <what>@<s>,...   scrolls as fingers on a trackpad do and measures it (see `MacScrollTest`)
 ///   -BoomPreviewHistory <seconds>    shows History on the previews' made-up account and songs in a window of its own
 ///                                    (behind all others): the real one needs a signed-in account
 ///   -BoomClose <window id>@<seconds> closes the app's window whose identifier starts so (equalizer, main), or with
@@ -76,11 +77,13 @@ import WebKit
 ///   -BoomSteps <step>@<s>,...        at that moment: open:<album|artist|playlist>:<id> opens that page as a link in
 ///                                    another window does; panel:<upNext|lyrics|related|none> opens the side panel on
 ///                                    that tab or closes it; nowplaying:<on|off> opens or closes the full Now Playing;
-///                                    play plays the account's Liked Music; split:<sidebar>:<panel> moves the edges
-///                                    of the sidebar and the side panel to those widths as a pointer dragging them
-///                                    does, and prints each column's width; sidebarbutton says whether the toolbar
-///                                    has the sidebar's button and chooses the View menu's Show or Hide Sidebar when
-///                                    it is enabled
+///                                    play plays the account's Liked Music; fullscreen takes the main window into or
+///                                    out of full screen, bringing the app forward (only while nobody uses the Mac;
+///                                    -AppleMenuBarVisibleInFullscreen 1 keeps the menu bar shown there);
+///                                    split:<sidebar>:<panel> moves the edges of the sidebar and the side panel to
+///                                    those widths as a pointer dragging them does, and prints the widths they end at
+///                                    (0 leaves one alone); sidebarbutton says whether the toolbar has the sidebar's
+///                                    button and chooses the View menu's Show or Hide Sidebar when it is enabled
 @MainActor
 final class MacDiagnostics {
     /// The made-up account's services, for `-BoomMadeUpAccount`.
@@ -96,6 +99,7 @@ final class MacDiagnostics {
     private weak var app: MacAppDelegate?
     private var tasks: [Task<Void, Never>] = []
     private var previewWindow: NSWindow?
+    private var scrollTest: MacScrollTest?
 
     init?(app: MacAppDelegate) {
         let defaults = UserDefaults.standard
@@ -104,7 +108,7 @@ final class MacDiagnostics {
             "BoomNotch", "BoomIsland", "BoomNotchClick", "BoomMenuBar", "BoomDockMenu", "BoomReopenAfter", "BoomOpenPage", "BoomType", "BoomClose",
             "BoomDraw", "BoomScroll", "BoomPreviewHistory", "BoomWindowDo", "BoomMeterRate", "BoomStalls",
             "BoomVideoAssumeVisible", "BoomHandsOff", "BoomVideoCounterpart", "BoomVideoSteps", "BoomMadeUpAccount",
-            "BoomSidebar", "BoomSteps",
+            "BoomSidebar", "BoomSteps", "BoomScrollTest",
         ]
         guard keys.contains(where: { defaults.object(forKey: $0) != nil }) else { return nil }
         self.app = app
@@ -215,6 +219,7 @@ final class MacDiagnostics {
             })
         }
         more(app, defaults)
+        scrollTest = MacScrollTest(services: Self.madeUpServices) { [weak app] in app?.mainWindow }
         if defaults.bool(forKey: "BoomMenus") {
             tasks.append(Task {
                 try? await Task.sleep(for: .seconds(5))
@@ -313,23 +318,20 @@ final class MacDiagnostics {
             var beats = 0
             notch.onBeat = { _ in beats += 1 }
             tasks.append(Task {
-                if let windows = notch.windows {
-                    print("BOOM notch light window=\(windows.light.windowNumber) frame=\(windows.light.frame) "
-                        + "island window=\(windows.island.windowNumber) frame=\(windows.island.frame) "
-                        + "screen=\(NSScreen.screens.first { $0.safeAreaInsets.top > 0 }?.frame ?? .zero)")
-                } else {
-                    print("BOOM notch: no screen with a notch")
-                }
+                let windows = notch.windows
+                print("BOOM notch light window=\(windows.light?.windowNumber ?? 0) frame=\(notch.lightFrame ?? .zero) "
+                    + "island window=\(windows.island?.windowNumber ?? 0) frame=\(windows.island?.frame ?? .zero) "
+                    + "screen=\(NSScreen.screens.first { $0.safeAreaInsets.top > 0 }?.frame ?? .zero)")
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
                     let levels = notch.levels, meter = app.model.services.equalizer.meter
                     print(String(
-                        format: "BOOM notch status=%@ running=%@ presence=%.2f energy=%.2f beat=%.2f beats=%d "
+                        format: "BOOM notch status=%@ running=%@ presence=%.2f level=%.2f kick=%.2f voice=%.2f beats=%d "
                             + "rms=%.1f/%.1f dB lightShown=%@ island=%@",
-                        String(describing: player.status), "\(levels.isRunning)", levels.presence, levels.energy,
-                        levels.beat, beats, meter.rmsLeft, meter.rmsRight,
-                        "\(notch.windows?.light.isVisible ?? false)",
-                        notch.windows.map { "\(Int($0.island.frame.width))x\(Int($0.island.frame.height))" } ?? "-"))
+                        String(describing: player.status), "\(levels.isRunning)", levels.presence, levels.level,
+                        levels.kick, levels.voice, beats, meter.rmsLeft, meter.rmsRight,
+                        "\(notch.windows.light?.isVisible ?? false)",
+                        notch.windows.island.map { "\(Int($0.frame.width))x\(Int($0.frame.height))" } ?? "-"))
                 }
             })
         }
@@ -349,7 +351,7 @@ final class MacDiagnostics {
             let what = String(parts[0])
             tasks.append(Task {
                 try? await Task.sleep(for: .seconds(at))
-                guard let island = notch.windows?.island else { return print("BOOM notch click: no notch") }
+                guard let island = notch.windows.island else { return print("BOOM notch click: no notch") }
                 let before = Self.focus(island, player)
                 let sent = Self.post(what, island: island)
                 try? await Task.sleep(for: .milliseconds(900))
@@ -366,8 +368,8 @@ final class MacDiagnostics {
                     contentRect: NSRect(x: 200, y: 200, width: 300, height: 300),
                     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
                 panel.isReleasedWhenClosed = false
-                panel.contentView = NSHostingView(rootView: MenuBarPlayer(openApp: {})
-                    .environment(app.model.services).background(.regularMaterial))
+                panel.contentView = NSHostingView(rootView: MenuBarPlayer(openApp: {}, openEqualizer: {}, renewer: app.renewer)
+                    .environment(app.windowServices).background(.regularMaterial))
                 panel.setContentSize(panel.contentView?.fittingSize ?? panel.frame.size)
                 panel.orderBack(nil)
                 print("BOOM menu bar item=\(button != nil) image=\(button?.image?.accessibilityDescription ?? "-") "
@@ -504,11 +506,15 @@ final class MacDiagnostics {
                 case ("panel", 2): app.links.panel = NowPlayingPanel(rawValue: step[1])
                 case ("nowplaying", 2): app.links.isNowPlayingOpen = step[1] == "on"
                 case ("play", 1): app.windowServices.player.play(WatchEndpoint(playlistId: "LM"))
+                case ("fullscreen", 1):
+                    NSApp.activate()
+                    app.mainWindow?.makeKeyAndOrderFront(nil)
+                    app.mainWindow?.toggleFullScreen(nil)
                 case ("sidebarbutton", 1):
                     return print("BOOM sidebar button: \(Self.pressSidebarButton(in: app.mainWindow))")
                 case ("split", 3):
                     guard let sidebar = Double(step[1]), let panel = Double(step[2]) else { fallthrough }
-                    return print("BOOM split: \(Self.drag(sidebar: sidebar, panel: panel, in: app.mainWindow))")
+                    return print("BOOM split: \(await Self.drag(sidebar: sidebar, panel: panel, in: app.mainWindow))")
                 default: return print("BOOM step \(spec): not understood")
                 }
                 print("BOOM step \(step.joined(separator: ":"))")
@@ -569,32 +575,39 @@ final class MacDiagnostics {
         return "chose row \(number) of \(rows.count)"
     }
 
-    /// Moves the main window's sidebar and side panel edges as a pointer dragging them does (each column keeps to
-    /// its own least and most width), and says the width each column ends at.
-    private static func drag(sidebar: CGFloat, panel: CGFloat, in window: NSWindow?) -> String {
-        guard let view = window?.contentView else { return "no main window" }
-        var widths: [String] = []
-        // The sidebar's split view sits inside the side panel's.
-        func splits(in view: NSView) -> [NSSplitView] {
-            ((view as? NSSplitView).map { [$0] } ?? []) + view.subviews.flatMap(splits)
-        }
-        for split in splits(in: view) {
-            guard let controller = split.delegate as? NSSplitViewController else { continue }
-            for (index, item) in controller.splitViewItems.enumerated() where !item.isCollapsed {
-                if item.behavior == .sidebar {
-                    split.setPosition(sidebar, ofDividerAt: index)
-                } else if item.behavior == .inspector, index > 0 {
-                    split.setPosition(split.bounds.width - panel - split.dividerThickness, ofDividerAt: index - 1)
-                }
-            }
+    /// Moves the main window's sidebar and side panel edges as a pointer dragging them does (each keeps to its own
+    /// least and most width), and says the widths they end at. A panel that is closed stays so.
+    private static func drag(sidebar: CGFloat, panel: CGFloat, in window: NSWindow?) async -> String {
+        guard let window, let view = window.contentView,
+              let split = all(NSSplitView.self, in: view).first(where: { $0.delegate is NSSplitViewController }),
+              let controller = split.delegate as? NSSplitViewController
+        else { return "no main window" }
+        if sidebar > 0, controller.splitViewItems.first?.isCollapsed == false {
+            split.setPosition(sidebar, ofDividerAt: 0)
             split.layoutSubtreeIfNeeded()
-            widths += controller.splitViewItems.map { item in
-                let name = item.behavior == .sidebar ? "sidebar" : item.behavior == .inspector ? "panel" : "pages"
-                return "\(name) \(Int(item.viewController.view.frame.width))\(item.isCollapsed ? " (folded)" : "")"
+        }
+        let chosen = { CGFloat(UserDefaults.standard.object(forKey: "sidePanelWidth") as? Double ?? 330) }
+        if panel > 0 {
+            // Straight to the window, as the pointer's events would arrive: the pointer does not move.
+            let edge = view.bounds.width - 8 - chosen()
+            let steps: [(NSEvent.EventType, CGFloat)] = [
+                (.leftMouseDown, edge), (.leftMouseDragged, edge - 4),
+                (.leftMouseDragged, (edge + view.bounds.width - 8 - panel) / 2),
+                (.leftMouseDragged, view.bounds.width - 8 - panel), (.leftMouseUp, view.bounds.width - 8 - panel),
+            ]
+            for (type, x) in steps {
+                if let event = NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: view.bounds.midY), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1) {
+                    window.sendEvent(event)
+                }
+                try? await Task.sleep(for: .milliseconds(30))
             }
         }
-        let frame = window?.frame ?? .zero
-        return widths.joined(separator: ", ") + ", window \(Int(frame.width)) at \(Int(frame.minX)),\(Int(frame.minY))"
+        let sidebarWidth = controller.splitViewItems.first.map { $0.isCollapsed ? 0 : $0.viewController.view.frame.width } ?? 0
+        return "sidebar \(Int(sidebarWidth)), panel \(Int(chosen())), window \(Int(window.frame.width)) at "
+            + "\(Int(window.frame.minX)),\(Int(window.frame.minY))"
     }
 
     /// Says whether the toolbar has the sidebar's button, and chooses the View menu's Show or Hide Sidebar when it is
@@ -760,6 +773,8 @@ final class MacDiagnostics {
         let item = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first {
             $0.keyEquivalent == key && $0.keyEquivalentModifierMask == flags
         }
+        // SwiftUI brings a menu's items up to date when it is told that the menu opens.
+        if let menu = item?.menu { menu.delegate?.menuNeedsUpdate?(menu) }
         item?.menu?.update()
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,

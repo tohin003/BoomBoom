@@ -59,6 +59,9 @@ iPhone to be near it now and then (same Wi-Fi, or the cable) and unlocked at som
 
 If the menu-bar item says it could not renew, connect the iPhone by cable, unlock it, and choose **Renew Now**.
 
+If you use BoomBoom on the Mac too, its own menu bar panel can do this instead: quit the small item and turn on
+**Renew automatically** there. It works while BoomBoom is open.
+
 ## Getting a newer version
 
 Paste the same line from step 4 again. Your settings and sign-in on the iPhone stay.

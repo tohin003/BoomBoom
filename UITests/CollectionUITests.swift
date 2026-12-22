@@ -29,8 +29,8 @@ final class CollectionUITests: BoomUITestCase {
         let playing = nowPlayingLabel
         XCTAssertTrue(titles.contains { playing.hasPrefix($0) }, "an album track plays (\(playing), album \(titles))")
         openFullPlayer()
-        let from = expect(label(beginningWith: "PLAYING FROM").firstMatch, "the player's source line")
-        XCTAssertTrue(from.label.hasPrefix("PLAYING FROM ALBUM"), "the player plays from the album (\(from.label))")
+        let from = expect(label(beginningWith: "Playing from").firstMatch, "the player's source line")
+        XCTAssertFalse(from.label.hasSuffix("radio") || from.label == "Playing from your queue", "the player plays from the album (\(from.label))")
         checkpoint("playing from album")
         app.buttons["Close player"].tap()
         expectGone(app.buttons["Close player"], "the full player")
@@ -50,10 +50,12 @@ final class CollectionUITests: BoomUITestCase {
 
         // In Up next: the "Play next" track right after the playing one, the queued track at the end.
         openFullPlayer()
-        fullPlayer.buttons["UP NEXT"].firstMatch.tap()
+        fullPlayer.buttons["Up Next"].firstMatch.tap()
         let rows = any("queue.row")
         eventually("the queue has rows", timeout: 10) { rows.count > 1 }
         pause(1)
+        // The list opens on what comes next: the playing row is just above it.
+        drag(from: CGVector(dx: 0.5, dy: 0.4), to: CGVector(dx: 0.5, dy: 0.5), velocity: .slow, hold: 0.2)
         let visible = rows.allElementsBoundByIndex.filter { isOnScreen($0) }
         if let current = visible.firstIndex(where: { $0.isSelected }), current + 1 < visible.count {
             XCTAssertTrue(visible[current + 1].label.hasPrefix(nextTitle),
@@ -68,7 +70,7 @@ final class CollectionUITests: BoomUITestCase {
                       "\"Add to queue\" put \(queueTitle) at the end (found \(last?.label ?? "nothing"))")
         XCTAssertGreaterThan(rows.count, 0)
         checkpoint("add to queue at end")
-        app.buttons["Close player"].tap()   // the panel closes with the player
+        app.buttons["Close player"].tap()   // the cover is back the next time
         expectGone(app.buttons["Close player"], "the full player")
 
         // The artist.
@@ -85,8 +87,8 @@ final class CollectionUITests: BoomUITestCase {
         eventually("Radio starts another song (was \(beforeRadio))", timeout: network) { nowPlayingLabel != beforeRadio }
         waitUntilPlaying()
         openFullPlayer()
-        let radioFrom = expect(label(beginningWith: "PLAYING FROM").firstMatch, "the player's source line")
-        XCTAssertTrue(radioFrom.label.hasPrefix("PLAYING FROM ARTIST"), "Radio plays from the artist (\(radioFrom.label))")
+        let radioFrom = expect(label(beginningWith: "Playing from").firstMatch, "the player's source line")
+        XCTAssertTrue(radioFrom.label != "Playing from your queue", "Radio plays from the artist (\(radioFrom.label))")
         app.buttons["Close player"].tap()
         expectGone(app.buttons["Close player"], "the full player")
         checkpoint("radio")

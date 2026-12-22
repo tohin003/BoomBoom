@@ -11,8 +11,9 @@ final class DownloadsUITests: BoomUITestCase {
     let perSong: TimeInterval = 60
 
     func test1SongFromSearchPlaysAndSwipesAway() {
+        launch()
+        clearDownloads()
         launch(["-BoomStart", "search:norah jones"])
-        clearDownloads(thenReturnTo: "Home")
         let title = downloadSongsFromSearch(count: 1).first ?? ""
 
         openDownloads()
@@ -36,8 +37,9 @@ final class DownloadsUITests: BoomUITestCase {
     }
 
     func test2SelectTwoAndDelete() {
+        launch()
+        clearDownloads()
         launch(["-BoomStart", "search:norah jones"])
-        clearDownloads(thenReturnTo: "Home")
         let titles = downloadSongsFromSearch(count: 3)
         XCTAssertEqual(titles.count, 3, "three songs were asked for (\(titles))")
 
@@ -63,8 +65,9 @@ final class DownloadsUITests: BoomUITestCase {
     }
 
     func test3AlbumFromItsPage() {
+        launch()
+        clearDownloads()
         launch(["-BoomStart", "search:norah jones"])
-        clearDownloads(thenReturnTo: "Home")
         expect(any("chip")["Albums"], "the results' filter chips", timeout: network).tap()
         _ = firstHittable(any("row.album"), timeout: network)
         // Several songs, so the button shows a real count; an EP first, as it arrives within the test.
@@ -145,16 +148,16 @@ final class DownloadsUITests: BoomUITestCase {
         pause(0.5)
     }
 
-    /// Opens Downloads, removes everything there, and goes back to a tab.
-    private func clearDownloads(thenReturnTo tabName: String) {
+    /// Opens Downloads and removes everything there.
+    private func clearDownloads() {
         openDownloads()
+        // The list is lazy: the button under its last row is not there before it is scrolled to.
+        for _ in 0..<4 where !any("downloads.removeAll").firstMatch.exists
+            && !label(beginningWith: "No downloads yet").firstMatch.exists { scrollDown() }
         if any("downloads.removeAll").firstMatch.exists {
             removeAll()
             expect(label(beginningWith: "No downloads yet").firstMatch, "the empty state", timeout: 10)
         }
-        goBack()
-        tab(tabName).tap()
-        pause(0.8)
     }
 
     /// "Remove all downloads", asked twice.
@@ -197,7 +200,8 @@ final class DownloadsUITests: BoomUITestCase {
         if cancel.exists && cancel.isHittable {
             cancel.tap()
         } else {
-            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+            // The question hangs from its button at the top; a finger well below it closes it.
+            app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
         }
         pause(0.8)
     }

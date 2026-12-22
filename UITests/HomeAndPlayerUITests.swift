@@ -37,8 +37,7 @@ final class HomeAndPlayerUITests: BoomUITestCase {
     /// Flow 2: a song row plays in the mini player; pause, play, next.
     func testPlayFromHome() {
         launch()
-        let row = firstHittable(songRows, timeout: network)
-        row.tap()
+        songOnHome().tap()
         expect(miniPlayer, "the mini player above the tab bar", timeout: 10)
         XCTAssertLessThan(miniPlayer.frame.maxY, tab("Home").frame.minY + 2, "the mini player sits above the tab bar")
         checkpoint("mini player up")
@@ -63,10 +62,10 @@ final class HomeAndPlayerUITests: BoomUITestCase {
     /// Flow 3: the full player's controls and gestures.
     func testFullPlayer() {
         launch()
-        firstHittable(songRows, timeout: network).tap()
+        songOnHome().tap()
         waitUntilPlaying()
         openFullPlayer()
-        for tab in ["UP NEXT", "LYRICS", "RELATED"] {
+        for tab in ["Up Next", "Lyrics"] {
             XCTAssertTrue(fullPlayer.buttons[tab].firstMatch.exists, "the full player has \(tab)")
         }
         checkpoint("full player")
@@ -122,7 +121,7 @@ final class HomeAndPlayerUITests: BoomUITestCase {
         expect(fullPlayer.buttons["Repeat off"], "Repeat off", timeout: 5)
 
         // Up next: tap another row.
-        fullPlayer.buttons["UP NEXT"].firstMatch.tap()
+        fullPlayer.buttons["Up Next"].firstMatch.tap()
         let rows = any("queue.row")
         eventually("the queue has rows", timeout: 10) { rows.count > 1 }
         checkpoint("up next")
@@ -133,14 +132,11 @@ final class HomeAndPlayerUITests: BoomUITestCase {
         eventually("the song changes after tapping a queue row", timeout: 10) { nowPlayingLabel != before }
         checkpoint("queue row played")
 
-        // Close the panel by dragging its header (the selected tab) down.
-        let grabber = fullPlayer.buttons.matching(NSPredicate(format: "label == 'UP NEXT' AND selected == true")).firstMatch
-        expect(grabber, "the panel's selected UP NEXT tab")
-        grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.1, thenDragTo: grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 10)),
-                   withVelocity: .default, thenHoldForDuration: 0.05)
-        eventually("the panel closes", timeout: 5) { !rows.firstMatch.exists || !rows.firstMatch.isHittable }
-        checkpoint("panel closed")
+        // The thumbnail brings the cover back.
+        expect(fullPlayer.buttons["Related"].firstMatch, "the switch to Related")
+        expect(fullPlayer.buttons["Show cover"], "the thumbnail").tap()
+        eventually("the list goes", timeout: 5) { !rows.firstMatch.exists || !rows.firstMatch.isHittable }
+        checkpoint("cover back")
 
         // Drag the player down: the mini player is back.
         drag(from: CGVector(dx: 0.5, dy: 0.25), to: CGVector(dx: 0.5, dy: 0.9), velocity: .fast, hold: 0)
@@ -148,11 +144,11 @@ final class HomeAndPlayerUITests: BoomUITestCase {
         XCTAssertTrue(miniSong.isHittable, "the mini player is back")
         checkpoint("dragged down")
 
-        // Open again, close with the chevron.
+        // Open again, close with the grabber.
         openFullPlayer()
         app.buttons["Close player"].tap()
-        expectGone(app.buttons["Close player"], "the full player after the chevron")
-        checkpoint("chevron closed")
+        expectGone(app.buttons["Close player"], "the full player after the grabber")
+        checkpoint("grabber closed")
 
         // Swipe the cover left: next song.
         openFullPlayer()
@@ -167,9 +163,9 @@ final class HomeAndPlayerUITests: BoomUITestCase {
     /// Flow 9: the mini player stays across tabs and pages, and lists end above it.
     func testStateAcrossTabs() {
         launch()
-        firstHittable(songRows, timeout: network).tap()
+        songOnHome().tap()
         waitUntilPlaying()
-        let song = nowPlayingLabel
+let song = nowPlayingLabel
 
         tab("Explore").tap()
         expect(app.buttons["Charts"], "Explore's tiles")
@@ -208,25 +204,33 @@ final class HomeAndPlayerUITests: BoomUITestCase {
         checkpoint("back on explore")
     }
 
+    /// A song on Home, as a row or a cover. The first screen is playlists; the service decides how far down songs come.
+    private func songOnHome(file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        expect(any("shelf.header").firstMatch, "a shelf on Home", timeout: network, file: file, line: line)
+        let songs = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN {'row.song', 'row.video', 'card.song', 'card.video'}"))
+        for _ in 0..<12 {
+            if let song = songs.allElementsBoundByIndex.first(where: { isOnScreen($0) }) { return song }
+            scrollDown()
+        }
+        return firstHittable(songs, timeout: 5, file: file, line: line)
+    }
+
     /// Rows and cards of the page on screen.
     private var items: XCUIElementQuery {
         app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'row.' OR identifier BEGINSWITH 'card.'"))
     }
 
-    /// Scrolls down until two scrolls in a row leave the same rows in the same places.
+    /// Scrolls until the scroll bar says the page is at its end, then once more to settle. Asking for every row's
+    /// frame after every swipe takes minutes.
     private func scrollToEnd() {
-        var last = ""
-        var still = 0
-        for _ in 0..<60 {
+        let bar = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'Vertical scroll bar'")).firstMatch
+        for _ in 0..<40 {
             scrollDown()
-            let window = app.windows.firstMatch.frame
-            let now = items.allElementsBoundByIndex
-                .filter { $0.frame.minY < window.maxY && $0.frame.maxY > window.minY }
-                .map { "\($0.label)@\(Int($0.frame.minY))" }.joined(separator: "|")
-            still = now == last ? still + 1 : 0
-            if still >= 2 { return }
-            last = now
+            if bar.exists, bar.value as? String == "100%" { break }
         }
+        scrollDown()
     }
 }

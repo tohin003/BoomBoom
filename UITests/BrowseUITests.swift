@@ -3,12 +3,12 @@ import XCTest
 /// Flows 6 and 7: Explore and its pages; Library, sign-in and Settings while signed out.
 final class BrowseUITests: BoomUITestCase {
 
-    /// Flow 6: the tiles open Charts, New releases and Moods & genres; a mood opens shelves; the tab pops to root.
+    /// Flow 6: the entries open Charts, New releases and Moods & genres; a mood opens shelves; the tab pops to root.
     func testExplore() {
         launch()
         expect(any("shelf.header").firstMatch, "Home", timeout: network)
         tab("Explore").tap()
-        expect(app.buttons["Charts"], "Explore's tiles")
+        expect(app.buttons["Charts"], "Explore's entries")
         XCTAssertTrue(tab("Explore").isSelected, "the Explore tab is selected")
         checkpoint("explore")
 
@@ -38,18 +38,15 @@ final class BrowseUITests: BoomUITestCase {
         checkpoint("explore root")
     }
 
-    /// Flow 7a: Library asks to sign in; the sheet opens on Google's page and Cancel closes it; Home's account
-    /// menu opens it too. Nothing is typed into the page.
+    /// Flow 7a: Library asks to sign in; the sheet opens on Google's page and Cancel closes it; the account sheet
+    /// from Home opens it too. Nothing is typed into the page.
     func testLibrarySignedOut() {
         launch()
         expect(any("shelf.header").firstMatch, "Home", timeout: network)
         tab("Library").tap()
         let signIn = firstHittable(app.buttons.matching(NSPredicate(format: "label == 'Sign in'")), timeout: 10)
         checkpoint("library signed out")
-        // The prompt's own button (not the bar's account button): the lower one.
-        let prompt = app.buttons.matching(NSPredicate(format: "label == 'Sign in'")).allElementsBoundByIndex
-            .filter { isOnScreen($0) }.max { $0.frame.minY < $1.frame.minY } ?? signIn
-        prompt.tap()
+        signIn.tap()
         expectSignInSheet()
         app.buttons["Cancel"].tap()
         expectGone(app.navigationBars["Sign in with Google"], "the sign-in sheet after Cancel")
@@ -57,9 +54,8 @@ final class BrowseUITests: BoomUITestCase {
 
         tab("Home").tap()
         expect(any("shelf.header").firstMatch, "Home", timeout: network)
-        // Home's account button is a menu; its "Sign in" is the only one on screen once the menu is open.
         firstHittable(any("topbar.account")).tap()
-        firstHittable(app.buttons.matching(NSPredicate(format: "label == 'Sign in'"))).tap()
+        firstHittable(any("settings.signIn")).tap()
         expectSignInSheet()
         app.buttons["Cancel"].tap()
         expectGone(app.navigationBars["Sign in with Google"], "the sign-in sheet after Cancel")
@@ -69,7 +65,7 @@ final class BrowseUITests: BoomUITestCase {
     func testSettingsSignedOut() {
         // A song plays first, so a song gets kept and "Empty the cache" has something to clear.
         launch(["-BoomStart", "settings", "-BoomPlay", "dQw4w9WgXcQ"])
-        expect(app.navigationBars["Settings"], "Settings", timeout: 10)
+        expect(app.navigationBars["Account and settings"], "Settings", timeout: 10)
         checkpoint("settings")
 
         let autoplay = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Autoplay'")).firstMatch
@@ -80,11 +76,11 @@ final class BrowseUITests: BoomUITestCase {
         XCTAssertEqual(isOn(autoplay), wasOn, "autoplay is back where it was")
 
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Equaliser and amplifier'")).firstMatch.tap()
-        expect(app.buttons["Done"], "the sound sheet")
-        expect(app.staticTexts["Sound"], "the sound sheet's title")
+        expect(any("sound.done").firstMatch, "the sound sheet")
+        expect(app.navigationBars["Equaliser"], "the sound sheet's title")
         checkpoint("sound sheet")
-        app.buttons["Done"].tap()
-        expectGone(app.buttons["Done"], "the sound sheet after Done")
+        any("sound.done").firstMatch.tap()
+        expectGone(any("sound.done").firstMatch, "the sound sheet after Done")
 
         // Storage: numbers, and the clear confirmation (cancelled).
         for _ in 0..<2 { scrollDown() }

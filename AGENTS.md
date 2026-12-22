@@ -42,7 +42,7 @@ Quality and accuracy come first. No YouTube or YouTube Music logos, names or art
    dependencies without the lead's say-so. No force unwraps or `try!` on data that comes from the network.
 4. **Verify before you report.** Build what you wrote and run its tests. Say plainly what you ran and what you could
    not verify. A wrong "done" costs more than an honest "not verified".
-5. **Builds:** give `xcodebuild` your own `-derivedDataPath build/dd-<your-task>` so parallel builds do not collide.
+5. **Builds:** give `xcodebuild` your own `-derivedDataPath build/dd-<your-task>.noindex` so parallel builds do not collide. The ending keeps macOS from listing every built BoomBoom.app among the owner's applications (it did: 95 of them).
    Simulators: use only the simulator your task names (each worker has its own, so screenshots do not show another
    worker's app); if none is named, "iPhone 17". Never install on or launch anything on the physical iPhone.
    No simulator is kept on this Mac (all were removed on 14 November 2026 to free 20 GB): make the one you need
@@ -58,9 +58,9 @@ Quality and accuracy come first. No YouTube or YouTube Music logos, names or art
 
 9. **Test launches of the Mac app never touch the owner's data.** The owner uses the Mac app on this Mac with their
    own account; test plays once landed in their history. Build test copies under their own app identifier and
-   folder, `xcodebuild ... -derivedDataPath build/dd-<task> BOOM_BUNDLE_ID=io.github.boomboom.<task>`, and launch
+   folder, `xcodebuild ... -derivedDataPath build/dd-<task>.noindex BOOM_BUNDLE_ID=io.github.boomboom.<task>`, and launch
    them with a home folder of their own and no sound:
-   `CFFIXED_USER_HOME="$PWD/build/home-<task>" build/dd-<task>/Build/Products/Debug/BoomBoom.app/Contents/MacOS/BoomBoom -BoomSilent 1 …`
+   `CFFIXED_USER_HOME="$PWD/build/home-<task>" build/dd-<task>.noindex/Build/Products/Debug/BoomBoom.app/Contents/MacOS/BoomBoom -BoomSilent 1 …`
    (the home folder moves Application Support, WebKit and caches, not preferences: hence the identifier). Before and
    after, compare `defaults export io.github.tohin003.BoomBoom.mac - | md5` (never print the export) and the
    modification times in `~/Library/Application Support/BoomBoom/`; if they change, stop and say so. Drive the app

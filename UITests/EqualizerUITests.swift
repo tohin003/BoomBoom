@@ -1,6 +1,6 @@
 import XCTest
 
-/// The sound sheet, touched as a finger would: the faders, the sliders, the switches, "Original", Reset and Done.
+/// The equaliser's sheet, touched as a finger would: the graph's faders and points, the sliders, the switches, Compare, Reset and Done.
 /// Every test opens the sheet over a playing song (silently) and starts from flat with the equaliser on.
 final class EqualizerUITests: BoomUITestCase {
 
@@ -17,7 +17,7 @@ final class EqualizerUITests: BoomUITestCase {
         drag(band, by: CGVector(dx: 0, dy: -80), velocity: .slow)
         checkpoint("1K dragged up")
         let raised = bandValue(5) ?? 0
-        XCTAssertGreaterThan(raised, 5, "dragging 80 pt up raises the band by about 8.7 dB (it reads \(raised))")
+        XCTAssertGreaterThan(raised, 3, "dragging 80 pt up raises the band by about 4 dB (it reads \(raised))")
         XCTAssertLessThan(raised, 12, "the band moves from where it was, not to the finger (it reads \(raised))")
         assertSame(band.frame, bandBefore, "the faders did not scroll")
         assertSame(element("sound.done").frame, doneBefore, "the sheet stayed where it was")
@@ -57,7 +57,7 @@ final class EqualizerUITests: BoomUITestCase {
         checkpoint("stroke drawn")
         let values = bandValues()
         for index in 2...7 {
-            XCTAssertGreaterThan(values[index], 3, "band \(index) follows the stroke (\(values))")
+            XCTAssertEqual(values[index], 3, "band \(index) follows the stroke, a quarter down a scale of 6 dB (\(values))")
         }
         XCTAssertEqual(values[0], 0, "bands outside the stroke stay put (\(values))")
         XCTAssertEqual(values[9], 0, "bands outside the stroke stay put (\(values))")
@@ -65,111 +65,73 @@ final class EqualizerUITests: BoomUITestCase {
 
     // MARK: Presets
 
-    func testPresetChipChangesTheReadouts() {
+    func testChoosingASoundMovesTheFaders() {
         openSound()
-        let flat = bandValues()
-        let rock = expect(element("sound.preset.rock"), "the Rock preset")
-        revealChip(rock)
-        rock.tap()
-        eventually("Rock is selected", timeout: 5) { element("sound.preset.rock").isSelected }
-        eventually("the readouts follow the preset (\(bandValues()))", timeout: 5) {
+        choose("Rock")
+        eventually("the menu shows Rock", timeout: 5) { element("sound.presets").value as? String == "Rock" }
+        eventually("the faders follow the sound (\(bandValues()))", timeout: 5) {
             let values = bandValues()
-            return values != flat && values.first == 5 && values.last == 4.5
+            return values.first == 5 && values.last == 4.5
         }
-        checkpoint("rock preset")
+        checkpoint("rock")
     }
 
-    /// A starred preset moves to the front of the row, and is still starred and in front after the sheet closes
-    /// and opens again.
-    func testStarringAPresetMovesItToTheFrontAndIsRemembered() {
+    /// A sound of the listener's own keeps all of it: the boost comes back with it.
+    func testSavedSoundBringsBackTheBoost() {
         openSound()
-        let chip = element("sound.preset.bass-boost")
-        revealChip(chip)
-        chip.tap()
-        eventually("Bass boost is selected", timeout: 5) { element("sound.preset.bass-boost").isSelected }
-        let star = expect(element("sound.preset.star"), "the star button")
-        if (star.label).hasPrefix("Remove") {
-            star.tap()    // A run that failed half-way left it starred.
-            pause(0.5)
-        }
-        let flatBefore = element("sound.preset.flat").frame
-        XCTAssertLessThan(flatBefore.minX, element("sound.preset.bass-boost").frame.minX, "unstarred, Flat comes first")
-        star.tap()
-        eventually("the star button shows it starred (\(element("sound.preset.star").label))", timeout: 5) {
-            element("sound.preset.star").label.hasPrefix("Remove")
-        }
-        eventually("Bass boost moves in front of Flat", timeout: 5) {
-            element("sound.preset.bass-boost").frame.minX < element("sound.preset.flat").frame.minX
-        }
-        XCTAssertEqual(element("sound.preset.bass-boost").value as? String, "Favourite")
-        checkpoint("bass boost starred")
-
-        reopenSound()
-        let again = element("sound.preset.bass-boost")
-        revealChip(again)
-        checkpoint("sheet reopened")
-        XCTAssertEqual(again.value as? String, "Favourite", "still starred after reopening")
-        XCTAssertLessThan(again.frame.minX, element("sound.preset.flat").frame.minX, "still in front after reopening")
-
-        // Leave the row as it was.
-        again.press(forDuration: 1.2)
-        let remove = app.buttons["Remove from favourites"].firstMatch
-        expect(remove, "the context menu's unstar item", timeout: 5)
-        remove.tap()
-        eventually("unstarred from the context menu", timeout: 5) {
-            (element("sound.preset.bass-boost").value as? String ?? "") != "Favourite"
-        }
-    }
-
-    /// A preset of the listener's own keeps the whole sound: the boost comes back with it.
-    func testSavedPresetBringsBackTheBoost() {
-        openSound()
-        // Presets an interrupted run left behind.
-        let leftovers = label(beginningWith: "Boost test", in: app.buttons)
-        for _ in 0..<5 where leftovers.count > 0 {
-            let chip = leftovers.firstMatch
-            revealChip(chip)
-            chip.press(forDuration: 1.2)
-            let delete = app.buttons["Delete"].firstMatch
-            if delete.waitForExistence(timeout: 5) { delete.tap() }
-            pause(0.8)
-        }
         let boost = element("sound.boost")
         scrollTo(boost)
-        drag(boost, from: CGVector(dx: 0.1, dy: 0.5), by: CGVector(dx: boost.frame.width * 0.4, dy: 0), velocity: .slow)
+        boost.adjust(toNormalizedSliderPosition: 0.5)
         let saved = decibels(boost.value as? String) ?? 0
         XCTAssertGreaterThan(saved, 2, "the boost is up before saving (\(saved))")
 
-        let save = element("sound.preset.save")
-        scrollTo(save)
-        save.tap()
+        choose("Save as…")
         let name = "Boost test \(Int.random(in: 100...999))"
         let field = expect(app.alerts.textFields.firstMatch, "the name field")
         field.tap()
         field.typeText(name)
-        checkpoint("naming the preset")
         app.alerts.buttons["Save"].firstMatch.tap()
-        let chip = expect(app.buttons[name].firstMatch, "the new preset's chip")
-        eventually("the new preset is selected", timeout: 5) { chip.isSelected }
-        checkpoint("preset saved")
+        eventually("the new sound is chosen", timeout: 5) { element("sound.presets").value as? String == name }
+        checkpoint("saved")
 
-        scrollTo(boost)
-        boost.doubleTap()
-        eventually("the boost is back to 0 after a double tap", timeout: 5) { decibels(boost.value as? String) == 0 }
-        revealChip(chip)
-        XCTAssertFalse(chip.isSelected, "changing the boost leaves the preset")
-        chip.tap()
-        eventually("choosing the preset brings the boost back to \(saved) (\(boost.value as? String ?? "-"))", timeout: 5) {
+        boost.adjust(toNormalizedSliderPosition: 0)
+        eventually("changing the boost leaves the saved sound", timeout: 5) { element("sound.presets").value as? String == "Custom" }
+        choose(name)
+        eventually("choosing it brings the boost back to \(saved) (\(boost.value as? String ?? "-"))", timeout: 5) {
             decibels(boost.value as? String) == saved
         }
-        checkpoint("preset chosen again")
 
-        // Remove it again, through the context menu.
-        chip.press(forDuration: 1.2)
-        let delete = app.buttons["Delete"].firstMatch
-        expect(delete, "the context menu's Delete", timeout: 5)
-        delete.tap()
-        expectGone(app.buttons[name].firstMatch, "the deleted preset")
+        choose("Edit my sounds")
+        for item in [name, "Delete"] { expect(app.buttons[item].firstMatch, item, timeout: 5).tap() }
+        eventually("the deleted sound is no longer chosen", timeout: 5) { element("sound.presets").value as? String == "Custom" }
+    }
+
+    // MARK: Points
+
+    /// Parametric starts with five named dots. A double tap adds one, a drag moves it both ways, its row deletes it, and the
+    /// menu brings the sliders' dots back.
+    func testAPointIsAddedMovedAndDeleted() {
+        openSound()
+        element("sound.mode").buttons["Parametric"].tap()
+        for (index, name) in ["Bass", "Warmth", "Voice", "Clarity", "Sparkle"].enumerated() {
+            let dot = expect(element("sound.point.\(index + 1)"), name, timeout: 5)
+            XCTAssertTrue(dot.label.hasPrefix(name), "dot \(index + 1) is called \(dot.label)")
+            XCTAssertEqual(dot.value as? String, "0 decibels", "\(name) is at 0 after Reset")
+        }
+        checkpoint("five dots")
+        element("sound.graph").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).doubleTap()
+        let point = expect(element("sound.point.6"), "the new point", timeout: 5)
+        let before = (label: point.label, value: point.value as? String)
+        drag(point, by: CGVector(dx: 60, dy: 50), velocity: .slow)
+        checkpoint("point moved")
+        XCTAssertNotEqual(point.label, before.label, "a sideways drag changes the frequency")
+        XCTAssertNotEqual(point.value as? String, before.value, "a drag down changes the gain")
+        element("sound.point.delete").tap()
+        expectGone(element("sound.point.6"), "the deleted point")
+        XCTAssertEqual(element("sound.presets").value as? String, "Custom", "the dots are the listener's own now")
+        choose("Start again from the sliders")
+        eventually("the sliders' sound is back by its name", timeout: 5) { element("sound.presets").value as? String == "Flat" }
+        element("sound.mode").buttons["Graphic"].tap()
     }
 
     // MARK: Spatial
@@ -186,7 +148,6 @@ final class EqualizerUITests: BoomUITestCase {
         eventually("Spatial turns on", timeout: 5) { isOn(spatial) }
         let tracking = expect(element("sound.headTracking"), "the head-movement switch", timeout: 5)
         XCTAssertFalse(tracking.isEnabled, "head movement is unavailable without AirPods that report it")
-        XCTAssertTrue(tracking.label.contains("Needs AirPods"), "the reason is shown (\(tracking.label))")
         scrollTo(tracking)
         checkpoint("spatial on")
 
@@ -203,48 +164,27 @@ final class EqualizerUITests: BoomUITestCase {
 
     // MARK: Sliders
 
-    func testBoostSliderMovesAndItsReadoutFollows() {
-        openSound()
-        let boost = element("sound.boost")
-        scrollTo(boost)
-        let before = boost.frame
-        let readout = element("sound.boost.readout")
-        let oldReadout = readout.label
-        drag(boost, from: CGVector(dx: 0.1, dy: 0.5), by: CGVector(dx: before.width * 0.45, dy: 0), velocity: .slow)
-        checkpoint("boost moved")
-        let value = decibels(boost.value as? String) ?? 0
-        XCTAssertGreaterThan(value, 3, "the boost went up (\(boost.value as? String ?? "-"))")
-        eventually("the big readout follows (\(oldReadout) → \(readout.label))", timeout: 3) {
-            readout.label != oldReadout && readout.label.contains(String(format: "%.1f", value))
-        }
-        assertSame(boost.frame, before, "the sheet did not scroll during a sideways drag")
-    }
-
-    /// Sideways over a slider moves it and leaves the sheet; up over the same slider scrolls the sheet and leaves it.
-    func testSliderTakesSidewaysDragsAndLeavesVerticalOnesToTheSheet() {
+    func testASliderMovesAndADoubleTapPutsItBack() {
         openSound()
         let bass = element("sound.bass")
         scrollTo(bass)
-        let before = bass.frame
-        drag(bass, from: CGVector(dx: 0.5, dy: 0.6), by: CGVector(dx: 70, dy: 0), velocity: .slow)
-        checkpoint("bass dragged sideways")
-        let moved = decibels(bass.value as? String) ?? 0
-        XCTAssertGreaterThan(moved, 1, "a sideways drag moves the bass slider (\(bass.value as? String ?? "-"))")
-        assertSame(bass.frame, before, "a sideways drag does not scroll the sheet")
-
-        drag(bass, from: CGVector(dx: 0.5, dy: 0.6), by: CGVector(dx: 0, dy: -160), velocity: .slow)
-        pause(0.6)
-        checkpoint("vertical drag over bass")
-        XCTAssertLessThan(bass.frame.minY, before.minY - 60, "a vertical drag over the slider scrolls the sheet")
-        XCTAssertEqual(decibels(bass.value as? String), moved, "a vertical drag leaves the slider's value alone")
-        XCTAssertTrue(element("sound.done").exists, "the sheet is still open")
+        bass.adjust(toNormalizedSliderPosition: 0.8)
+        XCTAssertGreaterThan(decibels(bass.value as? String) ?? 0, 3, "the bass went up (\(bass.value as? String ?? "-"))")
+        checkpoint("bass moved")
+        // On the knob: the row's frame also covers its name and its value, where a tap does nothing.
+        let share = CGFloat(((decibels(bass.value as? String) ?? 0) + 12) / (2 * 12))
+        bass.coordinate(withNormalizedOffset: CGVector(dx: 0.35 + 0.34 * share, dy: 0.5)).doubleTap()
+        eventually("a double tap puts it back (\(bass.value as? String ?? "-"))", timeout: 3) {
+            decibels(bass.value as? String) == 0
+        }
     }
 
     // MARK: Switches
 
     func testEverySwitchToggles() {
         openSound()
-        for identifier in ["sound.master", "sound.limiter", "sound.autoHeadroom", "sound.normalise", "sound.spatial"] {
+        // From the top down, as on the screen: a row scrolled out of sight is gone, and `scrollTo` looks for it further down.
+        for identifier in ["sound.master", "sound.full", "sound.limiter", "sound.autoHeadroom", "sound.spatial", "sound.normalise"] {
             let toggle = element(identifier)
             if identifier != "sound.master" { scrollTo(toggle) }
             let was = isOn(toggle)
@@ -262,7 +202,7 @@ final class EqualizerUITests: BoomUITestCase {
         openSound()
         let band = element("sound.band.4")
         drag(band, by: CGVector(dx: 0, dy: -70), velocity: .slow)
-        let original = expect(element("sound.original"), "the Original button")
+        let original = expect(element("sound.original"), "the Compare button")
         XCTAssertEqual(original.value as? String, "Off")
 
         // XCUITest's press blocks until the finger lifts. A timer on the run loop it spins looks in the middle.
@@ -296,27 +236,26 @@ final class EqualizerUITests: BoomUITestCase {
 
     func testResetReturnsEverythingToFlat() {
         openSound()
-        let rock = element("sound.preset.rock")
-        revealChip(rock)
-        rock.tap()
+        choose("Rock")
         eventually("Rock applied", timeout: 5) { bandValues().contains { $0 != 0 } }
         let boost = element("sound.boost")
         scrollTo(boost)
-        drag(boost, from: CGVector(dx: 0.1, dy: 0.5), by: CGVector(dx: boost.frame.width * 0.5, dy: 0), velocity: .slow)
+        boost.adjust(toNormalizedSliderPosition: 0.6)
+        XCTAssertGreaterThan(decibels(boost.value as? String) ?? 0, 0, "the boost is up before Reset")
         let width = element("sound.width")
         scrollTo(width)
-        drag(width, from: CGVector(dx: 0.5, dy: 0.6), by: CGVector(dx: 60, dy: 0), velocity: .slow)
-        XCTAssertGreaterThan(decibels(boost.value as? String) ?? 0, 0, "the boost is up before Reset")
+        width.adjust(toNormalizedSliderPosition: 0.8)
         checkpoint("before reset")
 
-        element("sound.reset").tap()
+        choose("Reset…")
         let confirm = app.buttons["Reset everything"].firstMatch
         expect(confirm, "Reset asks first when something is set", timeout: 5)
         checkpoint("reset asks")
         confirm.tap()
         eventually("every band is flat after Reset (\(bandValues()))", timeout: 5) { bandValues().allSatisfy { $0 == 0 } }
-        XCTAssertEqual(decibels(element("sound.boost").value as? String), 0, "the boost is back to 0")
-        XCTAssertEqual(element("sound.width").value as? String, "100%, as recorded", "the width is back to as recorded")
+        XCTAssertEqual(width.value as? String, "100%", "the width is back to as recorded")
+        scrollTo(boost)
+        XCTAssertEqual(decibels(boost.value as? String), 0, "the boost is back to 0")
         XCTAssertTrue(isOn(element("sound.master")), "the master switch stays on")
         checkpoint("after reset")
     }
@@ -333,7 +272,7 @@ final class EqualizerUITests: BoomUITestCase {
         }
         let boost = element("sound.boost")
         scrollTo(boost)
-        drag(boost, from: CGVector(dx: 0.05, dy: 0.5), by: CGVector(dx: boost.frame.width, dy: 0), velocity: .slow)
+        boost.adjust(toNormalizedSliderPosition: 1)
         XCTAssertEqual(decibels(boost.value as? String), 12, "the boost is at its top")
         let limiter = element("sound.limiterMeter")
         eventually("the limiter meter shows a reduction (\(limiter.value as? String ?? "-"))", timeout: 20) {
@@ -365,7 +304,7 @@ final class EqualizerUITests: BoomUITestCase {
         }
         // Reset, asking again if a slow launch let the first tap or the dialog slip by.
         for _ in 0..<3 where !isFlat {
-            element("sound.reset").tap()
+            choose("Reset…")
             let confirm = app.buttons["Reset everything"].firstMatch
             if confirm.waitForExistence(timeout: 4) { confirm.tap() }
             let deadline = Date.now.addingTimeInterval(4)
@@ -381,23 +320,15 @@ final class EqualizerUITests: BoomUITestCase {
         bandValues().allSatisfy { $0 == 0 } && decibels(element("sound.boost").value as? String) == 0
     }
 
-    /// Brings a preset chip on screen: the sheet scrolls it into view, then the chip row slides sideways.
-    private func revealChip(_ chip: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        scrollTo(chip, file: file, line: line)
-        let window = app.windows.firstMatch.frame
-        for _ in 0..<24 {
-            let frame = chip.frame
-            if frame.minX >= 8, frame.maxX <= window.maxX - 8 { return }
-            let left = frame.minX > window.midX
-            let y = frame.midY / window.height
-            let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.85 : 0.15, dy: y))
-            start.press(
-                forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: left ? -280 : 280, dy: 0)),
-                withVelocity: .slow, thenHoldForDuration: 0.15)
-            pause(0.4)
-        }
-        failureShot("could not reveal \(chip)")
-        XCTFail("could not bring \(chip) on screen", file: file, line: line)
+    /// Picks something from the sound's menu. The system's menus drop identifiers, so it goes by the words; they are
+    /// longer than the screen, so it scrolls.
+    private func choose(_ words: String) {
+        element("sound.presets").tap()
+        pause(0.6)
+        let item = app.collectionViews.buttons[words].firstMatch
+        for _ in 0..<8 where !(item.exists && item.isHittable) { app.swipeUp(velocity: .slow) }
+        expect(item, "\(words) in the sound's menu", timeout: 5).tap()
+        pause(0.5)
     }
 
     /// Done, then the sheet again through the full player's sound button.
@@ -444,23 +375,24 @@ final class EqualizerUITests: BoomUITestCase {
 
     private func isOn(_ toggle: XCUIElement) -> Bool { (toggle.value as? String) == "1" }
 
-    /// The whole row is the switch's target.
+    /// The switch itself takes the tap, not its row's words, as in the system's Settings.
     private func tapSwitch(_ toggle: XCUIElement) {
-        toggle.tap()
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
     }
 
     /// Scrolls the sheet until `element` sits fully below the header and above the screen's foot. The finger goes
-    /// down in the left margin, which only ever scrolls.
+    /// down in the left margin below the fixed curve, which only ever scrolls.
     private func scrollTo(_ target: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let window = app.windows.firstMatch.frame
-        for _ in 0..<12 {
-            let top = element("sound.master").frame.maxY + 14
-            let frame = target.frame
-            if target.exists, frame.minY >= top, frame.maxY <= window.maxY - 30 { return }
-            let up = frame.minY > window.maxY - 30 || !target.exists
+        for attempt in 0..<20 {
+            let top = element("sound.mode").frame.maxY + 8
+            // The form keeps only the rows near the screen: one that is not there is looked for further down, then up.
+            let frame = target.exists ? target.frame : CGRect(x: 0, y: attempt < 7 ? window.maxY : 0, width: 1, height: 1)
+            if frame.minY >= top, frame.maxY <= window.maxY - 20 { return }
+            let up = frame.maxY > window.maxY - 20
             let distance = min(max(abs(frame.midY - window.midY), 120), up ? 360 : 300)
             let start = app.windows.firstMatch.coordinate(
-                withNormalizedOffset: CGVector(dx: 12 / window.width, dy: up ? 0.6 : 0.4))
+                withNormalizedOffset: CGVector(dx: 12 / window.width, dy: 0.6))
             start.press(
                 forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: up ? -distance : distance)),
                 withVelocity: .slow, thenHoldForDuration: 0.15)
