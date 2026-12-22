@@ -8,7 +8,7 @@ public struct LoadingView: View {
         case shelves
         /// A plain list of rows (filtered search, a library tab).
         case list
-        /// A big centred cover, title lines and a tracklist (album, playlist).
+        /// A big cover, title lines and a tracklist (album, playlist): one under the other, on the Mac side by side.
         case collection
         /// A wide banner, a name and shelves (artist).
         case artist
@@ -30,6 +30,9 @@ public struct LoadingView: View {
             case .list:
                 SkeletonRows(count: 9)
             case .collection:
+                #if os(macOS)
+                SkeletonCollection()
+                #else
                 VStack(spacing: 14) {
                     SkeletonBox(width: 240, height: 240, radius: BoomMetrics.cardRadius)
                     SkeletonBox(width: 200, height: 22)
@@ -44,6 +47,7 @@ public struct LoadingView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 12)
                 SkeletonRows(count: 6, covers: false)
+                #endif
             case .artist:
                 VStack(alignment: .leading, spacing: 12) {
                     SkeletonBox(height: 260, radius: 0)
@@ -83,6 +87,49 @@ public struct SkeletonBox: View {
             .frame(maxWidth: width == nil ? .infinity : nil)
     }
 }
+
+#if os(macOS)
+/// An album or playlist in the Mac's window, with the measures of `CollectionHeader` and `TrackTable`, so that nothing moves
+/// when the page arrives.
+private struct SkeletonCollection: View {
+    @State private var isWide = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .bottom, spacing: 28) {
+                SkeletonBox(width: 232, height: 232, radius: BoomMetrics.cardRadius)
+                VStack(alignment: .leading, spacing: 0) {
+                    SkeletonBox(width: 220, height: 24).padding(.bottom, 14)
+                    SkeletonBox(width: 110, height: 12).padding(.bottom, 10)
+                    SkeletonBox(width: 170, height: 12).padding(.bottom, 16)
+                    SkeletonBox(height: 12).frame(maxWidth: 420).padding(.bottom, 10)
+                    HStack(spacing: 14) {
+                        SkeletonBox(height: 28, radius: 14).frame(maxWidth: 114)
+                        SkeletonBox(height: 28, radius: 14).frame(maxWidth: 114)
+                        ForEach(0..<3, id: \.self) { _ in
+                            SkeletonBox(width: BoomMetrics.iconButton, height: BoomMetrics.iconButton, radius: BoomMetrics.iconButton / 2)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // The page itself stands 8 points higher than a loading one (`LoadStateView`).
+            .padding(.top, 12)
+            .padding(.bottom, 20 + (isWide ? 28 : 0))
+            ForEach(0..<8, id: \.self) { index in
+                HStack(spacing: 12) {
+                    SkeletonBox(width: isWide ? 32 : 40, height: isWide ? 32 : 40)
+                    SkeletonBox(width: [180, 140, 210, 160][index % 4], height: 12)
+                }
+                .frame(height: isWide ? 40 : 48)
+            }
+        }
+        .padding(.horizontal, BoomMetrics.margin)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 700 } action: { isWide = $0 }
+    }
+}
+#endif
 
 struct SkeletonRows: View {
     var count: Int

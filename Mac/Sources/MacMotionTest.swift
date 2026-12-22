@@ -3,7 +3,8 @@ import BoomPlayer
 import QuartzCore
 
 /// Makes the main window's movements and says how evenly they went:
-///   -BoomMotionTest <what>@<s>,...   what: sidebar, its toolbar button; any of `-BoomSteps`' steps (panel:lyrics,
+///   -BoomMotionTest <what>@<s>,...   what: sidebar, a click on its toolbar button; toggle, the split view's own command, as the View menu
+///        sends it; any of `-BoomSteps`' steps (panel:lyrics,
 ///        nowplaying:on, open:album:<id> …); row:<n>, the sidebar's row; key:<key>, ⌘<key> ([ goes back a page); control:<item>, one of
 ///        the Controls menu's; drag:window:<w>, drag:sidebar:<w> or drag:panel:<w>, that edge dragged to that width in
 ///        a second, a step for every refresh. A movement waits for the one before it.
@@ -41,6 +42,7 @@ final class MacMotionTest: NSObject {
     private var askedAt = 0.0
     private var what: [String] = []
     private var dragged: ((Double) -> Void)?
+    private var button: MacDiagnostics.Target?
     private var finish: CheckedContinuation<Void, Never>?
 
     /// Frames watched before the request, so that its first step has neighbours.
@@ -74,6 +76,7 @@ final class MacMotionTest: NSObject {
         self.what = what
         (frames, page, rest, edgeAt, ticks, stillSince) = ([], Places(), Places(), nil, 0, 0)
         dragged = what.first == "drag" ? drag(what, in: window) : nil
+        button = what == ["sidebar"] ? await MacDiagnostics.target("Sidebar", in: window) : nil
         scan(window)
         let link = clock.start(on: screen, target: self, selector: #selector(tick))
         self.link = link
@@ -85,8 +88,8 @@ final class MacMotionTest: NSObject {
     private func ask() {
         guard let app else { return }
         switch (what.first, what.count) {
-        // What the toolbar's button sends.
-        case ("sidebar", 1):
+        case ("sidebar", 1): if let button { MacDiagnostics.click(button) } else { print("BOOM motion: no sidebar button") }
+        case ("toggle", 1):
             (app.mainWindow.flatMap(Self.split)?.delegate as? NSSplitViewController)?.toggleSidebar(nil)
         case ("row", 2): _ = MacDiagnostics.chooseRow(Int(what[1]) ?? 0, in: app.mainWindow)
         case ("key", 2): _ = MacDiagnostics.press(what[1], in: app.mainWindow)

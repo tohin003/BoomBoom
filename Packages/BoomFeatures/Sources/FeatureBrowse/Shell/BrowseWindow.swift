@@ -115,6 +115,39 @@ enum SidebarState: Equatable {
     var columns: NavigationSplitViewVisibility { self == .shown ? .all : .detailOnly }
 }
 
+/// Tells the sidebar's button from the split view in what arrives at the split view's binding. The button only writes there
+/// what it wants, always the opposite of what is shown. The split view writes there too, once for each fold: when that has
+/// ended, or, turned round on its way, just after the next one has begun, and then it is the state before. Changed only by
+/// `next(_:)`.
+enum FoldReport: Equatable {
+    case none
+    /// A fold has begun and is not reported yet.
+    case due
+    /// So has the next one, before the report of the first.
+    case overtaken
+
+    enum Event {
+        case folds
+        /// Something was written to the binding.
+        case written(isShown: Bool)
+        /// The edge lies still: the report of a fold turned round is long past.
+        case rests
+    }
+
+    func next(_ event: Event) -> FoldReport {
+        switch (self, event) {
+        case (.none, .folds): .due
+        case (.due, .folds), (.overtaken, .folds): .overtaken
+        case (_, .written(isShown: true)): .none
+        case (.overtaken, .written(isShown: false)), (.overtaken, .rests): .due
+        case (_, .written(isShown: false)), (_, .rests): self
+        }
+    }
+
+    /// Whether what was written, `isShown` or not, is a press of the button.
+    func isPress(isShown: Bool) -> Bool { !isShown && self != .overtaken }
+}
+
 /// How far the app's full Now Playing covers the window. Changed only by `next(_:)`.
 public enum WindowCover: Equatable, Sendable {
     /// The pages are in use (Now Playing may still be sliding away over them).
@@ -142,8 +175,6 @@ public enum WindowCover: Equatable, Sendable {
 
 /// The side panel's place at the window's right edge.
 enum SidePanelRoom {
-    /// The gap between the floating panel and the window's edges, as the system leaves round the sidebar.
-    static let margin: CGFloat = 8
     static let widths: ClosedRange<CGFloat> = 280...420
     /// From this width the sidebar and the panel both fit beside the pages.
     static let forBoth: CGFloat = 1100
@@ -152,7 +183,7 @@ enum SidePanelRoom {
 
     /// The panel's width for the one the listener chose, in a window `window` wide with `sidebar` of it taken.
     static func width(chosen: CGFloat, window: CGFloat, sidebar: CGFloat) -> CGFloat {
-        let most = window - sidebar - margin - pagesLeast
+        let most = window - sidebar - pagesLeast
         return max(min(chosen, widths.upperBound, most), widths.lowerBound)
     }
 }
@@ -184,13 +215,18 @@ private struct SplitViewRules: NSViewRepresentable {
         var isCovered = false
         var room: WindowRoom?
         private weak var sidebar: NSSplitViewItem?
+        /// Its window is the window: this view is in none while a pushed page is shown.
+        private weak var split: NSSplitView?
         private var watch: NSKeyValueObservation?
+        private weak var button: NSToolbarItem?
+        private var names: [NSKeyValueObservation] = []
         private let backgrounds = TitlebarBackgrounds()
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             let center = NotificationCenter.default
             center.removeObserver(self)
+            center.addObserver(self, selector: #selector(toolbarAdds), name: NSToolbar.willAddItemNotification, object: nil)
             guard let window else { return backgrounds.apply(covered: false, in: nil) }
             // AppKit makes and moves the title bar's views later than the cover changes.
             for name in [NSWindow.didUpdateNotification, NSWindow.didEnterFullScreenNotification,
@@ -212,21 +248,40 @@ private struct SplitViewRules: NSViewRepresentable {
             item.collapseBehavior = .useConstraints
             guard item !== sidebar else { return }
             sidebar = item
+            self.split = split
             room?.foldSidebar = { [weak item] isFolded in item?.animator().isCollapsed = isFolded }
+            room?.finishUpdates = { [weak split] in split?.window?.contentView?.layoutSubtreeIfNeeded() }
             // The side panel can be open as the window opens, in one too narrow for both.
             DispatchQueue.main.async { [weak self, weak item] in
                 guard let item, let room = self?.room else { return }
                 let isFolded = room.sidebar.columns == .detailOnly
                 if item.isCollapsed != isFolded { item.isCollapsed = isFolded }
             }
-            // Before the change: the split view's animation has not begun.
             watch = item.observe(\.isCollapsed, options: [.prior]) { [weak self] _, change in
-                guard change.isPrior else { return }
+                let isPrior = change.isPrior
                 MainActor.assumeIsolated {
                     guard let self, let item = self.sidebar else { return }
-                    self.folds(!item.isCollapsed)
+                    // Before the change: the split view's animation has not begun.
+                    if isPrior { self.folds(!item.isCollapsed) } else { self.nameButton() }
                 }
             }
+        }
+
+        /// Says what the sidebar's button will do. SwiftUI works that out only when the split view is made again, and until
+        /// then writes the name it had: each of those is put right.
+        private func nameButton() {
+            guard let sidebar, let button = split?.window?.toolbar?.items.first(where: {
+                $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar")
+            }) else { return }
+            let name = sidebar.isCollapsed ? "Show Sidebar" : "Hide Sidebar"
+            if button.label != name { button.label = name }
+            if button.toolTip != name { button.toolTip = name }
+            guard button !== self.button else { return }
+            self.button = button
+            names = [
+                button.observe(\.label) { [weak self] _, _ in MainActor.assumeIsolated { self?.nameButton() } },
+                button.observe(\.toolTip) { [weak self] _, _ in MainActor.assumeIsolated { self?.nameButton() } },
+            ]
         }
 
         private func folds(_ isFolded: Bool) {
@@ -237,6 +292,11 @@ private struct SplitViewRules: NSViewRepresentable {
                 context.allowsImplicitAnimation = false
                 window?.contentView?.layoutSubtreeIfNeeded()
             }
+        }
+
+        /// After Now Playing the window gets a new toolbar, filled before it is the window's.
+        @objc private func toolbarAdds() {
+            DispatchQueue.main.async { [weak self] in self?.nameButton() }
         }
 
         @objc private func windowChanged() {
@@ -320,7 +380,7 @@ private struct BarPlace: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(.leading, room.edge)
-            .padding(.trailing, room.panel.isInPlace ? room.panelWidth + SidePanelRoom.margin : 0)
+            .padding(.trailing, room.panel.isInPlace ? room.panelWidth : 0)
     }
 }
 
@@ -333,12 +393,12 @@ private struct PlayerBarHolder<Bar: View>: View {
     var body: some View { bar().disabled(cover() != .none) }
 }
 
-/// Keeps a page clear of the side panel.
+/// Keeps a page clear of the side panel, as a safe area: only the shelves, which are as wide as the window, go on under it.
 private struct BesidePanel: ViewModifier {
     let room: WindowRoom
 
     func body(content: Content) -> some View {
-        content.padding(.trailing, room.panelRoom)
+        content.safeAreaPadding(.trailing, room.panelRoom)
     }
 }
 
@@ -460,12 +520,11 @@ private struct SidePanelHolder<Panel: View>: View {
                     .environment(\.sidePanelHasArrived, ![.closed, .ready, .comingIn].contains(room.panel))
                     .frame(width: room.panelWidth)
                     .overlay(alignment: .leading) { edge }
-                    .padding([.bottom, .trailing], SidePanelRoom.margin)
                     .disabled(room.panel == .closed || cover() != .none)
                     // Closed, its left edge lies on the window's right one, over the page's scroll bar.
                     .allowsHitTesting(room.panel != .closed)
                     .accessibilityHidden(room.panel == .closed)
-                    .offset(x: room.panel.isInPlace ? 0 : room.panelWidth + SidePanelRoom.margin)
+                    .offset(x: room.panel.isInPlace ? 0 : room.panelWidth)
             }
         }
         .onChange(of: chosenWidth, initial: true) { room.choosePanel(width: chosenWidth) }
@@ -479,7 +538,7 @@ private struct SidePanelHolder<Panel: View>: View {
             .pointerStyle(.columnResize)
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .updating($isDragged) { _, isDragged, _ in isDragged = true }
-                .onChanged { drag in choose(room.window - SidePanelRoom.margin - drag.location.x) })
+                .onChanged { drag in choose(room.window - drag.location.x) })
             .offset(x: -5)
             .accessibilityElement()
             .accessibilityLabel("Side panel width")
@@ -541,8 +600,9 @@ public struct BrowseWindow<PlayerBar: View, SidePanel: View>: View {
     /// Says when an album or playlist could not be collected for downloading, or was cut at the song limit.
     private var collector: DownloadCollector { DownloadCollector.shared }
 
-    /// The gap between the floating player and the window's edges.
+    /// The least gap between the floating player and what is beside it, and between it and a page's last row.
     private static var barMargin: CGFloat { 12 }
+    private static var barBottom: CGFloat { 20 }
 
     /// - Parameters:
     ///   - start: The section or page shown first.
@@ -558,8 +618,8 @@ public struct BrowseWindow<PlayerBar: View, SidePanel: View>: View {
     ///     own buttons; once it is full, nothing here is drawn. A function, as `isPanelOpen` is.
     ///   - playerBar: Always drawn, floating over the bottom of the pages; it draws its own glass, and its own look
     ///     for when nothing is loaded. The pages keep their last rows clear of whatever height it takes.
-    ///   - sidePanel: The side panel's content, below the toolbar (which takes the clicks on its own height), on glass
-    ///     of its own that runs up beside it, as the sidebar's does. It takes its width from the pages, never from
+    ///   - sidePanel: The side panel's content, below the toolbar (which takes the clicks on its own height), on a ground
+    ///     of its own that runs to the window's edges. It takes its width from the pages, never from
     ///     the window, and the listener drags its left edge.
     public init(
         start: BrowseStart = .tab(.home), request: Binding<BrowseEndpoint?> = .constant(nil),
@@ -704,20 +764,22 @@ public struct BrowseWindow<PlayerBar: View, SidePanel: View>: View {
     private var floatingBar: some View {
         PlayerBarHolder(cover: cover, bar: playerBar)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
-            .padding([.horizontal, .bottom], Self.barMargin)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Self.barMargin)
+            .padding(.bottom, Self.barBottom)
     }
 
     /// What the pages keep clear at their bottom: the floating player and its margins.
     private var barsHeight: CGFloat {
-        barHeight + Self.barMargin * 2
+        barHeight + Self.barBottom + Self.barMargin
     }
 
     /// The split view's columns, from the room's `sidebar`. Not followed: every fold goes through AppKit (`SplitViewRules`),
-    /// and the split view made again for it would hand all the pages a new environment. What it writes here comes late, and
-    /// in the middle of a movement it is the state before: `sidebarMoves` has the news.
+    /// and the split view made again for it would hand all the pages a new environment. The sidebar's button does nothing
+    /// but write here; so does the split view, late (`FoldReport`).
     private var columns: Binding<NavigationSplitViewVisibility> {
         let room = room
-        return Binding(get: { room.sidebar.columns }, set: { _ in })
+        return Binding(get: { room.sidebar.columns }, set: { room.columnsWritten($0) })
     }
 
     // MARK: Search
@@ -950,11 +1012,9 @@ private struct WindowSidebar: View {
         }
         // Yellow glyphs beside names in the label colour; the system greys them while the window is not in front.
         .listItemTint(.fixed(BoomColor.accent))
-        .safeAreaBar(edge: .bottom) {
-            SidebarAccount()
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
-        }
+        .background { PlainSelection() }
+        // Beside the list, not over it: no row shows through.
+        .modifier(SidebarFoot())
         .sheet(item: $editing, onDismiss: reloadPlaylists) { playlist in
             PlaylistEditorLoader(playlist: playlist, onChanged: {})
                 .environment(services)
@@ -979,9 +1039,14 @@ private struct WindowSidebar: View {
     }
 
     private func row(_ title: String, _ symbol: String, _ section: WindowSection) -> some View {
-        Label(title, systemImage: symbol)
-            .lineLimit(1)
-            .tag(section)
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: symbol).modifier(AccentOnSelection())
+        }
+        .lineLimit(1)
+        .modifier(SidebarSelection(isSelected: router.section == section))
+        .tag(section)
     }
 
     /// A playlist: its cover in the glyph's place (`symbol` for one that has none of its own), and the moving bars
@@ -996,13 +1061,12 @@ private struct WindowSidebar: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if isPlayingThis {
-                    NowPlayingBars(isAnimating: player.isPlayingOrAboutTo, color: BoomColor.accent)
-                        .frame(width: 12, height: 12)
+                    SidebarBars(isAnimating: player.isPlayingOrAboutTo)
                 }
             }
         } icon: {
             if playlist.artwork == .empty {
-                Image(systemName: symbol)
+                Image(systemName: symbol).modifier(AccentOnSelection())
             } else {
                 ArtworkView(playlist.artwork, width: 18, cornerRadius: 4)
             }
@@ -1012,6 +1076,7 @@ private struct WindowSidebar: View {
                 menuItem(action, playlist)
             }
         }
+        .modifier(SidebarSelection(isSelected: router.section == .playlist(playlist.id)))
         .tag(WindowSection.playlist(playlist.id))
     }
 
@@ -1060,6 +1125,75 @@ private struct WindowSidebar: View {
                 router.reload()
             }
         }
+    }
+}
+
+/// The chosen row as Apple Music shows it: a grey ground and its name in semibold, whoever has the keyboard.
+private struct SidebarSelection: ViewModifier {
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .fontWeight(isSelected ? .semibold : nil)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(.white.opacity(isSelected ? 0.12 : 0))
+                    .padding(.horizontal, 10))
+    }
+}
+
+/// The glyph of the chosen row keeps the accent, where the system would write white for a list with the keyboard.
+private struct AccentOnSelection: ViewModifier {
+    @Environment(\.backgroundProminence) private var prominence
+
+    func body(content: Content) -> some View {
+        // No colour at all otherwise: any ends the system's greying of a window behind.
+        if prominence == .increased { content.foregroundStyle(BoomColor.accent) } else { content }
+    }
+}
+
+/// Has the sidebar's list draw no selection of its own, which is yellow while it has the keyboard (`SidebarSelection`
+/// draws ours). The list keeps the selection and the keyboard.
+private struct PlainSelection: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) { probe.apply() }
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }
+
+        func apply() {
+            guard let list = sequence(first: superview, next: \.?.superview).lazy
+                .compactMap({ $0.flatMap { Self.list(in: $0) } }).first else { return }
+            if list.selectionHighlightStyle != .none { list.selectionHighlightStyle = .none }
+        }
+
+        private static func list(in view: NSView) -> NSOutlineView? {
+            (view as? NSOutlineView) ?? view.subviews.lazy.compactMap { list(in: $0) }.first
+        }
+    }
+}
+
+/// The account under the list, flat, below a line over the sidebar's whole width.
+private struct SidebarFoot: ViewModifier {
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            content
+            Color.white.opacity(0.1).frame(height: 1)
+            SidebarAccount()
+        }
+    }
+}
+
+/// The moving bars of the playlist that is playing.
+private struct SidebarBars: View {
+    let isAnimating: Bool
+
+    var body: some View {
+        NowPlayingBars(isAnimating: isAnimating, color: BoomColor.accent)
+            .frame(width: 12, height: 12)
     }
 }
 
@@ -1123,14 +1257,13 @@ private struct SidebarAccount: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(BoomColor.textTertiary)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Account and settings")
         .confirmationDialog(
             signingOut?.account.map { "Sign out of \($0.name)?" } ?? "Sign out of this account?",

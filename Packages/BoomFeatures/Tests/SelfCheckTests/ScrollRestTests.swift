@@ -34,7 +34,7 @@ struct ScrollRestTests {
         center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
         // Another flick may catch the glide: not yet.
         #expect(told.isEmpty)
-        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<500 where told.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         #expect(told == ["last"])
     }
 

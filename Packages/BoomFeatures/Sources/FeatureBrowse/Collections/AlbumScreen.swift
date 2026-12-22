@@ -42,7 +42,7 @@ struct AlbumScreen: View {
                 }
                 .refreshable { await model.refresh(api: services.api) }
                 .onScrollOffset { tracker.offset = $0 }
-                .onScrolledPast(330) { tracker.isTitleShown = $0 }
+                .onScrolledPast(230) { tracker.isTitleShown = $0 }
             }
         }
         .modifier(TrackedTitle(title: model.state.value?.album.title ?? "", tracker: tracker))

@@ -54,6 +54,7 @@ struct CollapsingTitle: ViewModifier {
         content
             .navigationTitle(isShown ? title : "")
             .inlineTitle()
+            .toolbarBand(isShown)
             .animation(.easeInOut(duration: 0.2), value: isShown)
     }
 }
@@ -72,6 +73,15 @@ struct TrackedTitle: ViewModifier {
 extension View {
     func collapsingTitle(_ title: String, isShown: Bool) -> some View {
         modifier(CollapsingTitle(title: title, isShown: isShown))
+    }
+
+    /// The Mac toolbar's grey band and line, only while something passes under them: at a page's top they cut its colours.
+    func toolbarBand(_ isShown: Bool) -> some View {
+        #if os(macOS)
+        toolbarBackgroundVisibility(isShown ? .automatic : .hidden, for: .windowToolbar)
+        #else
+        self
+        #endif
     }
 
     /// The title of a plain page of shelves or rows. The iPhone's is in the bar alone; the Mac's page opens with a

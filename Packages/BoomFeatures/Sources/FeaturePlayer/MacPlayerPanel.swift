@@ -3,9 +3,9 @@ import BoomDesign
 import BoomPlayer
 import SwiftUI
 
-/// The Mac window's side panel: a segmented switch between Lyrics, Up Next and Related over the chosen one, on the
-/// system's glass. The window keeps it, empty, while it is closed. Reads `AppServices` and `boomNavigator` from the
-/// environment. It draws its own glass: put it in the window as it is, without a background of its own.
+/// The Mac window's side panel: a segmented switch between Lyrics, Up Next and Related over the chosen one, on a dark
+/// blur that the colours of the page under it shine through. The window keeps it, empty, while it is closed. Reads
+/// `AppServices` and `boomNavigator` from the environment. It draws its own ground: put it in the window as it is.
 public struct MacPlayerPanel: View {
     @Binding private var panel: NowPlayingPanel?
     @Environment(\.sidePanelHasArrived) private var hasArrived
@@ -68,12 +68,10 @@ public struct MacPlayerPanel: View {
         .environment(\.colorScheme, .dark)
         .tint(BoomColor.accent)
         .background {
-            // Up beside the toolbar, which keeps its buttons to its left, to the same margin as at the other edges.
-            Color.clear
-                .glassEffect(
-                    .regular, in: ConcentricRectangle(corners: .concentric(minimum: .fixed(16)), isUniform: true))
-                .padding(.top, 8)
-                .ignoresSafeArea(edges: .top)
+            // Up beside the toolbar, which keeps its buttons to its left.
+            Rectangle().fill(.regularMaterial)
+                .overlay(alignment: .leading) { Color.white.opacity(0.12).frame(width: 1) }
+                .ignoresSafeArea()
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Side panel")

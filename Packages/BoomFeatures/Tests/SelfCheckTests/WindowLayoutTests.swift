@@ -103,6 +103,68 @@ extension SelfCheckTests {
             #expect(columns.splitViewItems.first?.collapseBehavior == .useConstraints)
         }
 
+        /// The toolbar's own button did nothing: it only writes to the split view's binding, which dropped it. Clicked as
+        /// the pointer would, slowly and then again before the sidebar has arrived.
+        @Test func theSidebarsButtonFoldsItAndBringsItBack() async throws {
+            let window = Self.window(NSSize(width: 1180, height: 760))
+            defer { window.close() }
+            // A window that is not on the screen takes no clicks: this one is, unseen, and lets the pointer through.
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            window.orderBack(nil)
+            try await settle(window)
+            let split = try #require(window.contentView.flatMap { Self.all(NSSplitView.self, in: $0).first })
+            let sidebar = try #require((split.delegate as? NSSplitViewController)?.splitViewItems.first)
+            func button() -> NSToolbarItem? {
+                window.toolbar?.items.first { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") }
+            }
+            func click() throws {
+                let view = try #require(button()?.view)
+                let middle = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let event = try #require(NSEvent.mouseEvent(
+                        with: type, location: middle, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                    window.sendEvent(event)
+                }
+            }
+            #expect(!sidebar.isCollapsed)
+            for isFolded in [true, false, true, false] {
+                try click()
+                try await settle(window)
+                try await settle(window)
+                #expect(sidebar.isCollapsed == isFolded)
+                #expect(button()?.label == (isFolded ? "Show Sidebar" : "Hide Sidebar"))
+                #expect(button()?.toolTip == button()?.label)
+            }
+            for clicks in [2, 3] {
+                let before = sidebar.isCollapsed
+                for _ in 0..<clicks {
+                    try click()
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                try await settle(window)
+                try await settle(window)
+                #expect(sidebar.isCollapsed == (clicks % 2 == 1 ? !before : before), "after \(clicks) quick clicks")
+            }
+        }
+
+        @Test func aLateReportIsNoPress() {
+            func after(_ events: [FoldReport.Event]) -> FoldReport { events.reduce(.none) { $0.next($1) } }
+            // Nothing under way, or one fold: what is not shown can only be the button's wish.
+            #expect(FoldReport.none.isPress(isShown: false))
+            #expect(after([.folds]).isPress(isShown: false))
+            // Turned round on the way: the first fold's report comes first, and says the state before; then a press counts.
+            let turned = after([.folds, .folds])
+            #expect(!turned.isPress(isShown: false))
+            #expect(turned.next(.written(isShown: false)).isPress(isShown: false))
+            // A report that never came does not swallow a later press.
+            #expect(turned.next(.rests).isPress(isShown: false))
+            #expect(turned.next(.written(isShown: true)) == .none)
+            // What is shown already is never a press.
+            for report in [FoldReport.none, .due, .overtaken] { #expect(!report.isPress(isShown: true)) }
+        }
+
         /// A page that asks for more than any window has, in the pages' column as `BrowseWindow` lays it out.
         @Test(arguments: [900.0, 1512.0])
         func aPageWiderThanItsRoomLeavesTheWindowAlone(width: Double) async throws {
@@ -259,7 +321,7 @@ extension SelfCheckTests {
 
         @Test func panelWidthKeepsToItsRoom() {
             #expect(SidePanelRoom.width(chosen: 330, window: 1180, sidebar: 230) == 330)
-            #expect(SidePanelRoom.width(chosen: 420, window: 1100, sidebar: 320) == 372)
+            #expect(SidePanelRoom.width(chosen: 420, window: 1100, sidebar: 320) == 380)
             #expect(SidePanelRoom.width(chosen: 420, window: 900, sidebar: 320) == 280)
             #expect(SidePanelRoom.width(chosen: 9000, window: 2560, sidebar: 0) == 420)
             #expect(SidePanelRoom.width(chosen: 0, window: 0, sidebar: 0) == 280)
@@ -293,6 +355,66 @@ extension SelfCheckTests {
             #expect(abs(places.column.minX - (width - places.side.maxX)) <= 1, "\(places.column) \(places.side)")
         }
 
+        /// Shuffle was a white capsule without a word in the window in front: the white tint of a stack's first page filled it.
+        @Test func shuffleIsReadableUnderAWhiteTint() async throws {
+            let window = KeyWindow.hosting(
+                PlayShuffleButtons { _ in }.tint(BoomColor.textPrimary).padding(20).background(.black)
+                    .environment(\.colorScheme, .dark), size: NSSize(width: 400, height: 100))
+            defer { window.close() }
+            try await settle(window)
+            let view = try #require(window.contentView)
+            let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: image)
+            // The right half holds Shuffle alone. A button filled with its tint is missing from such a picture, words and all.
+            let isWordDrawn = (0..<image.pixelsHigh).contains { y in
+                (image.pixelsWide / 2..<image.pixelsWide).contains { x in
+                    image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB).map { $0.alphaComponent > 0.9 && $0.brightnessComponent > 0.9 } ?? false
+                }
+            }
+            #expect(isWordDrawn)
+        }
+
+        /// In full screen beside a notch the full Now Playing rises out of the black strip above it without a line;
+        /// everywhere else it looks as it always did.
+        @Test func nowPlayingRisesOutOfTheNotchStrip() throws {
+            let off = try Self.rows(CoverBackdrop().risesFromNotchStrip())
+            let on = try Self.rows(CoverBackdrop().risesFromNotchStrip().environment(\.meetsNotchStrip, true))
+            let plain = try Self.rows(CoverBackdrop())
+            func apart(_ a: [[Int]], _ b: [[Int]], from: Int = 0) -> Int {
+                zip(a, b).dropFirst(from).flatMap { zip($0, $1).map { abs($0 - $1) } }.max() ?? 255
+            }
+            func light(_ row: [Int]) -> Double { Double(row.reduce(0, +)) / Double(row.count) }
+            #expect(light(plain[0]) > 20, "the picture has the colours")
+            #expect(apart(off, plain) <= 1)
+            #expect(on[0].max()! <= 2)
+            #expect(apart(on, off, from: on.count * 55 / 100) <= 1)
+            // Of the light each row has without the strip: the drifting colours themselves can darken a little downwards.
+            let share = zip(on, off).map { light($0) / light($1) }
+            var steepest = 0, falls = 0.0
+            for y in 1...(on.count / 2) {
+                steepest = max(steepest, zip(on[y], on[y - 1]).map { abs($0 - $1) }.max()!)
+                falls = max(falls, share[y - 1] - share[y])
+            }
+            #expect(steepest <= 3)
+            #expect(falls <= 0.01, "a row shows less of its colour than the one above it")
+        }
+
+        /// The view's picture at a full screen's size, row by row, each channel of every eighth pixel.
+        private static func rows(_ view: some View) throws -> [[Int]] {
+            let renderer = ImageRenderer(content: view.frame(width: 1512, height: 949))
+            let image = try #require(renderer.cgImage)
+            var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            let context = try #require(CGContext(
+                data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return (0..<image.height).map { y in
+                stride(from: 0, to: image.width, by: 8).flatMap { x in
+                    (0..<3).map { Int(bytes[(y * image.width + x) * 4 + $0]) }
+                }
+            }
+        }
+
         /// The Mac window on the previews' made-up account, opening on Home, as `MacRootView` puts it together.
         private static func window(_ size: NSSize, outside: Outside = Outside()) -> NSWindow {
             let services = AppServices.preview(
@@ -320,6 +442,9 @@ extension SelfCheckTests {
 /// buttons take the keyboard.
 private final class KeyWindow: NSWindow {
     override var isKeyWindow: Bool { true }
+    // What AppKit asks before it draws a control in its active colours.
+    @objc var hasKeyAppearance: Bool { true }
+    @objc var hasMainAppearance: Bool { true }
 
     static func hosting(_ view: some View, size: NSSize) -> NSWindow {
         let window = KeyWindow(

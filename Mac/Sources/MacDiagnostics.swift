@@ -59,6 +59,7 @@ import WebKit
 ///                                    from another thread, so a hung main thread still shows
 ///   -BoomVideoAssumeVisible 1        counts an open window as seen even when others cover it whole (test windows stay
 ///                                    behind the work of whoever uses the Mac)
+///   -BoomNotchStrip 1                counts every window as meeting the black strip beside the notch, as in full screen
 ///   -BoomHandsOff 1                  lets every click through the app's windows to whatever is under them
 ///   -BoomVideoCounterpart <songId>=<videoId>[@<songStart>:<videoStart>:<length>,...]
 ///                                    gives that song a linked video (for runs without an account), mapped by those
@@ -84,7 +85,11 @@ import WebKit
 ///                                    split:<sidebar>:<panel> moves the edges of the sidebar and the side panel to
 ///                                    those widths as a pointer dragging them does, and prints the widths they end at
 ///                                    (0 leaves one alone); sidebarbutton says whether the toolbar has the sidebar's
-///                                    button and chooses the View menu's Show or Hide Sidebar when it is enabled
+///                                    button and chooses the View menu's Show or Hide Sidebar when it is enabled;
+///                                    click:<label> clicks the control with that accessibility label in the main window
+///                                    (Sidebar stands for the toolbar's Show or Hide Sidebar) and prints the view that
+///                                    took the click; for the sidebar's button also the sidebar's width and the button's
+///                                    label, before and once it rests
 @MainActor
 final class MacDiagnostics {
     /// The made-up account's services, for `-BoomMadeUpAccount`.
@@ -110,7 +115,7 @@ final class MacDiagnostics {
             "BoomNotch", "BoomIsland", "BoomNotchClick", "BoomMenuBar", "BoomDockMenu", "BoomReopenAfter", "BoomOpenPage", "BoomType", "BoomClose",
             "BoomDraw", "BoomScroll", "BoomPreviewHistory", "BoomWindowDo", "BoomMeterRate", "BoomStalls",
             "BoomVideoAssumeVisible", "BoomHandsOff", "BoomVideoCounterpart", "BoomVideoSteps", "BoomMadeUpAccount",
-            "BoomSidebar", "BoomSteps", "BoomScrollTest", "BoomMotionTest",
+            "BoomSidebar", "BoomSteps", "BoomScrollTest", "BoomMotionTest", "BoomNotchStrip",
         ]
         guard keys.contains(where: { defaults.object(forKey: $0) != nil }) else { return nil }
         self.app = app
@@ -240,6 +245,7 @@ final class MacDiagnostics {
     /// The switches for test runs of the windows and of full Now Playing's video.
     private func video(_ app: MacAppDelegate, _ defaults: UserDefaults) {
         if defaults.bool(forKey: "BoomVideoAssumeVisible") { countsCoveredWindowsAsSeen = true }
+        if defaults.bool(forKey: "BoomNotchStrip") { countsWindowsAsMeetingNotchStrip = true }
         if defaults.bool(forKey: "BoomHandsOff") {
             tasks.append(Task {
                 while !Task.isCancelled {
@@ -535,6 +541,14 @@ final class MacDiagnostics {
             app.mainWindow?.makeKeyAndOrderFront(nil)
             app.mainWindow?.toggleFullScreen(nil)
         case ("sidebarbutton", 1): return "sidebar button: \(pressSidebarButton(in: app.mainWindow))"
+        case ("click", 2...):
+            let label = step.dropFirst().joined(separator: ":")
+            guard let target = await target(label, in: app.mainWindow) else { return "click \(label): nothing has that label" }
+            let hit = target.hit, before = sidebar(in: app.mainWindow)
+            click(target)
+            guard label == "Sidebar" else { return "click \(label): \(hit)" }
+            await rest(of: app.mainWindow)
+            return "click \(label): \(hit), \(before) -> \(sidebar(in: app.mainWindow))"
         case ("split", 3):
             guard let sidebar = Double(step[1]), let panel = Double(step[2]) else { fallthrough }
             return "split: \(await drag(sidebar: sidebar, panel: panel, in: app.mainWindow))"
@@ -617,10 +631,83 @@ final class MacDiagnostics {
             + "\(Int(window.frame.minX)),\(Int(window.frame.minY))"
     }
 
+    /// A place in a window to click, and the view that lies on top there.
+    struct Target {
+        let window: NSWindow
+        let point: NSPoint
+
+        var hit: String {
+            let view = window.contentView?.superview.flatMap { $0.hitTest($0.superview?.convert(point, from: nil) ?? point) }
+            return "\(view?.className ?? "nothing") at \(Int(point.x)),\(Int(point.y))"
+        }
+    }
+
+    static func sidebarButton(in window: NSWindow?) -> NSToolbarItem? {
+        window?.toolbar?.items.first { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") }
+    }
+
+    /// The middle of the control with that accessibility label in the main window.
+    static func target(_ label: String, in window: NSWindow?) async -> Target? {
+        guard let window else { return nil }
+        let item = label == "Sidebar" ? sidebarButton(in: window) : window.toolbar?.items.first { $0.label == label }
+        // In full screen the toolbar has a window of its own.
+        if let view = item?.view, let holder = view.window {
+            return Target(window: holder, point: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil))
+        }
+        // SwiftUI names its views only for an app that says it is being assisted.
+        NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
+        try? await Task.sleep(for: .milliseconds(400))
+        var waiting: [AnyObject] = [window]
+        while !waiting.isEmpty {
+            let element = waiting.removeFirst()
+            if element.accessibilityLabel?() == label, let frame = element.accessibilityFrame?(), !frame.isEmpty {
+                let middle = NSPoint(x: frame.midX, y: frame.midY)
+                if window.frame.contains(middle) { return Target(window: window, point: window.convertPoint(fromScreen: middle)) }
+            }
+            waiting += (element.accessibilityChildren?() ?? []).map { $0 as AnyObject }
+        }
+        return nil
+    }
+
+    /// Puts the click on the app's own event queue, where the window server's would arrive: the pointer does not move.
+    static func click(_ target: Target) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: target.point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: target.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            else { return }
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+
+    /// The sidebar's width and what its button says.
+    private static func sidebar(in window: NSWindow?) -> String {
+        "\(Int(sidebarWidth(in: window))) \"\(sidebarButton(in: window)?.label ?? "no button")\""
+    }
+
+    private static func sidebarWidth(in window: NSWindow?) -> CGFloat {
+        guard let item = columns(in: window)?.splitViewItems.first, !item.isCollapsed else { return 0 }
+        return item.viewController.view.frame.width
+    }
+
+    private static func columns(in window: NSWindow?) -> NSSplitViewController? {
+        window?.contentView.flatMap { all(NSSplitView.self, in: $0).lazy.compactMap { $0.delegate as? NSSplitViewController }.first }
+    }
+
+    private static func rest(of window: NSWindow?) async {
+        var width = -1.0, still = 0
+        while still < 5 {
+            try? await Task.sleep(for: .milliseconds(100))
+            let now = sidebarWidth(in: window)
+            still = now == width ? still + 1 : 0
+            width = now
+        }
+    }
+
     /// Says whether the toolbar has the sidebar's button, and chooses the View menu's Show or Hide Sidebar when it is
     /// enabled, as ⌃⌘S does.
     private static func pressSidebarButton(in window: NSWindow?) -> String {
-        let button = window?.toolbar?.items.contains { $0.itemIdentifier.rawValue.hasSuffix("toggleSidebar") } == true
+        let button = sidebarButton(in: window) != nil
         guard let view = NSApp.mainMenu?.items.first(where: { $0.title == "View" })?.submenu else {
             return "no View menu"
         }
@@ -629,6 +716,12 @@ final class MacDiagnostics {
             return "toolbar button \(button), no Sidebar item"
         }
         let item = view.items[at]
+        // Behind other apps the menus have no window to act on: its split view is asked, which the item is meant for.
+        if !item.isEnabled, NSApp.keyWindow == nil, let columns = columns(in: window),
+           (columns as any NSUserInterfaceValidations).validateUserInterfaceItem(item) {
+            columns.toggleSidebar(item)
+            return "toolbar button \(button), sent \(item.title)"
+        }
         guard item.isEnabled else { return "toolbar button \(button), \(item.title) disabled" }
         view.performActionForItem(at: at)
         return "toolbar button \(button), chose \(item.title)"

@@ -48,6 +48,9 @@ struct CollectionBackdrop: View {
                     ],
                     startPoint: .top, endPoint: .bottom)
             }
+            #if os(macOS)
+            .risesFromNotchStrip()
+            #endif
             .offset(y: -max(0, tracker.offset))
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)
@@ -113,6 +116,8 @@ struct PlayShuffleButtons: View {
             label("Shuffle", "shuffle").foregroundStyle(BoomColor.textPrimary)
         }
         .buttonStyle(.glass)
+        // The white tint of a stack's first page would fill it, words and all, in the Mac's front window.
+        .tint(nil)
     }
 
     private func label(_ title: String, _ symbol: String) -> some View {

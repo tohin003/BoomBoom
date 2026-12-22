@@ -36,6 +36,7 @@ private struct PageTitle: ViewModifier {
             content
         }
         .navigationTitle(isScrolledAway ? title : "")
+        .toolbarBand(isScrolledAway)
     }
 }
 #endif

@@ -42,17 +42,19 @@ private struct MacGlyphButtonBody: View {
     }
 }
 
-/// A glyph for the Mac's bar: a plain SF Symbol at the bar's size, accent when `isOn`.
+/// A glyph for the Mac's bar: a plain SF Symbol at the bar's size, accent when `isOn`, at half strength otherwise if
+/// `isFaintWhenOff`.
 struct MacGlyph: View {
     let systemName: String
     var size: CGFloat = 14
     var weight: Font.Weight = .medium
     var isOn = false
+    var isFaintWhenOff = false
 
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: size, weight: weight))
-            .foregroundStyle(isOn ? BoomColor.accent : BoomColor.textPrimary)
+            .foregroundStyle(isOn ? BoomColor.accent : BoomColor.textPrimary.opacity(isFaintWhenOff ? 0.5 : 1))
             .contentTransition(.symbolEffect(.replace))
     }
 }
@@ -64,12 +66,13 @@ struct MacBarButton: View {
     var help: String?
     var size: CGFloat = 14
     var isOn = false
+    var isFaintWhenOff = false
     var diameter: CGFloat = 30
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            MacGlyph(systemName: systemName, size: size, isOn: isOn)
+            MacGlyph(systemName: systemName, size: size, isOn: isOn, isFaintWhenOff: isFaintWhenOff)
         }
         .buttonStyle(MacGlyphButtonStyle(diameter: diameter))
         .accessibilityLabel(label)
@@ -102,6 +105,8 @@ struct MacVolumeControl: View {
     let player: PlayerStore
     var showsSlider = true
     var sliderWidth: CGFloat = 92
+    var glyphSize: CGFloat = 13
+    var diameter: CGFloat = 30
 
     @State private var showsPopover = false
 
@@ -112,7 +117,7 @@ struct MacVolumeControl: View {
             } label: {
                 speaker
             }
-            .buttonStyle(MacGlyphButtonStyle())
+            .buttonStyle(MacGlyphButtonStyle(diameter: diameter))
             .accessibilityLabel(showsSlider ? (player.volume == 0 ? "Unmute" : "Mute") : "Volume")
             .accessibilityValue(percent)
             .help(showsSlider ? (player.volume == 0 ? "Unmute" : "Mute") : "Volume")
@@ -135,9 +140,9 @@ struct MacVolumeControl: View {
     private var speaker: some View {
         Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.3.fill",
               variableValue: Double(player.volume))
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: glyphSize, weight: .medium))
             .foregroundStyle(player.volume == 0 ? BoomColor.textSecondary : BoomColor.textPrimary)
-            .frame(width: 22, alignment: .center)
+            .frame(width: glyphSize * 1.7, alignment: .center)
             .contentTransition(.symbolEffect(.replace))
     }
 
@@ -188,20 +193,43 @@ struct MacSleepTimerMenu: View {
     }
 }
 
-/// The player's "more" menu behind an ellipsis.
+/// The player's "more" menu behind an ellipsis, with what the bar has no room for (the equaliser and the sleep timer are
+/// always in it). The ellipsis has the accent while a sleep timer runs.
 struct MacMoreMenu: View {
+    let player: PlayerStore
+    let fit: MacBarFit
+    @Binding var panel: NowPlayingPanel?
+
+    @Environment(AppServices.self) private var services
+    @Environment(\.boomNavigator) private var navigator
+
     var body: some View {
+        let isTimerSet = player.sleepTimer != nil
         Menu {
+            if !fit.showsShuffleAndRepeat {
+                Button(player.isShuffled ? "Turn shuffle off" : "Shuffle", systemImage: "shuffle") { player.toggleShuffle() }
+                Button(player.repeatMode.label, systemImage: player.repeatMode.glyph) { player.cycleRepeatMode() }
+            }
+            if !fit.showsLyrics {
+                Button("Lyrics", systemImage: "quote.bubble") { panel = .lyrics }
+            }
+            if !fit.showsLike, player.current != nil {
+                let isLiked = player.likeStatus == .like
+                Button(isLiked ? "Remove like" : "Like", systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup") {
+                    guard services.session.isSignedIn else { return navigator.signIn() }
+                    player.setLike(isLiked ? .indifferent : .like)
+                }
+            }
             PlayerMoreMenuItems()
         } label: {
-            MacGlyph(systemName: "ellipsis")
+            MacGlyph(systemName: "ellipsis", size: 16, isOn: isTimerSet)
         }
         .menuStyle(.button)
-        .buttonStyle(MacGlyphButtonStyle())
+        .buttonStyle(MacGlyphButtonStyle(diameter: 34))
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel("More")
-        .help("More")
+        .accessibilityLabel(isTimerSet ? "More, sleep timer on" : "More")
+        .help(isTimerSet ? "More (sleep timer on)" : "More")
     }
 }
 

@@ -4,23 +4,22 @@ import BoomModels
 import BoomPlayer
 import SwiftUI
 
-/// The Mac's playback bar: a strip of the system's glass meant to float over the bottom of the window's pages, with
-/// the transport on the left, the song and its position in the middle, and the volume and the side panel's buttons
-/// on the right. It stays in place with nothing loaded and says so. Narrower than about 960 pt, the least important
-/// controls give way first: the sleep timer, then the equaliser, then the volume slider (the speaker then opens one),
-/// then shuffle and repeat.
+/// The Mac's playback bar, as Apple Music's: a capsule of the system's clear glass over the bottom of the window's pages,
+/// with the transport on the left, the song and its position in the middle, and the panel's buttons and the volume on the
+/// right. It stays in place with nothing loaded and says so. Where it is narrow, the least important controls give way
+/// (`MacBarFit`) and wait in the "more" menu, where the sleep timer always is.
 ///
 /// Reads `AppServices` and `boomNavigator` from the environment. It draws its own glass: put it in the window as it
 /// is, without a background of its own.
 public struct MacPlayerBar: View {
-    /// The bar's height, for the room the pages keep clear under it.
-    public static let height: CGFloat = 64
+    static let height: CGFloat = 56
+    static let mostWidth: CGFloat = 760
 
     @Binding private var panel: NowPlayingPanel?
     private let onOpenNowPlaying: () -> Void
 
     @Environment(AppServices.self) private var services
-    @State private var fit = MacBarFit(width: 1000)
+    @State private var fit = MacBarFit(width: Self.mostWidth)
 
     /// - Parameters:
     ///   - panel: The window's side panel. The Lyrics and Up Next buttons open it on their tab, or close it when it
@@ -35,18 +34,16 @@ public struct MacPlayerBar: View {
         let player = services.player
         HStack(spacing: 0) {
             transport(player, fit: fit)
-            Spacer(minLength: 10)
-            MacSongDisplay(player: player, onOpen: onOpenNowPlaying)
-                .frame(maxWidth: 600)
-                .layoutPriority(1)
-            Spacer(minLength: 10)
+            MacSongDisplay(player: player, showsPosition: fit.showsPosition, onOpen: onOpenNowPlaying)
+                .padding(.horizontal, 8)
             trailing(player, fit: fit)
         }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity)
+        .padding(.leading, 8)
+        .padding(.trailing, 9)
+        .frame(maxWidth: Self.mostWidth)
         .frame(height: Self.height)
         .onGeometryChange(for: MacBarFit.self) { MacBarFit(width: $0.size.width) } action: { fit = $0 }
-        .glassEffect(.regular, in: ConcentricRectangle(corners: .concentric(minimum: .fixed(16)), isUniform: true))
+        .glassEffect(.regular, in: .capsule)
         .environment(\.colorScheme, .dark)
         .animation(.snappy(duration: 0.25), value: fit)
         .task(id: player.current?.artwork) { await CoverColors.shared.load(player.current?.artwork) }
@@ -54,23 +51,25 @@ public struct MacPlayerBar: View {
         .accessibilityLabel("Player")
     }
 
+    /// Each button is as wide as the way to its neighbours, so that the glyphs stand where Apple Music has them.
     private func transport(_ player: PlayerStore, fit: MacBarFit) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             if fit.showsShuffleAndRepeat {
                 MacBarButton(
                     systemName: "shuffle", label: player.isShuffled ? "Shuffle on" : "Shuffle off",
-                    help: player.isShuffled ? "Turn shuffle off" : "Shuffle", size: 13, isOn: player.isShuffled
+                    help: player.isShuffled ? "Turn shuffle off" : "Shuffle", size: 11, isOn: player.isShuffled,
+                    isFaintWhenOff: true, diameter: 26
                 ) { player.toggleShuffle() }
             }
-            MacBarButton(systemName: "backward.fill", label: "Previous", size: 15) { player.previous() }
+            MacBarButton(systemName: "backward.fill", label: "Previous", size: 15, diameter: 28) { player.previous() }
                 .disabled(player.current == nil)
-            MacPlayButton(player: player)
-            MacBarButton(systemName: "forward.fill", label: "Next", size: 15) { player.next() }
+            MacPlayButton(player: player, diameter: 38)
+            MacBarButton(systemName: "forward.fill", label: "Next", size: 15, diameter: 26) { player.next() }
                 .disabled(!player.hasNext)
             if fit.showsShuffleAndRepeat {
                 MacBarButton(
                     systemName: player.repeatMode.glyph, label: player.repeatMode.label, help: player.repeatMode.label,
-                    size: 13, isOn: player.repeatMode != .off
+                    size: 11, isOn: player.repeatMode != .off, isFaintWhenOff: true, diameter: 30
                 ) { player.cycleRepeatMode() }
             }
         }
@@ -78,41 +77,48 @@ public struct MacPlayerBar: View {
     }
 
     private func trailing(_ player: PlayerStore, fit: MacBarFit) -> some View {
-        let eqOn = services.equalizer.settings.isEnabled
-        return HStack(spacing: 2) {
-            MacVolumeControl(player: player, showsSlider: fit.showsVolumeSlider)
-                .padding(.trailing, 6)
-            MacBarButton(
-                systemName: "quote.bubble", label: "Lyrics", help: panel == .lyrics ? "Hide lyrics" : "Show lyrics",
-                isOn: panel == .lyrics
-            ) { panel = panel == .lyrics ? nil : .lyrics }
+        HStack(spacing: 4) {
+            HStack(spacing: 0) {
+                if fit.showsLike {
+                    MacLikeButton(player: player, size: 15, diameter: 34)
+                }
+                MacMoreMenu(player: player, fit: fit, panel: $panel)
+            }
+            .padding(.trailing, 7)
+            if fit.showsLyrics {
+                MacBarButton(
+                    systemName: "quote.bubble", label: "Lyrics", help: panel == .lyrics ? "Hide lyrics" : "Show lyrics",
+                    size: 16, isOn: panel == .lyrics, diameter: 34
+                ) { panel = panel == .lyrics ? nil : .lyrics }
+            }
             MacBarButton(
                 systemName: "list.bullet", label: "Up next", help: panel == .upNext ? "Hide Up Next" : "Show Up Next",
-                isOn: panel == .upNext
+                size: 16, isOn: panel == .upNext, diameter: 34
             ) { panel = panel == .upNext ? nil : .upNext }
             if fit.showsEqualizer {
-                MacEqualizerButton(isOn: eqOn)
+                MacEqualizerButton(isOn: services.equalizer.settings.isEnabled)
             }
-            if fit.showsSleepTimer {
-                MacSleepTimerMenu(player: player)
-            }
+            MacVolumeControl(player: player, showsSlider: false, glyphSize: 16, diameter: 34)
         }
         .fixedSize()
     }
 }
 
-/// Which of the bar's less important controls fit in its width.
+/// Which of the bar's less important controls fit in its width. The equaliser goes first, then shuffle and repeat, like,
+/// the position line, and last, beside a side panel that has its own switch to them, the lyrics.
 struct MacBarFit: Equatable {
-    var showsShuffleAndRepeat: Bool
-    var showsVolumeSlider: Bool
     var showsEqualizer: Bool
-    var showsSleepTimer: Bool
+    var showsShuffleAndRepeat: Bool
+    var showsLike: Bool
+    var showsPosition: Bool
+    var showsLyrics: Bool
 
     init(width: CGFloat) {
-        showsShuffleAndRepeat = width >= 700
-        showsVolumeSlider = width >= 800
-        showsEqualizer = width >= 880
-        showsSleepTimer = width >= 960
+        showsEqualizer = width >= 640
+        showsShuffleAndRepeat = width >= 600
+        showsLike = width >= 480
+        showsPosition = width >= 420
+        showsLyrics = width >= 340
     }
 }
 
@@ -123,49 +129,47 @@ private struct MacEqualizerButton: View {
     var body: some View {
         MacBarButton(
             systemName: "slider.vertical.3", label: isOn ? "Sound, equaliser on" : "Sound, equaliser off",
-            help: isOn ? "Equaliser (on)" : "Equaliser (off)", isOn: isOn
+            help: isOn ? "Equaliser (on)" : "Equaliser (off)", size: 16, isOn: isOn, diameter: 34
         ) { navigator.openEqualizer() }
     }
 }
 
 /// The middle of the bar, like the Music app's display: the cover (a click opens Now Playing), the title, the artist
-/// and album, like and more, and the song's position.
+/// and album, and under them the song's position.
 struct MacSongDisplay: View {
     let player: PlayerStore
+    var showsPosition = true
     let onOpen: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            MacCoverButton(song: player.current, onOpen: onOpen)
+        HStack(spacing: 8) {
+            MacCoverButton(song: player.current, onOpen: onOpen, side: 34)
             if let song = player.current {
-                VStack(spacing: 1) {
-                    HStack(spacing: 4) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            // Cut short with the whole title in its tooltip, not scrolled: a scrolling title costs
-                            // the always-visible bar several percent of a core for as long as it shows.
-                            Text(song.title)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(BoomColor.textPrimary)
-                                .lineLimit(1)
-                                .help(song.title)
-                            subtitle(song)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        MacLikeButton(player: player)
-                        MacMoreMenu()
+                VStack(alignment: .leading, spacing: 0) {
+                    // Cut short with the whole title in its tooltip, not scrolled: a scrolling title costs
+                    // the always-visible bar several percent of a core for as long as it shows.
+                    Text(song.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(BoomColor.textPrimary)
+                        .lineLimit(1)
+                        .help(song.title)
+                    subtitle(song)
+                    if showsPosition {
+                        Scrubber(player: player, isInline: true)
+                            .frame(height: 13)
+                            .help("Drag to move through the song")
                     }
-                    Scrubber(player: player, isInline: true)
-                        .help("Drag to move through the song")
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text("Not Playing")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(BoomColor.textTertiary)
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel("Nothing is playing")
             }
         }
-        .frame(minWidth: 220)
     }
 
     @ViewBuilder
@@ -180,8 +184,8 @@ struct MacSongDisplay: View {
             HStack(spacing: 4) {
                 SongMarks(song.videoId, size: 10)
                 Text([song.artistLine, song.album?.name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " — "))
-                    .font(.system(size: 11))
-                    .foregroundStyle(BoomColor.textSecondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(BoomColor.textPrimary)
                     .lineLimit(1)
             }
         }
@@ -192,7 +196,7 @@ struct MacSongDisplay: View {
 struct MacCoverButton: View {
     let song: Song?
     let onOpen: () -> Void
-    var side: CGFloat = 44
+    let side: CGFloat
 
     @State private var isHovering = false
 
@@ -233,8 +237,8 @@ struct MacCoverButton: View {
 /// Thumbs up for the playing song. Signed out, it asks to sign in first: a rating needs an account.
 struct MacLikeButton: View {
     let player: PlayerStore
-    var size: CGFloat = 13
-    var diameter: CGFloat = 26
+    let size: CGFloat
+    let diameter: CGFloat
 
     @Environment(AppServices.self) private var services
     @Environment(\.boomNavigator) private var navigator

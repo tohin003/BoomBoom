@@ -99,6 +99,9 @@ final class WindowRoom {
     private(set) var isNarrow = false
     /// Each changed only by its `next(_:)`.
     @ObservationIgnored private(set) var sidebar = SidebarState.shown
+    @ObservationIgnored private var report = FoldReport.none
+    /// What a press of the toolbar's button asks for, until the split view folds for it.
+    @ObservationIgnored private var asksToFold: Bool?
     private(set) var panel = SidePanelMove.closed
     private var isPanelDragged = false
     private(set) var panelWidth = SidePanelRoom.widths.lowerBound
@@ -118,7 +121,7 @@ final class WindowRoom {
     /// are laid out for its width once it is let go.
     var panelRoom: CGFloat {
         guard panel == .open else { return 0 }
-        return (isPanelDragged ? SidePanelRoom.widths.lowerBound : panelWidth) + SidePanelRoom.margin
+        return isPanelDragged ? SidePanelRoom.widths.lowerBound : panelWidth
     }
 
     /// As the window opens, nothing slides.
@@ -166,15 +169,36 @@ final class WindowRoom {
     /// Folds the split view's sidebar or brings it back, as its button does. Nil until the split view is there, which then
     /// opens as `sidebar` says.
     @ObservationIgnored var foldSidebar: (@MainActor (Bool) -> Void)?
+    /// Has the window do now what it has been told to change.
+    @ObservationIgnored var finishUpdates: (@MainActor () -> Void)?
 
     /// The sidebar's button, its menu item or its dragged edge folds it or brings it back: known just before it starts,
     /// which is when the pages are laid out for it. (The split view tells its binding only once the sidebar has arrived.)
     /// False when the window folds it itself, for the side panel: the pages know by then.
     func sidebarMoves(isFolded: Bool) -> Bool {
+        report = report.next(.folds)
         guard isFolded != (sidebar.columns == .detailOnly) else { return false }
         sidebarFolds()
         sidebar = sidebar.next(.button(show: !isFolded))
         return true
+    }
+
+    /// The split view's binding was written to: by the toolbar's button, which only asks, or by the split view, which has
+    /// nothing new to say. The answer waits until the button's own update is over: folded in it, the split view is made
+    /// again, and every page with it, in the middle of the movement.
+    func columnsWritten(_ columns: NavigationSplitViewVisibility) {
+        let isFolded = columns == .detailOnly, isShown = isFolded == (sidebar.columns == .detailOnly)
+        let isPress = report.isPress(isShown: isShown)
+        report = report.next(.written(isShown: isShown))
+        guard isPress else { return }
+        // Pressed again before that: taken back.
+        asksToFold = asksToFold == nil ? isFolded : nil
+        DispatchQueue.main.async { [self] in
+            guard let isFolded = asksToFold else { return }
+            finishUpdates?()
+            asksToFold = nil
+            foldSidebar?(isFolded)
+        }
     }
 
     /// The side panel leaves the pages too little room, or no longer does.
@@ -219,6 +243,7 @@ final class WindowRoom {
             guard !Task.isCancelled, let self else { return }
             if pagesEdge != edge { pagesEdge = edge }
             change(.edgeRests)
+            report = report.next(.rests)
             fitPanel()
             fitShelves()
         }
@@ -283,7 +308,7 @@ private struct FollowsEdge: View {
 struct PagesMeasure: Equatable {
     var width: CGFloat?
     var edge: CGFloat
-    /// What the side panel takes: the page ends there, and nothing of it shows through the panel's glass any more.
+    /// What the side panel takes: the page ends there, and only its shelves go on under the panel.
     var panel: CGFloat
 }
 

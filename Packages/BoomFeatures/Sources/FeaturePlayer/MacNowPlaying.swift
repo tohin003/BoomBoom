@@ -56,6 +56,7 @@ private struct MacNowPlayingStage: View {
         let song = player.current
         ZStack {
             CoverBackdrop()
+                .risesFromNotchStrip()
 
             VStack(spacing: 0) {
                 topBar(player)
