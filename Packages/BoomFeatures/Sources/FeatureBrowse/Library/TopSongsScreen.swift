@@ -20,6 +20,7 @@ struct TopSongsScreen: View {
             .toolbar {
                 ToolbarItem(placement: .barTrailing) { options }
             }
+            .onAppear { services.topSharing?.lookSoon() }
     }
 
     #if os(macOS)
@@ -126,8 +127,7 @@ struct TopSongsScreen: View {
     }
 
     private var footer: some View {
-        Text("Your most played songs, kept on this \(DeviceText.device). Bengali songs and songs you remove stay out of "
-            + "this list. Download one yourself to let it back in.")
+        Text(TopSongsText.footer(services.topSharing?.status))
             .font(BoomFont.caption)
             .foregroundStyle(BoomColor.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -142,11 +142,17 @@ struct TopSongsScreen: View {
             Toggle("Keep on this \(DeviceText.device)", isOn: Binding(
                 get: { listening.keepsTopDownloaded }, set: { listening.keepsTopDownloaded = $0 }))
                 .accessibilityIdentifier("top100.keep")
+            if services.topSharing != nil {
+                Toggle("Same list on all my devices", isOn: Binding(
+                    get: { listening.sharesTop }, set: { listening.sharesTop = $0 }))
+                    .accessibilityIdentifier("top100.share")
+            }
             // The same setting as in Settings: it applies to every download.
             Toggle("Download everything \(DeviceText.overMeteredNetwork)", isOn: Binding(
                 get: { services.downloads.isMobileDataAllowed }, set: { services.downloads.isMobileDataAllowed = $0 }))
                 .accessibilityIdentifier("top100.mobileData")
         }
+        .toolbarMenu()
         .help("Options")
         .accessibilityIdentifier("top100.options")
     }

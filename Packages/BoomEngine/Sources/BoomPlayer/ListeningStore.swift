@@ -33,11 +33,73 @@ public final class ListeningStore {
         }
     }
 
+    /// Whether the list is the same on all of the listener's devices. On unless the listener turns it off here; then
+    /// only this device's plays count. Remembered.
+    public var sharesTop: Bool {
+        didSet {
+            guard sharesTop != oldValue else { return }
+            defaults.set(sharesTop, forKey: Keys.sharesTop)
+            keepTopOnPhone()
+        }
+    }
+    /// What is known of the list in the listener's account. Only `TopSharing` changes it, with `updateShared`.
+    private(set) var shared = SharedTop()
+    /// The playlists in the account that hold the shared list. The app's own lists leave them out.
+    public var sharedPlaylists: Set<String> { shared.ours }
+    /// Whether anything that counts for the list changed since `TopSharing` last read the counts.
+    @ObservationIgnored var hasNewsForAccount = false
+
     /// The most played songs that may be in the list: most plays first, ties broken by most recently played, at most
-    /// `topLimit`.
+    /// `topLimit`. With other devices' records, the list all of them show.
     public var top: [Listen] {
-        let standalone = Set(downloads.items.filter(\.isStandalone).map(\.id))
-        return Self.ranked(listens, keptOut: keptOut, standalone: standalone)
+        let standalone = standaloneIDs
+        let own = Self.ranked(listens, keptOut: keptOut, standalone: standalone)
+        guard sharesTop, !shared.others.isEmpty else { return own }
+        // This device's own part counts in full; only what is written for the others is cut.
+        var mine = TopRecord(device: shared.device, version: 0, songs: [], out: [])
+        mine.songs = Self.entries(own)
+        mine.out = Array(keptOut.subtracting(standalone))
+        let counted = Dictionary(listens.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return SharedTopMerge.list([mine] + shared.others, letIn: standalone).compactMap { entry in
+            let listen = counted[entry.id]
+            guard let song = [listen?.song, shared.songs[entry.id]].compactMap({ $0 }).first(where: \.isAvailable) else {
+                return nil
+            }
+            return Listen(song: song, plays: entry.plays, lastPlayed: listen?.lastPlayed ?? .distantPast)
+        }
+    }
+
+    private var standaloneIDs: Set<String> { Set(downloads.items.filter(\.isStandalone).map(\.id)) }
+
+    /// This device's record as it is written beside `others`, from the live counts and by the same rules as its own list.
+    func ownRecord(version: Int, others: [TopRecord]) -> TopRecord {
+        let standalone = standaloneIDs
+        let own = Self.ranked(listens, keptOut: keptOut, standalone: standalone)
+        // Only a song another device has needs a mark. With more of them than a record holds, the ones that would stand
+        // highest in the list go in.
+        var plays: [String: Int] = [:]
+        var out = keptOut.subtracting(standalone).intersection(others.flatMap(\.songs).map(\.id))
+        if out.count > TopRecord.maxOut {
+            for listen in listens { plays[listen.id, default: 0] += listen.plays }
+            for song in others.flatMap(\.songs) { plays[song.id, default: 0] += song.plays }
+            out = Set(out.sorted { (plays[$1] ?? 0, $0) < (plays[$0] ?? 0, $1) }.prefix(TopRecord.maxOut))
+        }
+        return TopRecord(device: shared.device, version: version, songs: Self.entries(own), out: out.sorted())
+    }
+
+    private static func entries(_ listens: [Listen]) -> [TopRecord.Entry] {
+        listens.filter { TopRecord.isVideoID($0.id) }.map { .init(id: $0.id, plays: min($0.plays, TopRecord.maxPlays)) }
+    }
+
+    /// Changes what is known of the account's list, writes it down, and brings the downloads in line.
+    func updateShared(_ change: (inout SharedTop) -> Void) {
+        var new = shared
+        change(&new)
+        guard new != shared else { return }
+        let isSameList = new.others == shared.others && new.songs == shared.songs
+        shared = new
+        save()
+        if !isSameList { keepTopOnPhone() }
     }
 
     @ObservationIgnored private let downloads: DownloadStore
@@ -48,12 +110,28 @@ public final class ListeningStore {
 
     private enum Keys {
         static let keepsTop = "listening.keepsTopDownloaded"
+        static let sharesTop = "listening.sharesTop"
         static let didAllowMobileData = "listening.didAllowMobileData"
     }
 
     private struct Saved: Codable {
         var listens: [Listen]
         var keptOut: Set<String>
+        var shared: SharedTop?
+
+        init(listens: [Listen], keptOut: Set<String>, shared: SharedTop) {
+            self.listens = listens
+            self.keptOut = keptOut
+            self.shared = shared
+        }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            listens = try values.decode([Listen].self, forKey: .listens)
+            keptOut = try values.decode(Set<String>.self, forKey: .keptOut)
+            // What cannot be read here is read from the account again; it must never cost the counts.
+            shared = try? values.decodeIfPresent(SharedTop.self, forKey: .shared)
+        }
     }
 
     /// - Parameters:
@@ -64,6 +142,8 @@ public final class ListeningStore {
         self.fileURL = fileURL
         self.defaults = defaults
         keepsTopDownloaded = defaults.object(forKey: Keys.keepsTop) as? Bool ?? true
+        sharesTop = defaults.object(forKey: Keys.sharesTop) as? Bool ?? true
+        var isLoaded = false
         if let fileURL {
             try? FileManager.default.createDirectory(
                 at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -71,11 +151,16 @@ public final class ListeningStore {
             if let data = try? Data(contentsOf: fileURL), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
                 listens = saved.listens
                 keptOut = saved.keptOut
+                shared = saved.shared ?? shared
+                isLoaded = true
             }
         }
         // No counts while the top list is still kept means they were lost: count the kept songs in falling order, the
         // last with 2 plays, so that a first play of a new song cannot take a kept one off the phone because of the loss.
-        if listens.isEmpty {
+        // A file that was read has lost nothing: without counts, its kept songs are other devices'.
+        // shortcut: counts made up after a loss reach the other devices as this device's plays, change it when a lost
+        // file turns up in practice.
+        if listens.isEmpty, !isLoaded {
             let now = Date()
             let kept = downloads.songs(of: Self.topCollectionID)
             listens = kept.enumerated().map {
@@ -163,6 +248,7 @@ public final class ListeningStore {
     }
 
     private func didChange() {
+        hasNewsForAccount = true
         save()
         keepTopOnPhone()
     }
@@ -175,7 +261,7 @@ public final class ListeningStore {
     }
 
     private func save() {
-        guard let fileURL, let data = try? JSONEncoder().encode(Saved(listens: listens, keptOut: keptOut)) else { return }
+        guard let fileURL, let data = try? JSONEncoder().encode(Saved(listens: listens, keptOut: keptOut, shared: shared)) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
 }

@@ -112,8 +112,10 @@ struct SaveToPlaylistSheet: View {
         do {
             let page = try await services.api.library(.playlists)
             playlists = page.shelves.flatMap(\.items).compactMap { item in
-                // Only playlists the listener can add to: not the built-in "Liked music" and the like.
-                if case .playlist(let playlist) = item, playlist.id.hasPrefix("PL") { return playlist }
+                // Only playlists the listener can add to: not the built-in "Liked music" and the like, nor the one the
+                // app keeps "My Top 100" in.
+                if case .playlist(let playlist) = item, playlist.id.hasPrefix("PL"),
+                   !services.listening.sharedPlaylists.contains(playlist.id) { return playlist }
                 return nil
             }
             if playlists.isEmpty { message = Self.noPlaylists }

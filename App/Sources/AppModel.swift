@@ -52,6 +52,7 @@ final class AppModel {
         diagnostics = Diagnostics(runtime: runtime)
         seedListening()
         indexPlaylists()
+        shareTop()
         #if os(iOS)
         // The 7-day signing is the iPhone's: the Mac app is signed ad hoc and never expires.
         Task { await BuildExpiryReminder.sync() }
@@ -68,7 +69,22 @@ final class AppModel {
                 services.listening.seed(history.shelves.flatMap(\.items).compactMap { item in
                     if case .song(let song) = item { song } else { nil }
                 })
+                await services.topSharing?.look()
             }
+        }
+    }
+
+    /// Keeps "My Top 100" the same on all of the listener's devices: from now on, and each time the app comes to the front.
+    private func shareTop() {
+        guard let sharing = services.topSharing else { return }
+        sharing.start()
+        #if os(iOS)
+        let cameToFront = UIApplication.didBecomeActiveNotification
+        #else
+        let cameToFront = NSApplication.didBecomeActiveNotification
+        #endif
+        Task {
+            for await _ in NotificationCenter.default.notifications(named: cameToFront).map({ _ in }) { sharing.lookSoon() }
         }
     }
 

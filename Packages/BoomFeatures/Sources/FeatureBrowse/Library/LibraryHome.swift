@@ -77,7 +77,7 @@ struct LibraryHome: View {
 
     @ViewBuilder
     private var recentlyAdded: some View {
-        switch model.recentlyAdded {
+        switch model.recentlyAdded(hiding: services.listening.sharedPlaylists) {
         case .loading:
             VStack(alignment: .leading, spacing: 14) {
                 ShelfHeader(title: "Recently added")

@@ -8,6 +8,17 @@ struct LibraryContent: Equatable {
     var continuation: String?
 
     var songs: [Song] { items.compactMap(\.song) }
+
+    /// Without the playlists the app keeps "My Top 100" in: that list has a page of its own.
+    func hiding(_ playlists: Set<String>) -> LibraryContent {
+        guard !playlists.isEmpty else { return self }
+        var content = self
+        content.items.removeAll { item in
+            if case .playlist(let playlist) = item { return playlists.contains(playlist.id) }
+            return false
+        }
+        return content
+    }
 }
 
 /// Where the request for one section stands.
@@ -72,10 +83,11 @@ final class LibraryModel {
 
     /// The newest playlists and albums. Each list comes newest first and without dates, so the two take turns. Waits
     /// for both, and fails only when neither could be had.
-    var recentlyAdded: LibraryLoad {
+    /// - Parameter hidden: Playlists to leave out.
+    func recentlyAdded(hiding hidden: Set<String> = []) -> LibraryLoad {
         let both = [state(of: .playlists), state(of: .albums)]
         if both.contains(.loading) { return .loading }
-        let lists = both.compactMap(\.content?.items)
+        let lists = both.compactMap { $0.content?.hiding(hidden).items }
         if lists.isEmpty { return both[0] }
         let turns = (0..<Self.recentlyAddedLimit).flatMap { place in
             lists.compactMap { $0.indices.contains(place) ? $0[place] : nil }

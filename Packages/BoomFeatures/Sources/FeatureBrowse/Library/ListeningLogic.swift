@@ -71,6 +71,39 @@ enum TopSongsText {
     static func plays(_ count: Int) -> String {
         count == 1 ? "1 play" : "\(count) plays"
     }
+
+    /// The words under the list: what is in it, whose plays count, and how the sharing stands.
+    /// - Parameter sharing: Nil where nothing is ever shared (previews).
+    static func footer(_ sharing: TopSharing.Status?, now: Date = Date()) -> String {
+        let own = "Your most played songs, kept on this \(DeviceText.device). Bengali songs and songs you remove stay out of "
+            + "this list. Download one yourself to let it back in."
+        guard let sharing, let stand = stand(sharing, now: now) else { return own }
+        if sharing == .signedOut || sharing == .otherAccount { return own + " " + stand }
+        return own + "\n\nThe plays of all your devices count. BoomBoom keeps the list as a private playlist in your "
+            + "YouTube Music account. " + stand
+    }
+
+    private static func stand(_ sharing: TopSharing.Status, now: Date) -> String? {
+        switch sharing {
+        case .off: nil
+        case .signedOut: "Sign in to share it with your other devices."
+        case .otherAccount: "It is shared through another of your accounts, and pauses while this one is in use."
+        case .waiting: "Not checked yet."
+        case .shared(let devices, let checked):
+            (devices == 1 ? "No other device has joined yet" : "Shared by \(devices) devices")
+                + ", last checked \(ago(checked, now: now))."
+        case .failed(.unreachable): "The playlist could not be reached. BoomBoom will try again."
+        case .failed(.notKept): "YouTube Music did not keep the list as it was written. BoomBoom will try again later."
+        case .failed(.newerApp): "Another device has a newer BoomBoom. Update this one to share the list again."
+        }
+    }
+
+    private static func ago(_ date: Date, now: Date) -> String {
+        guard now.timeIntervalSince(date) >= 60 else { return "just now" }
+        let format = RelativeDateTimeFormatter()
+        format.locale = Locale(identifier: "en")
+        return format.localizedString(for: date, relativeTo: now)
+    }
 }
 
 extension AppServices {

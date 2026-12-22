@@ -75,6 +75,20 @@ enum ListeningSelfCheck {
                   .hasPrefix("87 of 100 downloaded · ") == true)
         check("plays: one and many", TopSongsText.plays(1) == "1 play" && TopSongsText.plays(12) == "12 plays")
 
+        // The words under the list, and the account's own copy of it kept out of the library.
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let plain = TopSongsText.footer(nil)
+        let shared = TopSongsText.footer(.shared(devices: 2, checked: now.addingTimeInterval(-300)), now: now)
+        check("top 100 footer: how the sharing stands",
+              shared.contains("private playlist in your YouTube Music account")
+                  && shared.hasSuffix("Shared by 2 devices, last checked 5 minutes ago."), shared)
+        check("top 100 footer: nothing more when it is off", TopSongsText.footer(.off) == plain)
+        check("top 100 footer: signed out, only that signing in shares it",
+              TopSongsText.footer(.signedOut) == plain + " Sign in to share it with your other devices.")
+        let library = LibraryContent(items: ["PL1", "PL2"].map { .playlist(PlaylistItem(id: $0, title: "My Top 100")) })
+        check("library: the playlist the top 100 is kept in is left out",
+              library.hiding(["PL2"]).items.map(\.id) == ["playlist:PL1"] && library.hiding([]) == library)
+
         // 5. The preview's downloads finish at once: the progress counts the top songs that are on the phone.
         let progress = TopProgress.of(listening.top, store: downloads)
         check("top 100: every song of the list is kept, and counted",

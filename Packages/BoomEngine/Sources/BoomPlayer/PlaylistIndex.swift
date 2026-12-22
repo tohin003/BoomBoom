@@ -84,23 +84,7 @@ public final class PlaylistIndex {
     /// Every song in every playlist the listener owns and can edit, and the playlists whose songs could not be read.
     /// Throws unless every page of the list of playlists was read.
     private func readAll() async throws -> (holders: [String: Set<String>], unread: Set<String>) {
-        var page = try await api.library(.playlists)
-        var items = page.shelves.flatMap(\.items)
-        var tokens = Set<String>()
-        while let token = page.continuation {
-            guard tokens.insert(token).inserted, tokens.count <= Self.maxLibraryPages else {
-                throw MusicAPIError.unreadable("library continuation does not end")
-            }
-            page = try await api.browseContinuation(token)
-            items += page.shelves.flatMap(\.items)
-        }
-        var ids: [String] = []
-        for item in items {
-            // Only the listener's own playlists: not "Liked music" and the like.
-            guard case .playlist(let playlist) = item else { continue }
-            let id = Self.plain(playlist.id)
-            if id.hasPrefix("PL"), !ids.contains(id) { ids.append(id) }
-        }
+        let ids = try await api.ownPlaylists().map { Self.plain($0.id) }
         var read: [String: Set<String>] = [:]
         var unread: Set<String> = []
         for id in ids {
@@ -113,13 +97,12 @@ public final class PlaylistIndex {
                 unread.insert(id)
                 continue
             }
-            guard contents.page.isEditable else { continue }
+            // The app's own list in the account is not one the listener saved to: every top song would show as saved.
+            guard contents.page.isEditable, !SharedTopText.isOurs(contents.page.description) else { continue }
             for videoId in contents.videoIds { read[videoId, default: []].insert(id) }
         }
         return (read, unread)
     }
-
-    private static let maxLibraryPages = 1000
 
     private func replace(with fresh: [String: Set<String>]) {
         holders = fresh
@@ -133,7 +116,7 @@ public final class PlaylistIndex {
     }
 
     /// A playlist id without the "VL" that browse ids put in front of it.
-    static func plain(_ id: String) -> String {
+    nonisolated static func plain(_ id: String) -> String {
         id.hasPrefix("VL") ? String(id.dropFirst(2)) : id
     }
 }

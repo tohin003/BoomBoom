@@ -301,6 +301,9 @@ public final class AppServices {
     public let downloads: DownloadStore
     /// What the listener plays most, and their top songs kept on the phone.
     public let listening: ListeningStore
+    /// Keeps the top list the same on all of the listener's devices. Nil in previews, galleries and on a made-up
+    /// account, which must never share.
+    public internal(set) var topSharing: TopSharing?
     /// Which of the listener's own playlists hold which songs.
     public let playlists: PlaylistIndex
     #if os(macOS)

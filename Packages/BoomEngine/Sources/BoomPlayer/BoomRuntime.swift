@@ -43,6 +43,7 @@ public final class BoomRuntime {
             downloads: downloadStore,
             listening: ListeningStore(downloads: downloadStore, fileURL: listeningURL),
             playlists: PlaylistIndex(api: api, fileURL: playlistsURL))
+        services.topSharing = TopSharing(api: api, session: services.session, listening: services.listening)
         #if canImport(MediaPlayer)
         nowPlaying = NowPlayingCenter(player: player)
         #endif

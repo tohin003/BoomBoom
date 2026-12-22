@@ -146,7 +146,7 @@ struct LibraryScreen: View {
         case .failed(let message):
             PageErrorView(message) { retryCount += 1 }
         case .loaded(let content):
-            loaded(content)
+            loaded(content.hiding(services.listening.sharedPlaylists))
         }
     }
 
@@ -165,7 +165,7 @@ struct LibraryScreen: View {
 
     /// Songs are always a list, and an empty section has nothing to lay out.
     private var canShowGrid: Bool {
-        section != .songs && services.session.isSignedIn && model.state(of: section).content?.items.isEmpty == false
+        section != .songs && services.session.isSignedIn && model.state(of: section).content?.hiding(services.listening.sharedPlaylists).items.isEmpty == false
     }
 
     @ViewBuilder

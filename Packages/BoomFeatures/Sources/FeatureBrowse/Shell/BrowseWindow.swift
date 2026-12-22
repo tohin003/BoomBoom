@@ -1069,7 +1069,8 @@ private struct WindowSidebar: View {
             if services.session.isSignedIn {
                 Section(isExpanded: isExpanded(.playlists)) {
                     playlistRow(Self.likedMusic, symbol: "hand.thumbsup")
-                    ForEach(playlists.items) { playlist in
+                    // "My Top 100" has its own row above.
+                    ForEach(playlists.items.filter { !services.listening.sharedPlaylists.contains($0.id) }) { playlist in
                         playlistRow(playlist)
                     }
                 } header: {
