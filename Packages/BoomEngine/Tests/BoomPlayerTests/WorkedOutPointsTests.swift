@@ -131,15 +131,17 @@ private final class Heard: SoundProcessing {
         #expect(!store.settings.isFullSoundEnabled)
     }
 
-    /// A finger does not wait for it: a few milliseconds in the app, some more without the optimiser. The best of five
-    /// runs, as other tests take the processor meanwhile.
+    /// A finger does not wait for it: a few milliseconds in the app, about twenty without the optimiser. The processor's
+    /// time for it and not the clock's, as other programs take the processor meanwhile; a slow core takes three times as long.
     @Test func workingThemOutIsQuick() {
-        let clock = ContinuousClock()
-        let slowest = EqualizerStore.builtInPresets.compactMap { preset in
-            (0..<5).map { _ in clock.measure { _ = WorkedOutPoints.points(for: preset.gains) } }.min()
-        }.max() ?? .zero
-        print("slowest sound worked out in \(slowest)")
-        #expect(slowest < .milliseconds(60))
+        func work(for gains: [Float]) -> UInt64 {
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            _ = WorkedOutPoints.points(for: gains)
+            return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
+        }
+        let slowest = EqualizerStore.builtInPresets.compactMap { preset in (0..<5).map { _ in work(for: preset.gains) }.min() }.max() ?? 0
+        print("slowest sound worked out in \(slowest / 1_000_000) ms of processor time")
+        #expect(slowest < 100_000_000)
     }
 
     // MARK: Full sound

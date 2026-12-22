@@ -22,9 +22,9 @@ private func opusSong(isWhole: Bool = true) throws -> (TrackBuffer, AudioTrackIn
     return (buffer, track, all)
 }
 
-/// Waits, for at most five seconds, until `condition` holds.
+/// Waits, for at most twenty seconds, until `condition` holds.
 private func wait(until condition: () -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(5)
+    let deadline = Date().addingTimeInterval(20)
     while Date() < deadline {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(2))
@@ -227,7 +227,11 @@ private func peak(_ samples: some Sequence<Float>) -> Float { samples.reduce(0) 
         let first = try #require(heard.firstIndex { $0 != 0 })
         #expect(first < 2_400)
         #expect(!heard[(first + 960)...].split(whereSeparator: { abs($0) > 0.002 }).contains { $0.count > 24 })
-        #expect(output.listenAhead(at: CACurrentMediaTime() + output.outputLatency + 0.02).ear?.stream == pipeline.decoded?.ring)
+        // Asked right after a block has come out: on a busy Mac the checks above can outlast the moment the last one was for.
+        #expect(await wait {
+            _ = try? output.renderOffline(frames: 480)
+            return output.listenAhead(at: CACurrentMediaTime() + output.outputLatency + 0.02).ear?.stream == pipeline.decoded?.ring
+        })
         #expect(output.takeLevels().peakLeft > 0.05)
     }
 

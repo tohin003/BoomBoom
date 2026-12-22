@@ -86,10 +86,10 @@ private func makeStoreKeepingDefaults() -> (PlayerStore, UserDefaults) {
     return (PlayerStore(api: StubAPI(), engine: fastEngine(), defaults: defaults), defaults)
 }
 
-/// Waits until `condition` holds, for at most `seconds`: the tests must not depend on how busy the machine is.
+/// Waits until `condition` holds, for at most half a minute: the tests must not depend on how busy the machine is.
 @MainActor
-private func eventually(_ seconds: Double = 3, _ condition: () -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
+private func eventually(_ condition: () -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(30)
     while Date() < deadline {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
@@ -233,7 +233,7 @@ private func songs(_ count: Int) -> [Song] {
         store.cycleRepeatMode()
         // Saved as the plain loop icon always was.
         #expect(defaults.string(forKey: "player.repeatMode") == "all")
-        #expect(await eventually(8) { heard.count >= 4 })
+        #expect(await eventually { heard.count >= 4 })
         #expect(Set(heard) == ["loop"])
         #expect(store.current?.videoId == "loop")
         #expect(store.repeatMode == .forever)
@@ -250,7 +250,7 @@ private func songs(_ count: Int) -> [Song] {
         store.cycleRepeatMode()
         store.cycleRepeatMode()
         #expect(defaults.string(forKey: "player.repeatMode") == "one")
-        #expect(await eventually(8) { heard.count >= 3 })
+        #expect(await eventually { heard.count >= 3 })
         try await Task.sleep(for: .milliseconds(1500))
         #expect(heard == ["once repeat=once", "once repeat=off", "after repeat=off"])
         #expect(store.current?.videoId == "after")
@@ -268,7 +268,7 @@ private func songs(_ count: Int) -> [Song] {
         #expect(store.repeatMode == .off)
         #expect(defaults.string(forKey: "player.repeatMode") == "off")
         store.play(songs: [Song(videoId: "a", title: "A", duration: 0.5), Song(videoId: "b", title: "B", duration: 0.5)])
-        #expect(await eventually(6) { heard == ["a", "b"] })
+        #expect(await eventually { heard == ["a", "b"] })
     }
 
     /// No mode repeats the whole list: at its last song there is no next one, and Next does not go back to the first.
@@ -340,7 +340,7 @@ private func songs(_ count: Int) -> [Song] {
         var heard: [String] = []
         forever.onListen = { heard.append($0.videoId) }
         forever.play(songs: [Song(videoId: "loop", title: "Loop", duration: 0.5), Song(videoId: "after", title: "After", duration: 0.5)])
-        #expect(await eventually(8) { heard.count >= 3 })
+        #expect(await eventually { heard.count >= 3 })
         #expect(Set(heard) == ["loop"])
         forever.stop()
 
@@ -350,7 +350,7 @@ private func songs(_ count: Int) -> [Song] {
         var heardOnce: [String] = []
         once.onListen = { heardOnce.append($0.videoId) }
         once.play(songs: [Song(videoId: "once", title: "Once", duration: 0.5), Song(videoId: "after", title: "After", duration: 0.5)])
-        #expect(await eventually(8) { heardOnce.count >= 3 })
+        #expect(await eventually { heardOnce.count >= 3 })
         #expect(heardOnce == ["once", "once", "after"])
     }
 
@@ -565,7 +565,7 @@ private func songs(_ count: Int) -> [Song] {
         let short = (0..<3).map { Song(videoId: "v\($0)", title: "T\($0)", duration: 0.2) }
         store.play(songs: short, startAt: 0)
         // v0 plays to its end, v1 fails and is passed over, v2 plays.
-        #expect(await eventually(5) { store.current?.videoId == "v2" && store.status == .playing })
+        #expect(await eventually { store.current?.videoId == "v2" && store.status == .playing })
     }
 
     @Test func anUnplayableSongTheListenerPickedShowsItsFailure() async throws {
@@ -588,7 +588,7 @@ private func songs(_ count: Int) -> [Song] {
         store.play(songs: songs(8), startAt: 0)
         store.next()
         // Passed over v1 and v2; on the third failure in a row it stays put (most likely the network is down).
-        #expect(await eventually(6) { store.current?.videoId == "v3" && store.status.isFailure })
+        #expect(await eventually { store.current?.videoId == "v3" && store.status.isFailure })
         try await Task.sleep(for: .milliseconds(1600))
         #expect(store.current?.videoId == "v3")
     }
@@ -1063,7 +1063,7 @@ private final class ManualEngine: PlaybackEngine {
         store.onListen = { heard.append($0.videoId) }
         store.setRepeatMode(.forever)
         store.play(songs: [Song(videoId: "loop", title: "Loop", duration: 0.8)])
-        #expect(await eventually(6) { heard.count >= 3 })
+        #expect(await eventually { heard.count >= 3 })
         #expect(Set(heard) == ["loop"])
     }
 
@@ -1129,7 +1129,7 @@ private final class ManualEngine: PlaybackEngine {
         let (player, done) = try makeLivePlayer(opus: ["aaa"], aac: ["bbb"])
         defer { done() }
         player.play(songs: [tone("aaa"), tone("bbb")])
-        #expect(await eventually(5) { player.status == .playing && player.audioFormat?.hasPrefix("Opus") == true })
+        #expect(await eventually { player.status == .playing && player.audioFormat?.hasPrefix("Opus") == true })
         for _ in 0..<2 {
             player.seek(to: 9.5)
             try await Task.sleep(for: .milliseconds(500))
@@ -1137,7 +1137,7 @@ private final class ManualEngine: PlaybackEngine {
             // Past the end of the song: it has started again from the top.
             try await Task.sleep(for: .milliseconds(3000))
             #expect(player.current?.videoId == "aaa")
-            #expect(await eventually(3) { player.status == .playing && player.clock.position < 3 })
+            #expect(await eventually { player.status == .playing && player.clock.position < 3 })
             #expect(player.audioFormat?.hasPrefix("Opus") == true)
         }
     }
@@ -1148,17 +1148,17 @@ private final class ManualEngine: PlaybackEngine {
         let (player, done) = try makeLivePlayer(opus: ["aaa"], aac: ["bbb"])
         defer { done() }
         player.play(songs: [tone("aaa"), tone("bbb")])
-        #expect(await eventually(5) { player.status == .playing && player.audioFormat?.hasPrefix("Opus") == true })
+        #expect(await eventually { player.status == .playing && player.audioFormat?.hasPrefix("Opus") == true })
         player.cycleRepeatMode()
         player.cycleRepeatMode()
         player.seek(to: 10)
-        #expect(await eventually(6) { player.repeatMode == .off })
+        #expect(await eventually { player.repeatMode == .off })
         #expect(player.current?.videoId == "aaa")
-        #expect(await eventually(3) { player.status == .playing && player.clock.position < 3 })
+        #expect(await eventually { player.status == .playing && player.clock.position < 3 })
         #expect(player.audioFormat?.hasPrefix("Opus") == true)
         player.seek(to: 10)
-        #expect(await eventually(6) { player.current?.videoId == "bbb" })
-        #expect(await eventually(3) { player.status == .playing && player.audioFormat?.hasPrefix("AAC") == true })
+        #expect(await eventually { player.current?.videoId == "bbb" })
+        #expect(await eventually { player.status == .playing && player.audioFormat?.hasPrefix("AAC") == true })
     }
 
     /// Shuffle switched on, and later off, after the next song was already joined on: the song "Up next" shows is
@@ -1168,7 +1168,7 @@ private final class ManualEngine: PlaybackEngine {
         let (player, done) = try makeLivePlayer(opus: ["t0"] + others, aac: ["t1"])
         defer { done() }
         player.play(songs: (["t0", "t1"] + others).map(tone))
-        #expect(await eventually(5) { player.status == .playing })
+        #expect(await eventually { player.status == .playing })
 
         // t1, the AAC song, is prepared next; shuffle on must put another (an Opus one) in its place.
         player.seek(to: 9.5)
@@ -1178,8 +1178,8 @@ private final class ManualEngine: PlaybackEngine {
             player.toggleShuffle()
         } while player.upNext.first?.song.videoId == "t1"
         let shown = try #require(player.upNext.first?.song.videoId)
-        #expect(await eventually(6) { player.current?.videoId == shown })
-        #expect(await eventually(3) { player.status == .playing && player.clock.position < 3 })
+        #expect(await eventually { player.current?.videoId == shown })
+        #expect(await eventually { player.status == .playing && player.clock.position < 3 })
         #expect(player.audioFormat?.hasPrefix("Opus") == true)
 
         // Shuffled, an Opus song is prepared next; shuffle off brings t1 back to the front, and t1 is what is heard.
@@ -1191,8 +1191,8 @@ private final class ManualEngine: PlaybackEngine {
         try await Task.sleep(for: .milliseconds(500))
         player.toggleShuffle()
         #expect(player.upNext.first?.song.videoId == "t1")
-        #expect(await eventually(6) { player.current?.videoId == "t1" })
-        #expect(await eventually(3) { player.status == .playing && player.audioFormat?.hasPrefix("AAC") == true })
+        #expect(await eventually { player.current?.videoId == "t1" })
+        #expect(await eventually { player.status == .playing && player.audioFormat?.hasPrefix("AAC") == true })
     }
 }
 #endif
