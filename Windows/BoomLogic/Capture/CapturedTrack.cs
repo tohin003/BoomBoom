@@ -174,14 +174,27 @@ internal sealed class TrackFolder
         }
     }
 
-    /// <summary>Runs work on this folder away from the UI thread, one piece after another in the order asked for.</summary>
+    /// <summary>
+    /// Runs work on this folder away from the UI thread, one piece after another in the order asked for. Whoever awaits a piece
+    /// is told of it before the next one begins.
+    /// </summary>
     public Task<T> Run<T>(Func<T> work)
     {
+        var done = new TaskCompletionSource<T>();
         lock (gate)
         {
-            var next = tail.ContinueWith(_ => work(), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
-            tail = next;
-            return next;
+            tail = tail.ContinueWith(_ =>
+            {
+                try
+                {
+                    done.SetResult(work());
+                }
+                catch (Exception e)
+                {
+                    done.TrySetException(e);
+                }
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         }
+        return done.Task;
     }
 }

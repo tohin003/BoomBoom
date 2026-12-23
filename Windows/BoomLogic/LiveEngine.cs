@@ -423,9 +423,8 @@ public sealed class LiveEngine : IPlaybackEngine, ISoundProcessing, IDownloadBac
     /// moment.</summary>
     private void RestOutputSoon()
     {
-        outputRest?.Cancel();
-        outputRest = null;
-        if (!isOutputRunning) return;
+        // A failure after the pause, or another song loaded paused, does not start the wait over.
+        if (!isOutputRunning || outputRest is not null) return;
         outputRest = new CancellationTokenSource();
         _ = RestAsync(outputRest.Token);
     }
@@ -433,6 +432,7 @@ public sealed class LiveEngine : IPlaybackEngine, ISoundProcessing, IDownloadBac
     private async Task RestAsync(CancellationToken cancel)
     {
         if (!await WaitAsync(OutputRest, cancel)) return;
+        outputRest = null;
         native.StopOutput();
         isOutputRunning = false;
         trace?.Invoke("audio output rested after a pause");

@@ -426,6 +426,8 @@ public sealed class StreamBroker : IDisposable
                 // Already fetched for listening, at the quality the account gets: that copy is kept.
                 captured = Cached(head) ?? Fresh(head);
                 Remember(captured);
+                // A long list is fetched without anyone asking for a song to play: its songs must not pile up in memory.
+                ForgetOldSongs();
             }
             if (captured.Failure is { } failure)
             {
