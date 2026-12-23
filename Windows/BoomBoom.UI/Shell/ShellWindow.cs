@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Input;
 using Windows.Graphics;
 using Windows.System;
+using Windows.UI;
 using Windows.UI.Core;
 
 namespace BoomBoom.UI;
@@ -23,6 +24,9 @@ public sealed partial class ShellWindow : Window
         Title = "BoomBoom";
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
+        // Now Playing is dark in both themes, and so is the bar above it.
+        var shade = new Border { Background = new SolidColorBrush(Color.FromArgb(255, 32, 32, 32)), Visibility = Visibility.Collapsed };
+        root.Children.Add(shade);
         root.Children.Add(titleBar);
         ElementTheme? asked = options.Theme switch
         {
@@ -48,7 +52,12 @@ public sealed partial class ShellWindow : Window
             titleBar.IsBackButtonVisible = true;
             titleBar.IsBackButtonEnabled = false;
             titleBar.BackRequested += (_, _) => view.Back();
-            view.Moved += () => titleBar.IsBackButtonEnabled = view.CanGoBack || view.IsNowPlayingOpen;
+            view.Moved += () =>
+            {
+                titleBar.IsBackButtonEnabled = view.CanGoBack || view.IsNowPlayingOpen;
+                shade.Visibility = view.IsNowPlayingOpen ? Visibility.Visible : Visibility.Collapsed;
+                titleBar.RequestedTheme = view.IsNowPlayingOpen ? ElementTheme.Dark : ElementTheme.Default;
+            };
             AddKeys(view);
         }
         Grid.SetRow(inside, 1);
@@ -59,8 +68,8 @@ public sealed partial class ShellWindow : Window
         SetTitleBar(titleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         void PaintCaptionButtons() => AppWindow.TitleBar.PreferredTheme =
-            root.ActualTheme == ElementTheme.Light ? TitleBarTheme.Light : TitleBarTheme.Dark;
-        root.ActualThemeChanged += (_, _) => PaintCaptionButtons();
+            titleBar.ActualTheme == ElementTheme.Light ? TitleBarTheme.Light : TitleBarTheme.Dark;
+        titleBar.ActualThemeChanged += (_, _) => PaintCaptionButtons();
         PaintCaptionButtons();
 
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "BoomBoom.ico");
@@ -100,6 +109,8 @@ public sealed partial class ShellWindow : Window
         TakeScale();
         view?.Start();
     }
+
+    public void Tell(string message) => view?.Tell(message);
 
     private void TellVisible()
     {

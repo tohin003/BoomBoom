@@ -44,6 +44,8 @@ public partial class App : Application, ISystemShell
             parts = new WindowsParts(WinRT.Interop.WindowNative.GetWindowHandle(window), running.Runtime, running.Storage, options,
                 window.BringToFront, window.Close);
         }
+        foreach (var name in DamagedFiles.Found) Trace.Write($"could not be read, put aside as {name}.damaged");
+        if (DamagedFiles.Words(DamagedFiles.Found) is { } words) window.Tell(words);
         window.Activate();
         Trace.Write("window shown");
     }
@@ -150,7 +152,8 @@ public partial class App : Application, ISystemShell
             var network = new NetworkWatch();
             var tab = new HiddenTab(new Browser(BrowserFolder), storage, network);
             var api = new InnerTubeClient(new WebSessionProvider(tab));
-            var runtime = new BoomRuntime(api, tab, tab, native, network, storage, options.DataFolder, Trace.Write, build: Build);
+            var runtime = new BoomRuntime(api, tab, tab, native, network, storage, options.DataFolder, Trace.Write, build: Build,
+                updateAddress: options.Feed);
             if (options.IsSilent) runtime.Engine.RunLevel = 0;
             if (options.PlayFile is null) tab.Start();
             runtime.Start();

@@ -33,6 +33,8 @@ public sealed partial record AppOptions
     public bool IsSilent { get; init; }
     /// Measures whether the hidden tab gets its frames, writes it to the trace and ends: exit code 0 when it does, else 1.
     public bool IsTabCheck { get; init; }
+    /// Looks for a newer version on this very computer instead of on the website: for the check of that look.
+    public Uri? Feed { get; init; }
 
     public static string DefaultDataFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BoomBoom");
@@ -60,6 +62,10 @@ public sealed partial record AppOptions
                 case "--play": if (Next() is { } song && VideoId().IsMatch(song)) options = options with { Play = song }; break;
                 case "--play-file": if (Next() is { } audio) options = options with { PlayFile = Path.GetFullPath(audio) }; break;
                 case "--silent": options = options with { IsSilent = true }; break;
+                case "--feed":
+                    if (Uri.TryCreate(Next(), UriKind.Absolute, out var feed) && feed is { Scheme: "http", Host: "localhost" or "127.0.0.1" })
+                        options = options with { Feed = feed };
+                    break;
                 case "--tab-check": options = options with { IsTabCheck = true }; break;
             }
         }

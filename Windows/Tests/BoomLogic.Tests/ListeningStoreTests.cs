@@ -334,6 +334,32 @@ public sealed class ListeningStoreTests : IDisposable
     });
 
     [Fact]
+    public void LostSettingsDoNotCostTheKeptList() => loop.Run(() =>
+    {
+        var index = Path.Combine(folder, "downloads.json");
+        var file = Path.Combine(folder, "Listening.json");
+        var storage = new InMemoryKeyValueStore();
+        var before = new DownloadStore(null, storage, index, loop);
+        var store = new ListeningStore(before, storage, file, loop) { KeepsTopDownloaded = true };
+        store.Record(Song("a"), Start);
+        store.Record(Song("b"), At(1));
+        before.SaveNow();
+        // Settings that could not be read are empty ones; the two other files are whole.
+        var fresh = new InMemoryKeyValueStore();
+        var downloads = new DownloadStore(null, fresh, index, loop);
+        Assert.True(new ListeningStore(downloads, fresh, file, loop).KeepsTopDownloaded);
+        Assert.Equal(["b", "a"], TopSongs(downloads));
+    });
+
+    [Fact]
+    public void ADamagedFileIsToldInWordsAndAnAudioFileIsNot()
+    {
+        Assert.Null(DamagedFiles.Words([]));
+        Assert.Null(DamagedFiles.Words(["abcdefghijk.audio"]));
+        Assert.StartsWith("BoomBoom couldn't read your settings and the list of your downloads and", DamagedFiles.Words(["settings.json", "index.json"]));
+    }
+
+    [Fact]
     public void AFailedTopSongIsNotFetchedAgainByEveryPlay() => loop.Run(() =>
     {
         var storage = new InMemoryKeyValueStore();

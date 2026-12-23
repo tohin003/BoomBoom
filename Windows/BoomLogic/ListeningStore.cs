@@ -127,7 +127,7 @@ public sealed class ListeningStore
         var saved = Load();
         book = saved ?? book;
         State = new(new ListeningState(book.Part.Listens, book.Part.KeptOut,
-            storage.GetBoolean(KeepsTopKey) ?? false, storage.GetBoolean(SharesTopKey) ?? true, book.Part.Shared, book.Part.Id));
+            KeptSoFar(), storage.GetBoolean(SharesTopKey) ?? true, book.Part.Shared, book.Part.Id));
         // No counts while the top list is still kept means they were lost: count the kept songs in falling order, the
         // last with 2 plays, so that a first play of a new song cannot take a kept one off because of the loss.
         // A file that was read has lost nothing: without counts, its kept songs are other devices'.
@@ -142,6 +142,9 @@ public sealed class ListeningStore
     }
 
     public Observable<ListeningState> State { get; }
+
+    /// <summary>Switching it off writes "off": a kept list without a word about it means that the settings were lost.</summary>
+    private bool KeptSoFar() => storage.GetBoolean(KeepsTopKey) ?? downloads.Collections.Any(it => IsTop(it.Id));
 
     public IReadOnlyList<Listen> Listens => State.Value.Listens;
     public IReadOnlySet<string> KeptOut => State.Value.KeptOut;

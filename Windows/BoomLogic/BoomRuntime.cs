@@ -22,9 +22,10 @@ public sealed class BoomRuntime : IDisposable
     /// <param name="trace">Takes a line for the log. It is called on any thread.</param>
     /// <param name="build">The app's own build number. Without one, no newer version is looked for.</param>
     /// <param name="updateHandler">Carries the look for a newer version; the network when null.</param>
+    /// <param name="updateAddress">Where the look goes; the website when null.</param>
     public BoomRuntime(IMusicApi api, ICaptureTab tab, ISessionBackend session, INativeEngine engine, INetworkWatch network,
         IKeyValueStore storage, string dataFolder, Action<string>? trace = null, TimeProvider? time = null,
-        long? build = null, HttpMessageHandler? updateHandler = null)
+        long? build = null, HttpMessageHandler? updateHandler = null, Uri? updateAddress = null)
     {
         this.trace = trace;
         this.time = time ?? TimeProvider.System;
@@ -47,7 +48,7 @@ public sealed class BoomRuntime : IDisposable
         Player.OnListen = song => Listening.Record(song);
         Playlists = new PlaylistIndex(api, Path.Combine(dataFolder, "Playlists.json"));
         TopSharing = new TopSharing(api, Session, Listening, this.time);
-        if (build is { } own) Updates = new UpdateStore(own, storage, updateHandler, time: this.time);
+        if (build is { } own) Updates = new UpdateStore(own, storage, updateHandler, updateAddress, this.time);
     }
 
     public PlayerStore Player { get; }

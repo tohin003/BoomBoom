@@ -211,4 +211,11 @@ public sealed partial class ShellView : Grid, INavigator
         Ui.Announce(note, message);
         noteTime.Start();
     }
+
+    /// Stays until it is closed.
+    public void Tell(string message)
+    {
+        Notify(message);
+        noteTime.Stop();
+    }
 }

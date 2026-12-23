@@ -12,6 +12,9 @@ param(
     [Parameter(Mandatory)] [string] $Pages,
     [Parameter(Mandatory)] [string] $Out,
     [string[]] $Themes = @('dark', 'light'),
+    # Several machines can share the pages: this one takes every Of-th start of the app, with what is clicked in it.
+    [int] $Part = 1,
+    [int] $Of = 1,
     [int] $Width = 1280,
     [int] $Height = 800
 )
@@ -31,7 +34,8 @@ public static class Native {
 
 $Out = (New-Item -ItemType Directory -Force $Out).FullName
 $Setup = (Resolve-Path $Setup).Path
-$list = Get-Content $Pages -Raw | ConvertFrom-Json
+$start = -1
+$list = @(Get-Content $Pages -Raw | ConvertFrom-Json | ForEach-Object { $_ } | Where-Object { if ($_.page) { $start++ }; $start % $Of -eq $Part - 1 })
 $data = Join-Path $env:TEMP 'boomboom-walk'
 $exe = Join-Path $env:LOCALAPPDATA 'Programs\BoomBoom\BoomBoom.exe'
 $failures = New-Object System.Collections.Generic.List[string]

@@ -80,6 +80,26 @@ public sealed class FileKeyValueStore : IKeyValueStore
     }
 }
 
+/// <summary>What could not be read since the start, for the log and for a word to the listener.</summary>
+public static class DamagedFiles
+{
+    public static System.Collections.Concurrent.ConcurrentQueue<string> Found { get; } = [];
+
+    /// <summary>What the listener is told; null when nothing of theirs was lost.</summary>
+    public static string? Words(IEnumerable<string> names)
+    {
+        string[] lost = [.. names.Distinct().Select(name => name switch
+        {
+            "settings.json" => "your settings",
+            "Listening.json" => "what you have listened to",
+            "index.json" => "the list of your downloads",
+            _ => null,
+        }).OfType<string>()];
+        return lost.Length == 0 ? null
+            : $"BoomBoom couldn't read {string.Join(" and ", lost)} and started afresh there. The damaged file is kept in the data folder.";
+    }
+}
+
 /// <summary>Files that hold what the listener made: replaced whole or not at all, and kept when they cannot be read.</summary>
 internal static class SafeFile
 {
@@ -107,6 +127,7 @@ internal static class SafeFile
     /// <summary>False when it could not be moved: then it must not be written over.</summary>
     public static bool PutAside(string path)
     {
+        DamagedFiles.Found.Enqueue(Path.GetFileName(path));
         try
         {
             File.Move(path, path + ".damaged", overwrite: true);
