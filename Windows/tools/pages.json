@@ -1,0 +1,5 @@
+[
+  { "name": "home", "page": "home", "ids": ["Shell.TitleBar", "Shell.Navigation", "Page.home", "home.Title", "home.Play", "home.List", "Row.1"] },
+  { "name": "search", "click": "Nav.search", "ids": ["Page.search", "search.List"] },
+  { "name": "library", "click": "Nav.library", "ids": ["Page.library", "library.List"] }
+]

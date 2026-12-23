@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The screens. No markup in here, ever: the XAML compiler only runs on Windows, and without it this project
+       type-checks on a Mac in seconds. The app's one App.xaml is in ../BoomBoom. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>BoomBoom.UI</RootNamespace>
+    <!-- makepri is a Windows program too; a library without markup has no resources to index. -->
+    <EnablePriGenTooling>false</EnablePriGenTooling>
+    <AppxGeneratePriEnabled>false</AppxGeneratePriEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="$(WindowsAppSDKVersion)" />
+    <ProjectReference Include="../BoomCore/BoomCore.csproj" />
+    <ProjectReference Include="../BoomLogic/BoomLogic.csproj" />
+  </ItemGroup>
+</Project>

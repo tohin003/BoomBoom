@@ -1,0 +1,205 @@
+# Builds BoomBoom for Windows, starts it and photographs its pages. No secrets: a public repository's artifacts are public.
+name: Windows
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+    inputs:
+      song:
+        description: The video id the song job plays
+        default: dQw4w9WgXcQ
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  core:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      # The C runtime goes into the dll, so that no PC needs Microsoft's redistributable for it.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - name: Look for a dll made from the same sources
+        id: dll
+        uses: actions/cache@v6
+        with:
+          path: Windows/native/boomcore.dll
+          key: boomcore-dll-1-${{ hashFiles('Android/core/**', 'Packages/BoomEngine/Sources/CBoomAudio/**') }}
+      - name: Cargo's downloads and half-finished work
+        if: steps.dll.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            Android/core/target
+          key: cargo-1-${{ hashFiles('Android/core/**', 'Packages/BoomEngine/Sources/CBoomAudio/**') }}
+          restore-keys: cargo-1-
+      - name: Build
+        if: steps.dll.outputs.cache-hit != 'true'
+        working-directory: Android/core
+        run: |
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force ../../Windows/native | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/boomcore.dll ../../Windows/native/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: boomcore
+          path: Windows/native/boomcore.dll
+          if-no-files-found: error
+      - name: Test
+        if: steps.dll.outputs.cache-hit != 'true'
+        working-directory: Android/core
+        run: cargo test --release --locked --target x86_64-pc-windows-msvc
+
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Windows
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: Windows/global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-tests-1-${{ hashFiles('Windows/Tests/**/*.csproj', 'Windows/BoomCore/*.csproj', 'Windows/BoomLogic/*.csproj', 'Windows/Directory.Build.props') }}
+          restore-keys: nuget-tests-1-
+      - name: Test
+        run: |
+          $failed = $false
+          foreach ($name in 'BoomCore.Tests', 'BoomLogic.Tests') {
+            if (-not (Test-Path "Tests/$name/$name.csproj")) { Write-Output "::notice::$name does not exist yet"; continue }
+            dotnet test "Tests/$name" -c Release --logger "trx;LogFileName=$name.trx" --results-directory TestResults
+            if ($LASTEXITCODE) { $failed = $true }
+          }
+          if ($failed) { exit 1 }
+          exit 0
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: test-results
+          path: Windows/TestResults
+          if-no-files-found: ignore
+
+  app:
+    needs: core
+    # Without an engine the screens can still be built and photographed; the core job is red all the same.
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Windows
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: boomcore
+          path: Windows/native
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: Windows/global.json
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-app-1-${{ hashFiles('Windows/BoomBoom*/*.csproj', 'Windows/Directory.Build.props', 'Windows/global.json') }}
+          restore-keys: nuget-app-1-
+      - name: Publish
+        run: dotnet publish BoomBoom -c Release -r win-x64 -p:PublishReadyToRun=true -o publish
+      - name: Installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          & $iscc /Qp "/DSource=$PWD\publish" "/DOutput=$PWD\out" installer\BoomBoom.iss
+          exit $LASTEXITCODE
+      - name: Size and SHA-256
+        run: |
+          $setup = Get-Item out/BoomBoom-Setup.exe
+          $sum = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          $app = (Get-ChildItem publish -Recurse -File | Measure-Object Length -Sum).Sum
+          $text = "BoomBoom-Setup.exe: $($setup.Length) bytes, SHA-256 $sum; installed: $app bytes"
+          Write-Output $text
+          Add-Content $env:GITHUB_STEP_SUMMARY $text
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: BoomBoom-Setup
+          path: Windows/out/BoomBoom-Setup.exe
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: BoomBoom-app
+          path: Windows/publish
+
+  walk:
+    needs: app
+    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: BoomBoom-Setup
+          path: setup
+      - name: Install, walk, uninstall
+        # Windows PowerShell, not pwsh: UI Automation is part of the .NET it runs on.
+        shell: powershell
+        run: ./Windows/tools/walk.ps1 -Setup setup/BoomBoom-Setup.exe -Pages Windows/tools/pages.json -Out walk
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: walk
+          path: walk
+
+  song:
+    needs: app
+    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    continue-on-error: true
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      SONG: ${{ inputs.song || 'dQw4w9WgXcQ' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Is there a --play yet?
+        id: option
+        run: |
+          $there = [bool](Select-String -Path Windows/BoomBoom.UI/AppOptions.cs -SimpleMatch '"--play"')
+          if (-not $there) { Write-Output "::notice::Skipped: the app has no --play option yet" }
+          "there=$("$there".ToLower())" >> $env:GITHUB_OUTPUT
+      - uses: actions/download-artifact@v8
+        if: steps.option.outputs.there == 'true'
+        with:
+          name: BoomBoom-Setup
+          path: setup
+      - name: Play a song
+        if: steps.option.outputs.there == 'true'
+        run: |
+          New-Item -ItemType Directory -Force song | Out-Null
+          Start-Process setup/BoomBoom-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          $app = Start-Process "$env:LOCALAPPDATA\Programs\BoomBoom\BoomBoom.exe" -PassThru -ArgumentList '--play', $env:SONG, '--trace', "`"$PWD\song\trace.txt`""
+          if ($app.WaitForExit(90000)) { Write-Output "::error::The app ended with code $($app.ExitCode)"; exit 1 }
+          Stop-Process $app
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.option.outputs.there == 'true' }}
+        with:
+          name: song
+          path: song
