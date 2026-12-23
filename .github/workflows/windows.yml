@@ -218,6 +218,43 @@ jobs:
           name: strength
           path: strength
 
+  use:
+    needs: app
+    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: BoomBoom-Setup
+          path: setup
+      - name: Install
+        run: Start-Process setup/BoomBoom-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+      - name: Everything used once, and the real service's pages
+        timeout-minutes: 8
+        # Windows PowerShell, not pwsh: UI Automation is part of the .NET it runs on.
+        shell: powershell
+        run: ./Windows/tools/use-check.ps1 -Out use
+      - name: Nothing private in the trace
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $private = 'videoplayback|PISID|\bH?SID=|[?&](sig|signature|expire|key|token|pot)=|[\w.+-]+@[\w-]+\.\w'
+          $hits = @(Select-String -Path use/*.txt -Pattern $private)
+          if ($hits.Count) {
+            # Not shown: this log is as public as the file.
+            foreach ($hit in $hits) { Write-Output "::error::$($hit.Filename) line $($hit.LineNumber) looks private" }
+            Remove-Item use/*.txt
+            exit 1
+          }
+          Write-Output 'ok      nothing private in the traces'
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: use
+          path: use
+
   song:
     needs: app
     if: ${{ !cancelled() && needs.app.result == 'success' }}
