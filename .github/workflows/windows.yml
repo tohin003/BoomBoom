@@ -150,7 +150,7 @@ jobs:
 
   walk:
     needs: app
-    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    if: ${{ !cancelled() && needs.app.result == 'success' && !contains(github.event.head_commit.message, '[sound only]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -176,7 +176,7 @@ jobs:
 
   system:
     needs: app
-    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    if: ${{ !cancelled() && needs.app.result == 'success' && !contains(github.event.head_commit.message, '[sound only]') }}
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -202,7 +202,12 @@ jobs:
     needs: app
     if: ${{ !cancelled() && needs.app.result == 'success' }}
     runs-on: windows-2025
-    timeout-minutes: 12
+    timeout-minutes: 20
+    # Two machines: one with a bad minute does not decide alone.
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -219,12 +224,12 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: sound
+          name: sound-${{ matrix.machine }}
           path: sound
 
   strength:
     needs: app
-    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    if: ${{ !cancelled() && needs.app.result == 'success' && !contains(github.event.head_commit.message, '[sound only]') }}
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -245,7 +250,7 @@ jobs:
 
   use:
     needs: app
-    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    if: ${{ !cancelled() && needs.app.result == 'success' && !contains(github.event.head_commit.message, '[sound only]') }}
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -282,7 +287,7 @@ jobs:
 
   measure:
     needs: app
-    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    if: ${{ !cancelled() && needs.app.result == 'success' && !contains(github.event.head_commit.message, '[sound only]') }}
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -303,7 +308,7 @@ jobs:
 
   song:
     needs: app
-    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    if: ${{ !cancelled() && needs.app.result == 'success' && !contains(github.event.head_commit.message, '[sound only]') }}
     continue-on-error: true
     runs-on: windows-2025
     timeout-minutes: 15

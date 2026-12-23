@@ -1,6 +1,7 @@
 # Plays tone.webm in the installed app through a real Windows output: the machine needs a sound card (GitHub's gets a virtual one,
-# whose other end can be recorded). Takes the card away while it plays and gives it back. About four minutes. Windows
+# whose other end can be recorded). Takes the card away while it plays and gives it back. About seven minutes. Windows
 # PowerShell 5.1, as an administrator, on GitHub's throwaway machine only. Keep this file ASCII.
+# A hole is 1 ms or more of near silence after the sound began; another player is heard too, to tell the app's from the machine's.
 param(
     [Parameter(Mandatory)] [string] $Out,
     [string] $Exe = "$env:LOCALAPPDATA\Programs\BoomBoom\BoomBoom.exe",
@@ -11,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 Add-Type @'
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -26,8 +28,8 @@ public static class Ear {
     [DllImport("winmm.dll")] static extern int waveInClose(IntPtr input);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wide, IntPtr about);
 
-    // Both sides, 16 bits at 48 kHz, from the default recording device; also written to a WAV file.
-    public static short[] Listen(int seconds, string file) {
+    // Both sides, 16 bits at 48 kHz, from the default recording device.
+    public static short[] Listen(int seconds) {
         var format = new Format { Tag = 1, Channels = 2, Rate = 48000, BytesPerSecond = 192000, Align = 4, Bits = 16 };
         IntPtr input;
         int error = waveInOpen(out input, 0xFFFFFFFF, ref format, IntPtr.Zero, IntPtr.Zero, 0);
@@ -46,12 +48,6 @@ public static class Ear {
             waveInUnprepareHeader(input, header, size);
             var samples = new short[recorded / 2];
             Marshal.Copy(data, samples, 0, samples.Length);
-            using (var wav = new BinaryWriter(File.Create(file))) {
-                wav.Write(0x46464952); wav.Write(36 + recorded); wav.Write(0x45564157); wav.Write(0x20746D66); wav.Write(16);
-                wav.Write((short)1); wav.Write((short)2); wav.Write(48000); wav.Write(192000); wav.Write((short)4); wav.Write((short)16);
-                wav.Write(0x61746164); wav.Write(recorded);
-                foreach (short sample in samples) wav.Write(sample);
-            }
             return samples;
         } finally {
             waveInClose(input);
@@ -60,15 +56,155 @@ public static class Ear {
         }
     }
 
-    // Level in dBFS of every 10 ms.
-    public static double[] Levels(short[] samples) {
-        var levels = new double[samples.Length / 960];
-        for (int block = 0; block < levels.Length; block++) {
-            double sum = 0;
-            for (int at = 0; at < 960; at++) { double sample = samples[block * 960 + at] / 32768.0; sum += sample * sample; }
-            levels[block] = 10 * Math.Log10(sum / 960 + 1e-12);
+    public static void Save(string file, short[] samples) {
+        int length = samples.Length * 2;
+        using (var wav = new BinaryWriter(File.Create(file))) {
+            wav.Write(0x46464952); wav.Write(36 + length); wav.Write(0x45564157); wav.Write(0x20746D66); wav.Write(16);
+            wav.Write((short)1); wav.Write((short)2); wav.Write(48000); wav.Write(192000); wav.Write((short)4); wav.Write((short)16);
+            wav.Write(0x61746164); wav.Write(length);
+            foreach (short sample in samples) wav.Write(sample);
         }
-        return levels;
+    }
+
+    // Another player's song: two tones a side, no fades.
+    public static short[] Tones(int seconds) {
+        var samples = new short[seconds * 96000];
+        for (int at = 0; at < seconds * 48000; at++) {
+            double turn = 2 * Math.PI * at / 48000;
+            samples[at * 2] = (short)Math.Round(0.15 * 32767 * (Math.Sin(turn * 220) + 0.5 * Math.Sin(turn * 329.63)));
+            samples[at * 2 + 1] = (short)Math.Round(0.15 * 32767 * (Math.Sin(turn * 261.63) + 0.5 * Math.Sin(turn * 392)));
+        }
+        return samples;
+    }
+
+    // A run of 48 frames or more within 3 steps of zero on both sides, after the first sound. "in the music" when 5 ms before and
+    // after it are louder than -50 dBFS: the end of a song fades to nothing by itself. "goes on" when the wave steps no further
+    // across it than it does beside it: then silence was put in and nothing was lost.
+    public static string[] Holes(short[] samples) {
+        var found = new List<string>();
+        int frames = samples.Length / 2, at = 0;
+        while (at < frames && IsQuiet(samples, at)) at++;
+        int first = at;
+        while (at < frames) {
+            if (!IsQuiet(samples, at)) { at++; continue; }
+            int from = at;
+            while (at < frames && IsQuiet(samples, at)) at++;
+            if (at - from < 48 || at == frames) continue;
+            bool isInMusic = from - 240 >= first && at + 240 <= frames && Loudness(samples, from - 240) > 104 && Loudness(samples, at) > 104;
+            int across = 0, beside = 0;
+            for (int side = 0; side < 2; side++) {
+                across = Math.Max(across, Math.Abs(samples[at * 2 + side] - samples[(from - 1) * 2 + side]));
+                for (int i = Math.Max(first, from - 240) + 1; i < from; i++) beside = Math.Max(beside, Math.Abs(samples[i * 2 + side] - samples[i * 2 - 2 + side]));
+                for (int i = at + 1; i < Math.Min(frames, at + 240); i++) beside = Math.Max(beside, Math.Abs(samples[i * 2 + side] - samples[i * 2 - 2 + side]));
+            }
+            found.Add(String.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} at {1:F1} ms, {2} frames, the wave {3} (step {4}, beside it {5})",
+                isInMusic ? "in the music" : "in a quiet place", from / 48.0, at - from, across <= 2 * beside + 6 ? "goes on" : "jumps", across, beside));
+        }
+        return found.ToArray();
+    }
+    static bool IsQuiet(short[] samples, int frame) { return Math.Abs((int)samples[frame * 2]) <= 3 && Math.Abs((int)samples[frame * 2 + 1]) <= 3; }
+    static double Loudness(short[] samples, int frame) {
+        double sum = 0;
+        for (int i = frame * 2; i < frame * 2 + 480; i++) sum += (double)samples[i] * samples[i];
+        return Math.Sqrt(sum / 480);
+    }
+    public static double Level(short[] samples) {
+        double sum = 0;
+        foreach (short sample in samples) sum += (double)sample * sample;
+        return 20 * Math.Log10(Math.Sqrt(sum / Math.Max(1, samples.Length)) / 32768 + 1e-6);
+    }
+
+    // Windows' own loopback of the default output, by WASAPI.
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceEnumerator { }
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator {
+        [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+    }
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice {
+        [PreserveSig] int Activate(ref Guid id, int context, IntPtr about, [MarshalAs(UnmanagedType.IUnknown)] out object made);
+    }
+    [ComImport, Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioClient {
+        [PreserveSig] int Initialize(int mode, uint flags, long duration, long period, ref Format format, IntPtr session);
+        [PreserveSig] int GetBufferSize(out uint frames);
+        [PreserveSig] int GetStreamLatency(out long latency);
+        [PreserveSig] int GetCurrentPadding(out uint frames);
+        [PreserveSig] int IsFormatSupported(int mode, ref Format format, out IntPtr closest);
+        [PreserveSig] int GetMixFormat(out IntPtr format);
+        [PreserveSig] int GetDevicePeriod(out long usual, out long least);
+        [PreserveSig] int Start();
+        [PreserveSig] int Stop();
+        [PreserveSig] int Reset();
+        [PreserveSig] int SetEventHandle(IntPtr handle);
+        [PreserveSig] int GetService(ref Guid id, [MarshalAs(UnmanagedType.IUnknown)] out object service);
+    }
+    [ComImport, Guid("C8ADBD64-E71E-48A0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioCaptureClient {
+        [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out ulong position, out ulong clock);
+        [PreserveSig] int ReleaseBuffer(uint frames);
+        [PreserveSig] int GetNextPacketSize(out uint frames);
+    }
+
+    static Thread loopback;
+    static volatile bool isStopping;
+    static List<short> looped;
+    static int loopedBreaks;
+    static string loopedError;
+
+    public static void StartLoopback() {
+        isStopping = false; looped = new List<short>(); loopedBreaks = 0; loopedError = "";
+        loopback = new Thread(Loop) { IsBackground = true };
+        loopback.Start();
+    }
+    public static short[] StopLoopback(out int breaks, out string error) {
+        isStopping = true;
+        bool isDone = loopback.Join(5000);
+        breaks = loopedBreaks;
+        error = isDone ? loopedError : "the loopback did not stop";
+        return isDone ? looped.ToArray() : new short[0];
+    }
+    static void Must(int result) { if (result < 0) Marshal.ThrowExceptionForHR(result); }
+    static void Loop() {
+        string step = "MMDeviceEnumerator";
+        IAudioClient client = null;
+        try {
+            var devices = (IMMDeviceEnumerator)new DeviceEnumerator();
+            IMMDevice device; object made;
+            step = "GetDefaultAudioEndpoint"; Must(devices.GetDefaultAudioEndpoint(0, 0, out device));
+            var id = typeof(IAudioClient).GUID;
+            step = "Activate"; Must(device.Activate(ref id, 23, IntPtr.Zero, out made));
+            client = (IAudioClient)made;
+            var format = new Format { Tag = 1, Channels = 2, Rate = 48000, BytesPerSecond = 192000, Align = 4, Bits = 16 };
+            step = "Initialize"; Must(client.Initialize(0, 0x00020000u | 0x80000000u | 0x08000000u, 2000000, 0, ref format, IntPtr.Zero));
+            id = typeof(IAudioCaptureClient).GUID;
+            step = "GetService"; Must(client.GetService(ref id, out made));
+            var capture = (IAudioCaptureClient)made;
+            step = "Start"; Must(client.Start());
+            bool isFirst = true;
+            while (!isStopping) {
+                uint next;
+                step = "GetNextPacketSize"; Must(capture.GetNextPacketSize(out next));
+                while (next > 0) {
+                    IntPtr data; uint frames, flags; ulong position, clock;
+                    step = "GetBuffer"; Must(capture.GetBuffer(out data, out frames, out flags, out position, out clock));
+                    var packet = new short[frames * 2];
+                    if ((flags & 2) == 0) Marshal.Copy(data, packet, 0, packet.Length);
+                    looped.AddRange(packet);
+                    if ((flags & 1) != 0 && !isFirst) loopedBreaks++;
+                    isFirst = false;
+                    step = "ReleaseBuffer"; Must(capture.ReleaseBuffer(frames));
+                    step = "GetNextPacketSize"; Must(capture.GetNextPacketSize(out next));
+                }
+                Thread.Sleep(5);
+            }
+            step = "Stop"; Must(client.Stop());
+        } catch (Exception e) {
+            loopedError = step + " says 0x" + e.HResult.ToString("X8");
+        } finally {
+            if (client != null) Marshal.ReleaseComObject(client);
+        }
     }
 
     // The strongest semitone between 110 and 988 Hz in every quarter of a second, as a MIDI number.
@@ -143,22 +279,52 @@ function Quit-App($app) {
     [void][Ear]::PostMessage($app.MainWindowHandle, 0x0111, [IntPtr]0xB04, [IntPtr]::Zero)
     if ($app.WaitForExit(10000)) { Check "the app ends with exit code $($app.ExitCode)" ($app.ExitCode -eq 0) } else { Check 'the app ends when it is told to' $false; $app.Kill() }
 }
-# What the other end of the cable hears. The tone never falls silent before its last second.
-function Hear([string] $name, [int] $seconds) {
-    try { $samples = [Ear]::Listen($seconds, "$Out\$name.wav") } catch { Check "${name}: recorded ($($_.Exception.Message))" $false; return }
-    if ($samples.Length -lt $seconds * 90000) { Check "${name}: recorded ($($samples.Length) samples only)" $false; return }
-    # The recorder itself takes up to 30 ms to begin.
-    $levels = @([Ear]::Levels($samples) | Select-Object -Skip 5)
-    $quiet = @($levels | Where-Object { $_ -lt -60 }).Count
-    $sorted = @($levels | Sort-Object)
-    $median = [math]::Round($sorted[[int]($sorted.Count / 2)], 1)
-    $lowest = [math]::Round($sorted[0], 1)
+# What the other end of the cable hears, and Windows' own loopback beside it.
+function Hear([string] $name, [int] $seconds, [switch] $isOther) {
+    [Ear]::StartLoopback()
+    $samples = $null
+    $trouble = ''
+    try { $samples = [Ear]::Listen($seconds) } catch { $trouble = $_.Exception.Message }
+    $breaks = 0
+    $fault = ''
+    $loop = [Ear]::StopLoopback([ref]$breaks, [ref]$fault)
+    if (-not $trouble -and $samples.Length -lt $seconds * 90000) { $trouble = "$($samples.Length) samples only" }
+    if ($trouble) {
+        if ($isOther) { Say "--      ${name}, cable: not recorded ($trouble)" } else { Check "${name}: recorded ($trouble)" $false }
+    } else { [Ear]::Save("$Out\$name.wav", $samples) }
+    if ($fault) { Say "--      ${name}, loopback: $fault" } else { [Ear]::Save("$Out\$name-loopback.wav", $loop) }
+    $ends = [ordered]@{}
+    if (-not $trouble) { $ends['cable'] = $samples }
+    if (-not $fault) { $ends['loopback'] = $loop }
+    foreach ($end in $ends.Keys) {
+        $heard = $ends[$end]
+        $holes = @([Ear]::Holes($heard))
+        $holes | Select-Object -First 40 | ForEach-Object { Say "hole    ${name}, ${end}: $_" }
+        $inMusic = @($holes | Where-Object { $_ -like 'in the music*' }).Count
+        $long = $heard.Length / 96000
+        $rate = ($inMusic * 60 / [math]::Max(1, $long)).ToString('F1', [Globalization.CultureInfo]::InvariantCulture)
+        $line = "${name}, ${end}: $inMusic holes in the music ($rate a minute), $($holes.Count - $inMusic) in quiet places, $([math]::Round($long, 1)) s, level $([math]::Round([Ear]::Level($heard), 1)) dBFS"
+        if ($end -eq 'loopback') { $line += ", $breaks breaks told by Windows" }
+        if ($end -eq 'cable' -and -not $isOther) { Check $line ($inMusic -eq 0) } else { Say "--      $line" }
+    }
+    if ($isOther -or $trouble) { return }
     # The notes of make-tone's four chords.
     $chords = 48, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69
     $notes = [Ear]::Notes($samples)
     $right = @($notes | Where-Object { $chords -contains $_ }).Count
-    Check "${name}: $seconds s recorded at the cable's other end: median $median dBFS, quietest 10 ms $lowest dBFS, $quiet of $($levels.Count) blocks below -60 dBFS" ($quiet -eq 0)
     Check "${name}: $right of $($notes.Count) quarter seconds have a note of the tone as their strongest" ($right -ge 0.9 * $notes.Count)
+}
+# The same minute from a player that is not ours.
+function Other([string] $name) {
+    $file = "$env:TEMP\tones.wav"
+    if (-not (Test-Path $file)) { [Ear]::Save($file, [Ear]::Tones(80)) }
+    $player = New-Object System.Media.SoundPlayer $file
+    $player.Load()
+    $player.Play()
+    Start-Sleep -Seconds 2
+    Hear $name 60 -isOther
+    $player.Stop()
+    $player.Dispose()
 }
 
 Say "sound services: $((Get-Service Audiosrv, AudioEndpointBuilder | ForEach-Object { "$($_.Name) $($_.Status)" }) -join ', ')"
@@ -167,15 +333,20 @@ Check "a sound card is there: $($card.FriendlyName), $($card.Status)" ($card -an
 if ($script:failed) { exit 1 }
 Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | ForEach-Object { Say "endpoint: $($_.FriendlyName), $($_.Status)" }
 
+Other 'other-before'
+
 # 1. As installed: play, pause, seek, next, the end of a song.
+# The tone is 20 s long and is heard for 60.
+$data = (New-Item -ItemType Directory -Force "$env:TEMP\boomboom-plays").FullName
+[IO.File]::WriteAllText("$data\settings.json", (@{ 'player.repeatMode' = 'all' } | ConvertTo-Json -Compress))
 $app = Start-App 'plays'
 Check 'the tone plays through a device' (Until { $n = Now; $n.phase -eq 'Playing' -and $n.position -ge 1 -and $n.output -like 'device *' } 30)
 Say "the app's output: $((Now).output)"
 Lines '*audio output*' | Select-Object -First 4 | ForEach-Object { Say $_ }
 $a = Now
-Hear 'as-installed' 8
+Hear 'as-installed' 60
 $b = Now
-Check "the position moves: $($a.position) to $($b.position) s, $($b.sounding - $a.sounding) frames given to the device" ($b.position -ge $a.position + 7 -and $b.sounding -gt $a.sounding + 300000)
+Check "it goes on: at $($b.position) s, $($b.sounding - $a.sounding) frames given to the device" ($b.position -ge 0 -and $b.sounding -gt $a.sounding + 2700000)
 $manager = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
 $session = @((Wait-For ($manager::RequestAsync()) $manager).GetSessions())[0]
 if ($session) {
@@ -204,13 +375,14 @@ $app = Start-App 'everything-on'
 Check 'everything on: plays through a device' (Until { $n = Now; $n.phase -eq 'Playing' -and $n.position -ge 1 -and $n.output -like 'device *' } 30)
 $a = Now
 $clock = [Diagnostics.Stopwatch]::StartNew()
-Hear 'everything-on' 8
+Hear 'everything-on' 60
 Start-Sleep -Milliseconds ([math]::Max(0, 123000 - $clock.ElapsedMilliseconds))
 $b = Now
 $seconds = [math]::Round($clock.Elapsed.TotalSeconds)
 $sounded = [math]::Round(($b.sounding - $a.sounding) / 48000, 1)
 Check "everything on: $seconds s, $sounded s of music given to the device, underruns $($b.underruns), $($b.output)" ($b.phase -eq 'Playing' -and $b.underruns -eq 0 -and $sounded -ge 115 -and $b.output -like 'device *')
 Quit-App $app
+Other 'other-after'
 
 # 3. The card is taken away while it plays, and comes back, by way of Windows' sound service.
 # The card alone cannot be taken from a playing app here: Windows wants a restart first (Disable-PnpDevice and pnputil).
