@@ -248,10 +248,12 @@ Step 'C install and start' {
 }
 
 Step 'C at rest' {
-    $app = Start-App "--data `"$work\real`""
+    $trace = "$Out\rest.txt"
+    $app = Start-App "--data `"$work\real`" --trace `"$trace`""
     [void](Find-Shelf $app)
-    # Past the look for a newer version, ten seconds after the start.
-    while ($app.Clock.Elapsed.TotalSeconds -lt 14) { Start-Sleep -Milliseconds 500 }
+    # The hidden page keeps its frames for 45 seconds after its last work; the look for a newer version is over by then too.
+    $rests = Until { [string](Lines $trace '* play: *' | Select-Object -Last 1) -like '*frames=no*' } 90
+    Say $rests "C the hidden page rests after $([int]$app.Clock.Elapsed.TotalSeconds) s"
     foreach ($state in 'open', 'minimised', 'hidden') {
         if ($state -eq 'minimised') { [void][Desk]::ShowWindow($app.Window, 6) }
         if ($state -eq 'hidden') {
@@ -269,7 +271,8 @@ Step 'C at rest' {
     Stop-App $app -byCommand
 }
 
-# The tone plays twice (28 s): measured with the window open, then hidden behind its icon. --play-file starts no hidden page.
+# The tone plays twice (28 s): measured with the window open, then hidden behind its icon. --play-file starts no hidden page,
+# so Home would turn its ring for ever.
 foreach ($sound in 'as installed', 'everything on') {
     Step "C playing, sound $sound" {
         $data = (New-Item -ItemType Directory -Force "$work\tone-$($sound -replace ' ', '-')").FullName
@@ -279,7 +282,7 @@ foreach ($sound in 'as installed', 'everything on') {
             [IO.File]::WriteAllText("$data\settings.json", ([ordered]@{ 'sound.settingsVersion' = 2; 'sound.separation' = $true; 'sound.settings' = $chosen } | ConvertTo-Json -Compress))
         }
         $trace = "$Out\tone-$($sound -replace ' ', '-').txt"
-        $app = Start-App "--play-file `"$Tone`" --silent --data `"$data`" --trace `"$trace`""
+        $app = Start-App "--play-file `"$Tone`" --page downloads --silent --data `"$data`" --trace `"$trace`""
         if (-not (Until { [bool]((Lines $trace '* play: *' | Select-Object -Last 1) -match 'phase=Playing position=0*[1-9]') } 30)) { throw 'the tone does not play' }
         foreach ($state in 'open', 'hidden') {
             if ($state -eq 'hidden') {
@@ -358,8 +361,8 @@ function Shown-Rows($list) {
     foreach ($row in $found) {
         if ($row.Cached.AutomationId -ne 'row.song') { continue }
         $at = $row.Cached.BoundingRectangle
-        $middle = $at.Top + $at.Height / 2
-        if ($at.IsEmpty -or $middle -lt $box.Top -or $middle -gt $box.Bottom) { continue }
+        # Whole rows only: of one that is cut off, the title may be the part that is away.
+        if ($at.IsEmpty -or $at.Height -lt 47 -or $at.Top -lt $box.Top -or $at.Bottom -gt $box.Bottom) { continue }
         $rows++
         $name = $row.Cached.Name
         if ($name -match ' (\d+), ') { $numbers += [int]$Matches[1] }
@@ -533,10 +536,10 @@ Step 'B scale' {
     $first = [Desk]::Steps()
     try {
         $got = 0
-        foreach ($want in 200, 150) { if (Set-Scale $want) { $got = $want; break } }
+        foreach ($want in 200, 175, 150) { if (Set-Scale $want) { $got = $want; break } }
         $report.scale.percent = $got
         if ($got) {
-            Say ($got -eq 200) "B the screen is at $got % ($(Screen-Size)); covers are sized by the scale the trace shows"
+            Say ($got -ge 175) "B the screen is at $got % ($(Screen-Size)), the most that Windows offers there up to 200; covers are sized by the scale the trace shows"
             $told = Until { [bool](Lines $trace "* screen scale: $(($got / 100).ToString([Globalization.CultureInfo]::InvariantCulture))") } 10
             $open.Process.Refresh()
             $answers = -not $open.Process.HasExited -and $open.Process.Responding

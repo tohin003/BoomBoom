@@ -496,7 +496,7 @@ Step 'playlist, deleted' {
     Press 'playlist.Delete'
     Confirm 'Delete'
     $gone = Gone $long 10
-    Seen ($gone -and [bool](Find 'Page.playlists' $null 8)) "gone from the sidebar: $gone; back on the playlists page: $([bool](Find 'Page.playlists' $null 1))"
+    Seen ($gone -and (Gone 'Page.playlist' 8)) "gone from the sidebar: $gone; its page is gone: $(-not (Find 'Page.playlist' $null 0))"
 }
 
 function Downloaded {
@@ -808,11 +808,12 @@ function Real-Page([string] $page, [scriptblock] $open) {
     $tiles = @($things | Where-Object { $_.Current.AutomationId -eq 'mood.tile' }).Count
     $rows = $things.Count - $cards - $tiles
     $named = @($things | Where-Object { $_.Current.Name.Length -gt 0 }).Count
+    # An album's rows have numbers in place of covers.
     Front
     $window = $AE::FromHandle($script:app.MainWindowHandle).Current.BoundingRectangle
     $seen = @($things | Where-Object { $_.Current.AutomationId -match '^(card|row)\.' -and -not $_.Current.IsOffscreen -and $window.Contains($_.Current.BoundingRectangle) } | Select-Object -First 8)
     $covers = @($seen | Where-Object { Has-Cover $_ }).Count
-    Seen ($new.Count -eq 0 -and $named -eq $things.Count -and ($seen.Count -eq 0 -or $covers -gt 0)) `
+    Seen ($new.Count -eq 0 -and $named -eq $things.Count -and ($seen.Count -eq 0 -or $covers -gt 0 -or $page -eq 'album')) `
         "rows after $seconds s; $cards cards, $rows rows, $tiles tiles; $named of $($things.Count) have a title; covers drawn in $covers of $($seen.Count) looked at; $($new.Count) faults"
 }
 
@@ -869,10 +870,8 @@ Step 'the sign-in window' {
     if (-not $script:sheet) { throw 'no window named Sign in' }
     $script:at = ''
     [void](Until {
-        $document = @(Kind $Types::Document $script:sheet)[0]
-        $address = $null
-        # A cast that fails would print the whole address.
-        if ($document -and [uri]::TryCreate((Said $document), [UriKind]::Absolute, [ref] $address)) { $script:at = $address.Host }
+        $line = @(Get-Content "$Out\trace.txt" | Where-Object { $_ -match 'sign-in page: \S+ shown' })[-1]
+        if ($line -match 'sign-in page: (\S+) shown') { $script:at = $Matches[1] }
         $script:at
     } 30)
     $failed = Find 'SignIn.Failed' $script:sheet 0

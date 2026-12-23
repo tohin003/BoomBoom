@@ -64,7 +64,12 @@ internal sealed class SignInWindow : Window
             web.Settings.IsPasswordAutosaveEnabled = false;
             web.Settings.IsStatusBarEnabled = false;
             web.NavigationStarting += (_, load) => Starting(web, load);
-            web.NavigationCompleted += (_, _) => progress.Visibility = Visibility.Collapsed;
+            web.NavigationCompleted += (_, done) =>
+            {
+                progress.Visibility = Visibility.Collapsed;
+                // The host alone: the rest of the address belongs to the listener.
+                if (Uri.TryCreate(web.Source, UriKind.Absolute, out var page)) Trace.Write($"sign-in page: {page.Host} {(done.IsSuccess ? "shown" : "failed")}");
+            };
             web.LaunchingExternalUriScheme += (_, request) => request.Cancel = true;
             web.DownloadStarting += (_, request) => request.Cancel = true;
             web.NewWindowRequested += (sender, request) =>
