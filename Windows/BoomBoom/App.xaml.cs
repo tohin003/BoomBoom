@@ -103,6 +103,7 @@ public partial class App : Application, ISystemShell
             delayOverride: options.IsSlow ? (_, _) => TimeSpan.FromHours(1) : null);
         var services = AppServices.Preview(api, options.IsSignedOut ? null : PreviewMusicApi.Account);
         if (!options.IsEmpty) PreviewListening.Seed(services, api.Catalog);
+        SoundPreview.Start(services.Equalizer);
         return services;
     }
 

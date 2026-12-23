@@ -4,6 +4,7 @@
 # pages.json is a list of { name, page | click, ids }:
 #   page   starts the app anew with --page <page>
 #   click  presses the element with this AutomationId in the app that is already open
+#   scroll scrolls the list with this AutomationId to its end
 #   ids    the AutomationIds which must then be on the page
 #   measure  true: its processor time and memory go into the report
 param(
@@ -162,6 +163,7 @@ if (Test-Path $exe) {
             Step "$($page.name), $theme" {
                 if ($page.page -or -not $script:app -or $script:app.HasExited) { Start-App $theme $page }
                 if ($page.click) { Press $page.click }
+                if ($page.scroll) { (Find $page.scroll).GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern).SetScrollPercent(-1, 100) }
                 $missing = @($page.ids | Where-Object { -not (Find $_) })
                 $picture = "$($page.name)-$theme.png"
                 $colours = Photograph (Join-Path $Out $picture)

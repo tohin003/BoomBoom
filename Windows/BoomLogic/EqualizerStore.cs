@@ -185,6 +185,8 @@ public sealed class EqualizerStore
     public bool IsTransparent => Settings.IsTransparent(math);
     public string PointsAsText => EqualizerText.Write(Settings.Preamp, Settings.Points);
     public double[] Response(double[] frequencies) => Settings.Response(math, frequencies);
+    /// <summary>The curve of other settings than the ones in use: the graph shows a sound that is off, and one point's own part.</summary>
+    public double[] Response(SoundSettings settings, double[] frequencies) => settings.Response(math, frequencies);
     public bool IsFavorite(string presetId) => State.Value.IsFavorite(presetId);
 
     /// <summary>What the engine is to play now: while comparing, the song as it was made.</summary>

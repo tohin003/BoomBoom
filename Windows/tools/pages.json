@@ -56,5 +56,9 @@
   { "name": "playlist", "page": "playlist:LM", "ids": ["Page.playlist", "playlist.Title", "playlist.Play", "playlist.List", "row.song"] },
   { "name": "playlist-small", "page": "playlist:LM --size 900x600", "ids": ["Page.playlist", "playlist.Title"] },
   { "name": "playlist-10000", "page": "playlist:PLbb_tenthousand", "ids": ["Page.playlist", "playlist.Title", "playlist.Edit", "playlist.List", "row.song"] },
-  { "name": "playlist-10000-small", "page": "playlist:PLbb_tenthousand --size 900x600", "ids": ["Page.playlist", "playlist.Title"] }
+  { "name": "playlist-10000-small", "page": "playlist:PLbb_tenthousand --size 900x600", "ids": ["Page.playlist", "playlist.Title"] },
+  { "name": "equalizer", "page": "equalizer", "measure": true, "ids": ["Page.equalizer", "sound.master", "sound.presets", "sound.graph", "sound.band.0"] },
+  { "name": "equalizer-points", "click": "chip.1", "ids": ["sound.point.add", "sound.point.1"] },
+  { "name": "equalizer-meters", "page": "equalizer", "scroll": "sound.List", "ids": ["sound.separation", "sound.loudness", "sound.output"] },
+  { "name": "equalizer-small", "page": "equalizer --size 900x600", "ids": ["sound.graph", "sound.band.9"] }
 ]

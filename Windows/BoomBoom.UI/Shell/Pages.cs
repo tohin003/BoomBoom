@@ -19,7 +19,7 @@ public static class Pages
         Route.Artist artist => new ArtistPageView(context, artist),
         Route.Playlist playlist => new PlaylistPageView(context, playlist),
         Route.Browse browse => new ShelvesPage(context, route, new BrowseSource.Endpoint(browse.Endpoint)),
-        Route.Equalizer => new PageToCome(context, route),
+        Route.Equalizer => new EqualizerPage(context),
         Route.Settings => new PageToCome(context, route),
         _ => throw new ArgumentOutOfRangeException(nameof(route)),
     };

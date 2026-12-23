@@ -174,6 +174,8 @@ public sealed partial class ShellWindow : Window
         root.PreviewKeyDown += (_, key) =>
         {
             if (!Held(VirtualKey.Control) || Held(VirtualKey.Menu) || IsTyping()) return;
+            // There Ctrl with an arrow goes to the next dot of the equaliser.
+            if (FocusManager.GetFocusedElement(root.XamlRoot) is SoundDotView) return;
             if (Held(VirtualKey.Shift))
             {
                 if (key.Key != VirtualKey.S) return;
