@@ -16,8 +16,8 @@ struct SharedTop: Codable, Equatable, Sendable {
     var device = Self.newDevice()
     /// The version of this device's record it last tried to write.
     var tried = 0
-    /// The browser profile the list belongs to. Nil before the first look, and once that account was signed out: what
-    /// is remembered then counts until another account has been read.
+    /// The browser profile the list was first read in. Nil before the first look, and in a file of an earlier version whose
+    /// account was signed out: what is remembered then counts until an account has been read, and gives way to it.
     var account: String?
     var playlist: Playlist?
     /// Every playlist of ours in the account (two devices can each make one).
@@ -38,6 +38,9 @@ struct SharedTop: Codable, Equatable, Sendable {
     var lookedAt: Date?
     /// Why the last look failed: a `TopSharing.Problem`. A plain word, so that a new one never costs the rest.
     var problem: String?
+    /// The kept-out songs this device's record named when it was last read. They stay named: the other devices cut such
+    /// songs first, and one that nobody names any more would come back with them.
+    var named: [String]?
 
     static let maxTries = 3
 
@@ -58,8 +61,6 @@ public final class TopSharing {
     public enum Status: Sendable, Equatable {
         case off
         case signedOut
-        /// The list belongs to another of the listener's signed-in accounts.
-        case otherAccount
         /// Not looked yet.
         case waiting
         case shared(devices: Int, checked: Date)
@@ -84,6 +85,8 @@ public final class TopSharing {
     private struct Visit {
         var account: String
         var revision: Int
+        /// The part of the listening that belongs to it.
+        var part: String
     }
 
     /// Our playlist as it stands in the account.
@@ -124,7 +127,6 @@ public final class TopSharing {
     public var status: Status {
         guard listening.sharesTop else { return .off }
         guard session.isSignedIn else { return .signedOut }
-        guard accountToRead != nil else { return .otherAccount }
         let shared = listening.shared
         if let problem = shared.problem { return .failed(Problem(rawValue: problem) ?? .unreachable) }
         guard let checked = shared.lookedAt else { return .waiting }
@@ -140,8 +142,14 @@ public final class TopSharing {
         didStart = true
         let session = session, listening = listening
         Task { [weak self] in
-            for await _ in Observations({ (session.revision, session.isSignedIn, listening.sharesTop) }) {
+            var seen: (Int, Bool, Bool, String)?
+            for await state in Observations({
+                (session.revision, session.isSignedIn, listening.sharesTop, listening.collectionID)
+            }) {
                 guard let self else { return }
+                // Also told when all four stayed the same: every look writes into the file the last one comes from.
+                if let seen, seen == state { continue }
+                seen = state
                 // Not awaited: a look that runs notices the change itself and starts over.
                 Task { await self.look() }
             }
@@ -168,48 +176,52 @@ public final class TopSharing {
         Task { await look() }
     }
 
+    /// On an account's first day its list starts from its history. Only once it is known that no other device has a list for
+    /// it: the made-up plays would count on all of them.
+    public func startFromHistory() async {
+        guard session.account != nil, listening.listens.isEmpty, listening.top.isEmpty else { return }
+        switch status {
+        case .signedOut, .waiting, .failed(.unreachable): return
+        case .off, .shared, .failed(.notKept), .failed(.newerApp): break
+        }
+        let part = listening.collectionID
+        guard let history = try? await api.history(), listening.collectionID == part else { return }
+        listening.seed(history.shelves.flatMap(\.items).compactMap { item in
+            if case .song(let song) = item { song } else { nil }
+        })
+        // A look changes the status, which starts this again: without a song from the history that would never end.
+        guard !listening.listens.isEmpty else { return }
+        await look()
+    }
+
     // MARK: One look
 
     /// Reads the other devices' records from the account and writes what differs.
     public func look() async {
-        // Before the early return: a sign-out while a look hangs must not be missed.
-        forgetGoneAccount()
         guard !isLooking else { return }
         isLooking = true
         defer { isLooking = false }
-        var revision: Int
+        var began: (revision: Int, part: String)
         repeat {
-            revision = session.revision
-            await lookOnce(revision)
-        } while revision != session.revision
+            began = (session.revision, listening.collectionID)
+            await lookOnce()
+        } while began != (session.revision, listening.collectionID)
     }
 
-    /// The active account, unless the list belongs to another one that is still signed in.
-    private var accountToRead: String? {
-        guard session.isSignedIn, let active = session.accounts.first(where: \.isActive)?.id else { return nil }
-        if let first = listening.shared.account, first != active, session.accounts.contains(where: { $0.id == first }) {
-            return nil
-        }
-        return active
-    }
-
-    /// A profile is used again for the next account that signs in: its name alone does not say whose list it was.
-    private func forgetGoneAccount() {
-        if let first = listening.shared.account, !session.accounts.contains(where: { $0.id == first }) {
-            listening.updateShared { $0.account = nil }
-        }
-    }
-
-    private func lookOnce(_ revision: Int) async {
-        forgetGoneAccount()
-        guard listening.sharesTop, let account = accountToRead else { return }
-        let visit = Visit(account: account, revision: revision)
+    private func lookOnce() async {
+        guard listening.sharesTop, session.isSignedIn else { return }
         lastTry = now()
+        let revision = session.revision
+        // Only a known account may be written to: what is counted here may belong to a part that this device has already.
+        if session.account == nil { await session.refreshAccount() }
+        guard session.revision == revision, let account = session.accounts.first(where: \.isActive)?.id else { return }
+        let visit = Visit(account: account, revision: revision, part: listening.collectionID)
         do {
+            guard session.account != nil else { throw Stop.problem(.unreachable) }
             let reading = try await read(visit)
             listening.hasNewsForAccount = false
             let written = try await write(reading, visit)
-            listening.updateShared {
+            update(visit) {
                 $0.others = reading.others
                 $0.songs = reading.songs
                 $0.lookedAt = now()
@@ -226,8 +238,8 @@ public final class TopSharing {
             listening.hasNewsForAccount = true
             switch error {
             case Stop.changed, is CancellationError: break
-            case Stop.problem(let problem): listening.updateShared { $0.problem = problem.rawValue }
-            default: listening.updateShared { $0.problem = Problem.unreachable.rawValue }
+            case Stop.problem(let problem): update(visit) { $0.problem = problem.rawValue }
+            default: update(visit) { $0.problem = Problem.unreachable.rawValue }
             }
         }
     }
@@ -235,7 +247,12 @@ public final class TopSharing {
     /// Before every request and after every answer: still the same account, and still wanted.
     private func check(_ visit: Visit) throws {
         try Task.checkCancellation()
-        guard listening.sharesTop, session.isSignedIn, session.revision == visit.revision else { throw Stop.changed }
+        guard listening.sharesTop, session.isSignedIn, session.revision == visit.revision, listening.collectionID == visit.part
+        else { throw Stop.changed }
+    }
+
+    private func update(_ visit: Visit, _ change: (inout SharedTop) -> Void) {
+        listening.updateShared(of: visit.part, change)
     }
 
     private func ask<Answer: Sendable>(_ visit: Visit, _ request: () async throws -> Answer) async throws -> Answer {
@@ -259,9 +276,9 @@ public final class TopSharing {
     /// Reads everything the look needs, and remembers what the next look needs of it.
     private func read(_ visit: Visit) async throws -> Reading {
         var next = listening.shared
-        let isNewAccount = next.account != visit.account
+        let isNewAccount = next.account == nil
         if isNewAccount {
-            // The first look, or the first account is gone: its records give way to this one's, all at once below.
+            // The first look: records of an account that is gone give way to this one's, all at once below.
             next = SharedTop(device: next.device, tried: next.tried, account: visit.account)
         }
         let listed = try await api.ownPlaylists { try self.check(visit) }
@@ -302,7 +319,8 @@ public final class TopSharing {
         }
 
         let found = SharedTopText.newest(pages.flatMap { SharedTopText.read($0.page.description) })
-        next.take(found, inPlaylist: kept?.records, holdsOwn: !listening.ownRecord(version: 0, others: found.filter { $0.device != next.device }).isEmpty, now: now())
+        next.take(found, inPlaylist: kept?.records, holdsOwn: listening.hasRecord(beside: found.filter { $0.device != next.device }), now: now())
+        if let copy = kept?.records.first(where: { $0.device == next.device }) { next.named = copy.out }
         let stop = next.settle(on: kept?.id, isReadable: isReadable)
         next.ours = Set(pages.map(\.id) + [next.playlist?.id].compactMap { $0 })
 
@@ -330,7 +348,7 @@ public final class TopSharing {
         try check(visit)
         let reading = Reading(kept: kept, others: next.others, songs: next.songs)
         let isPaused = next.pausedUntil.map { $0 > now() } ?? false
-        listening.updateShared { shared in
+        update(visit) { shared in
             // Records of the account before must not be left beside the new account's name. With nothing to write, the
             // look ends here, and what it read counts.
             if !isNewAccount, stop == nil, !isPaused {
@@ -359,6 +377,7 @@ public final class TopSharing {
     private func write(_ reading: Reading, _ visit: Visit) async throws -> (playlist: String, records: [TopRecord])? {
         let shared = listening.shared
         let kept = reading.kept
+        let holdsOwn = listening.hasRecord(beside: reading.others)
         var own = listening.ownRecord(version: 0, others: reading.others)
         let copy = kept?.records.first { $0.device == shared.device }
         if let copy, copy.hasSameContent(as: own) {
@@ -366,17 +385,17 @@ public final class TopSharing {
         } else {
             own.version = max(Int(now().timeIntervalSince1970), shared.tried + 1, (copy?.version ?? 0) + 1)
         }
-        let records = (own.isEmpty && copy == nil ? [] : [own]) + reading.others
+        let records = (!holdsOwn && copy == nil ? [] : [own]) + reading.others
         guard !records.isEmpty else { return nil }
         let text = SharedTopText.write(records)
         let written = Dictionary(records.map { ($0.device, $0.version) }, uniquingKeysWith: { first, _ in first })
 
         guard let kept else {
-            listening.updateShared { $0.tried = max($0.tried, own.version) }
+            update(visit) { $0.tried = max($0.tried, own.version) }
             let id = PlaylistIndex.plain(try await ask(visit) {
                 try await self.api.createPlaylist(title: Self.title, description: text, privacy: .private, videoIds: [])
             })
-            listening.updateShared {
+            update(visit) {
                 $0.playlist = .init(id: id, wasSeen: false)
                 $0.ours.insert(id)
                 $0.wrote = written
@@ -385,11 +404,11 @@ public final class TopSharing {
         }
 
         if Set(kept.records.map(\.text)) != Set(records.map(\.text)) {
-            listening.updateShared { $0.tried = max($0.tried, own.version) }
+            update(visit) { $0.tried = max($0.tried, own.version) }
             try await ask(visit) {
                 try await self.api.editPlaylist(id: kept.id, title: nil, description: text, privacy: nil)
             }
-            listening.updateShared { $0.wrote = written }
+            update(visit) { $0.wrote = written }
         }
         return (kept.id, records)
     }
@@ -402,7 +421,7 @@ public final class TopSharing {
         // Suggested songs under a short playlist have no place in it. (Without any place given, all count as in it.)
         let placed = tracks.filter { $0.setVideoId != nil }
         let present = Set((placed.isEmpty ? tracks : placed).map(\.videoId))
-        listening.updateShared { shared in
+        update(visit) { shared in
             shared.adds = shared.adds.filter { wanted.contains($0.key) && !present.contains($0.key) }
         }
         try await add(wanted.filter { !present.contains($0) }, to: playlist, visit)
@@ -431,7 +450,7 @@ public final class TopSharing {
             // When it refuses everything, the fault may not be the songs': they get another chance.
             let strikes = sent.isEmpty && !isSingle ? 1 : SharedTop.maxTries
             if !(sent.isEmpty && refused.isEmpty) {
-                listening.updateShared { shared in
+                update(visit) { shared in
                     for id in sent { shared.adds[id, default: 0] += 1 }
                     for id in refused { shared.adds[id, default: 0] += strikes }
                 }
@@ -478,6 +497,11 @@ extension SharedTop {
         if let mine = found.first(where: { $0.device == device }), mine.version > tried { device = Self.newDevice() }
         let limit = holdsOwn ? SharedTopText.maxOthers : SharedTopText.maxOthers + 1
         others = Array(SharedTopText.newest(found.filter { $0.device != device } + others).prefix(limit))
+        // Texts of versions before 1.1 can be so full that there is no room for this device: the oldest record gives way.
+        while !others.isEmpty,
+              SharedTopText.write(others).utf8.count + (holdsOwn ? SharedTopText.newcomer : 0) > SharedTopText.maxLength {
+            others.removeLast()
+        }
     }
 
     /// Settles which playlist is written to. Without one of ours a new one may be made when this returns nil and

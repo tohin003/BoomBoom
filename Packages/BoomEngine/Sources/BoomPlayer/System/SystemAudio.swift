@@ -18,6 +18,12 @@ final class SystemAudio {
 
     private var observers: [NSObjectProtocol] = []
     private var isConfigured = false
+    #if os(macOS)
+    private var watched: AudioObjectID?
+    private lazy var sourceChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.onOutputChanged?(self?.output) }
+    }
+    #endif
 
     init() {
         #if os(iOS)
@@ -69,20 +75,43 @@ final class SystemAudio {
             mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.onOutputChanged?(self?.output) }
+            MainActor.assumeIsolated {
+                self?.watchSource()
+                self?.onOutputChanged?(self?.output)
+            }
         }
+        watchSource()
         #endif
     }
+
+    #if os(macOS)
+    /// On some Macs the loudspeakers and the headphone jack are one device, which then only says that its source changed.
+    private func watchSource() {
+        let device = Self.defaultOutputDevice
+        guard device != watched else { return }
+        var address = Self.dataSource
+        if let watched { AudioObjectRemovePropertyListenerBlock(watched, &address, .main, sourceChanged) }
+        if let device { AudioObjectAddPropertyListenerBlock(device, &address, .main, sourceChanged) }
+        watched = device
+    }
+    #endif
 
     /// The device the sound is going to. Nil where the system does not say.
     var output: SoundOutput? {
         #if os(iOS)
-        return AVAudioSession.sharedInstance().currentRoute.outputs.first.map { SoundOutput(id: $0.uid, name: $0.portName) }
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        return outputs.first.map {
+            SoundOutput(id: $0.uid, name: $0.portName, isOwnSpeakers: outputs.count == 1 && $0.portType == .builtInSpeaker)
+        }
         #elseif os(macOS)
         guard let device = Self.defaultOutputDevice, let id = Self.text(kAudioDevicePropertyDeviceUID, of: device),
               let name = Self.text(kAudioObjectPropertyName, of: device)
         else { return nil }
-        return SoundOutput(id: id, name: name)
+        return SoundOutput(
+            id: id, name: name,
+            isOwnSpeakers: Self.isOwnSpeakers(
+                transport: Self.property(kAudioDevicePropertyTransportType, of: device, as: UInt32(0)),
+                source: Self.property(Self.dataSource, of: device, as: UInt32(0))))
         #else
         return nil
         #endif
@@ -122,14 +151,29 @@ final class SystemAudio {
         return device == kAudioObjectUnknown ? nil : device
     }
 
+    private static let dataSource = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyDataSource, mScope: kAudioObjectPropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+
+    /// The headphone jack is built in, too: only the source tells it from the loudspeakers.
+    static func isOwnSpeakers(transport: UInt32?, source: UInt32?) -> Bool {
+        let internalSpeaker: UInt32 = 0x6973_706B    // "ispk"
+        return transport == kAudioDeviceTransportTypeBuiltIn && source == internalSpeaker
+    }
+
     private static func text(_ selector: AudioObjectPropertySelector, of object: AudioObjectID) -> String? {
         property(selector, of: object, as: Unmanaged<CFString>?.none)??.takeRetainedValue() as String?
     }
 
     /// One of a CoreAudio object's global properties, read as the type of `initial`. Nil where the system does not say.
     private static func property<T>(_ selector: AudioObjectPropertySelector, of object: AudioObjectID, as initial: T) -> T? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        property(
+            AudioObjectPropertyAddress(
+                mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain),
+            of: object, as: initial)
+    }
+
+    private static func property<T>(_ address: AudioObjectPropertyAddress, of object: AudioObjectID, as initial: T) -> T? {
+        var address = address
         var value = initial
         var size = UInt32(MemoryLayout<T>.size)
         let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) }

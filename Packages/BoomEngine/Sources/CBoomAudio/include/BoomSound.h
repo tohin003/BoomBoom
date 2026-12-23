@@ -10,15 +10,16 @@ extern "C" {
 /// The full processor of the iPhone and Mac apps. It is a `BoomDSP` made by `boom_dsp_create_full`, and everything in
 /// BoomDSP.h works on it; what it has beyond the one `boom_dsp_create` makes:
 ///
-///     in → bands or points, bass, treble → enhancers, stereo, level → amplifier → limiter → out
+///     in → bands or points, bass, treble → enhancers, stereo, separation, level → amplifier → limiter → out
 ///
 ///   - its filters follow the analog curves they stand for up to 20 kHz;
 ///   - a parametric equaliser can take the place of the ten bands;
-///   - ahead of the limiter, the amplifier rides the level of five parts of the spectrum and rounds off short peaks, so a
-///     boost is heard over its whole range and a kick drum does not pull the voice down with it;
+///   - ahead of the limiter, the amplifier rides the level of five parts of the spectrum and rounds the short peaks as far as the
+///     sound hides it, so a boost is heard for as far as the song has room, and a kick drum hardly pulls the voice down;
 ///   - the sound stays under full scale with `params.limiter` off, too. The switch chooses the character: on, peaks are
 ///     turned down ahead of time (smoothest); off, more of a drum's start gets through and is rounded off (more punch);
 ///   - the full sound: a fuller voice and more level, with or without the listener's own settings;
+///   - the two loudspeakers of a laptop or a phone are kept apart (`boom_dsp_set_separation`);
 ///   - it measures what the amplifier gives, in loudness;
 ///   - a sample that is no number, coming in, is taken as silence.
 ///
@@ -82,6 +83,13 @@ void boom_sound_response(
 
 /// The largest gain of that curve between 20 Hz and 20 kHz, in decibels, and never below 0.
 double boom_sound_peak_response(const BoomSound *_Nonnull sound, double sampleRate);
+
+/// Keeps left and right apart on the two loudspeakers built into the device: only while the sound goes there, never over
+/// headphones or other speakers. `amount`: 0 (off) ... 1. `degrees`: how far each loudspeaker stands to the side of straight
+/// ahead, 8 to 30 (a phone held sideways about 11, a laptop 14 to 16). Any one control thread; both glide. It works with
+/// `params.enabled` off, too, and rests while crossfeed or spatial are on. What both sides share passes bit for bit. Only for
+/// a processor made by `boom_dsp_create_full`.
+void boom_dsp_set_separation(BoomDSP *_Nonnull dsp, float amount, float degrees);
 
 /// Loudness of the last three seconds as broadcasters measure it (ITU-R BS.1770, K-weighted, short-term), in LUFS.
 typedef struct {

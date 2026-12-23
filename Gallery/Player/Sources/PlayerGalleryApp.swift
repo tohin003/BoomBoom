@@ -126,6 +126,11 @@ struct GalleryRoot: View {
             for song in songs.enumerated().filter({ $0.offset % 3 == 0 }).map(\.element) { services.downloads.download(song) }
             services.playlists.noteAdded(songs.enumerated().filter { $0.offset % 2 == 0 }.map(\.element.videoId), to: "PLmine")
         }
+        // `-output own` plays on the phone's own speakers, `-output buds` on headphones: what "Speaker separation" says to each.
+        if let output = arguments.string(forKey: "output") {
+            services.equalizer.outputChanged(
+                to: SoundOutput(id: output, name: output == "own" ? "Speaker" : "Earbuds", isOwnSpeakers: output == "own"))
+        }
         if let preset = arguments.string(forKey: "eqpreset"),
            let match = services.equalizer.presets.first(where: { $0.id == preset }) {
             services.equalizer.select(match)

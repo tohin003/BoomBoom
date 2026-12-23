@@ -3,6 +3,8 @@ package io.github.boomboom.ui
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import io.github.boomboom.logic.PlaybackStatus
+import io.github.boomboom.ui.design.CoverBackdrop
+import io.github.boomboom.ui.design.PreviewArt
 import io.github.boomboom.ui.preview.PreviewMusicAPI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -69,6 +71,39 @@ class PlayerScreenshots : PlayerTest() {
         advance(47_000)
         expand()
         shot("player_playing")
+    }
+
+    /** The covers a page is hardest to read on, each one flat colour. */
+    private fun shotOnCover(name: String, color: String) {
+        val services = playerServices(api)
+        showPlayerApp(services)
+        val cover = PreviewArt.artwork("plain-$color", 96 to 96, 400 to 400)
+        playList(services, album.map { it.copy(artwork = cover) }, startAt = 2)
+        advance(47_000)
+        compose.runOnIdle { services.player.togglePlayPause() }
+        expand()
+        // Its colours are worked out on another thread, then fade in.
+        compose.waitUntil(5_000) { CoverBackdrop.ready(cover) != null }
+        shot(name)
+    }
+
+    @Test
+    fun playerWhiteCoverPaused() = shotOnCover("player_cover_white_paused", "ffffff")
+
+    @Test
+    fun playerYellowCover() = shotOnCover("player_cover_yellow", "ffe600")
+
+    @Test
+    fun playerBlackCover() = shotOnCover("player_cover_black", "000000")
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.5f)
+    fun playerSmallPhoneLargeText() {
+        val services = playerServices(api)
+        showPlayerApp(services)
+        playList(services, album, startAt = 2)
+        expand()
+        shot("player_320_font_1.5")
     }
 
     @Test

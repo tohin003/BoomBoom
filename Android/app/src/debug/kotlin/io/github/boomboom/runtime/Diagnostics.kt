@@ -23,6 +23,10 @@ import java.util.Locale
  *   `BoomTrace true`        logs one `BOOM t=… status=… pos=… buffered=… format=… tab=…` line a second
  *   `BoomEval64 <base64>`   evaluates that JavaScript expression in the hidden tab every ten seconds, from
  *                           `BoomEvalAfter` seconds on (12 by default), and logs the answer ("BOOM eval")
+ *   `BoomUpdates <address>` looks for newer versions in that releases list, `BoomUpdatesAfter` seconds from now (2 by
+ *                           default). Besides the app's own addresses, http and https on 10.0.2.2 are let through
+ *   `BoomTabRules <bool>`   applies tab-rules.json in the hidden tab or not, and loads the tab again
+ *   `BoomShelves <bool>`    lets the page build its shelves or not, and loads the tab again
  *
  * Lines start with "BOOM" (logcat tag `BOOM`) so they are easy to pick out.
  */
@@ -50,6 +54,18 @@ object Diagnostics {
             "crashTab" -> runtime.browser.webView.loadUrl("chrome://crash")
             null -> Unit
             else -> BoomTrace.note("diagnostics: unknown command")
+        }
+        if (extras.containsKey("BoomTabRules") || extras.containsKey("BoomShelves")) {
+            runtime.browser.setTestSwitches(
+                tabRules = extras.getBoolean("BoomTabRules", runtime.browser.appliesTabRules),
+                shelves = extras.getBoolean("BoomShelves", runtime.browser.showsShelves),
+            )
+        }
+        extras.getString("BoomUpdates")?.let { feed ->
+            BoomTrace.note("diagnostics: looks for updates in $feed")
+            TestAddresses.testFeed = feed
+            val wait = extras.getString("BoomUpdatesAfter")?.toDoubleOrNull() ?: 2.0
+            runtime.services.updates?.start(firstAfter = (wait * 1000).toLong())
         }
         extras.getString("BoomEval64")?.let { encoded ->
             val expression = try {

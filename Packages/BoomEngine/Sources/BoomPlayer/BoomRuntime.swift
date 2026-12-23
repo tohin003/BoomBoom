@@ -41,7 +41,9 @@ public final class BoomRuntime {
             session: SessionStore(api: api, backend: browser),
             cache: CacheStore(backend: AudioCacheSettings(cache)),
             downloads: downloadStore,
-            listening: ListeningStore(downloads: downloadStore, fileURL: listeningURL),
+            listening: ListeningStore(
+                downloads: downloadStore, fileURL: listeningURL,
+                ownerDefaults: Bundle.main.object(forInfoDictionaryKey: "BoomOwnerDefaults") as? String == "YES"),
             playlists: PlaylistIndex(api: api, fileURL: playlistsURL))
         services.topSharing = TopSharing(api: api, session: services.session, listening: services.listening)
         #if canImport(MediaPlayer)

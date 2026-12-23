@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::ffi::{Dsp, Levels, SoundParams};
+use crate::ffi::{Dsp, Levels, Loudness, Sound};
 use crate::pipeline::{PipelineEvent, PipelineItem, PlaybackPipeline, SAMPLE_RATE};
 use crate::track::TrackBuffer;
 
@@ -68,7 +68,7 @@ pub struct Engine {
     pub pipeline: Arc<PlaybackPipeline>,
     pub dsp: Arc<Dsp>,
     events: Arc<EventQueue>,
-    sound: Mutex<SoundParams>,
+    sound: Mutex<Sound>,
     /// One reader of levels and one of the spectrum at a time, as the processor asks.
     readers: Mutex<()>,
     #[cfg(target_os = "android")]
@@ -89,12 +89,12 @@ impl Engine {
         let queue = events.clone();
         pipeline.set_event_sink(Some(Box::new(move |event| queue.push(event))));
         let dsp = Arc::new(Dsp::new(SAMPLE_RATE));
-        dsp.set_params(&SoundParams::default());
+        dsp.set_sound(&Sound::default());
         Engine {
             pipeline,
             dsp,
             events,
-            sound: Mutex::new(SoundParams::default()),
+            sound: Mutex::new(Sound::default()),
             readers: Mutex::new(()),
             #[cfg(target_os = "android")]
             output: Mutex::new(None),
@@ -179,11 +179,11 @@ impl Engine {
     // Sound
 
     /// Sets the whole sound at once. It glides in over a few hundredths of a second.
-    pub fn apply_sound(&self, params: &SoundParams) {
+    pub fn apply_sound(&self, sound: &Sound) {
         let mut current = self.sound.lock().unwrap_or_else(|p| p.into_inner());
-        if *current != *params {
-            *current = *params;
-            self.dsp.set_params(params);
+        if *current != *sound {
+            *current = *sound;
+            self.dsp.set_sound(sound);
         }
     }
 
@@ -191,9 +191,17 @@ impl Engine {
         self.dsp.set_head_turn(radians);
     }
 
+    pub fn set_separation(&self, amount: f32, degrees: f32) {
+        self.dsp.set_separation(amount, degrees);
+    }
+
     pub fn take_levels(&self) -> Levels {
         let _reader = self.readers.lock().unwrap_or_else(|p| p.into_inner());
         self.dsp.take_levels()
+    }
+
+    pub fn loudness(&self) -> Option<Loudness> {
+        self.dsp.loudness()
     }
 
     pub fn spectrum(&self, bands: usize, low_hz: f64, high_hz: f64) -> Vec<f32> {

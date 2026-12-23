@@ -27,6 +27,7 @@ enum ListeningSelfCheck {
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let downloads = DownloadStore(backend: nil, defaults: defaults)
         let listening = ListeningStore(downloads: downloads, defaults: defaults)
+        listening.keepsTopDownloaded = true
 
         // 1. Nothing counted: no shelves, and the row invites listening.
         check("recently played: hidden when nothing is counted", ListeningShelves.recentlyPlayed(listening.listens) == nil)
@@ -77,14 +78,21 @@ enum ListeningSelfCheck {
 
         // The words under the list, and the account's own copy of it kept out of the library.
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let plain = TopSongsText.footer(nil)
-        let shared = TopSongsText.footer(.shared(devices: 2, checked: now.addingTimeInterval(-300)), now: now)
+        func footer(_ sharing: TopSharing.Status?, keeps: Bool = true, leavesOutBengali: Bool = false) -> String {
+            TopSongsText.footer(keeps: keeps, leavesOutBengali: leavesOutBengali, sharing: sharing, now: now)
+        }
+        let plain = footer(nil)
+        check("top 100 footer: says it is kept only while it is",
+              plain.contains("kept on this") && !footer(nil, keeps: false).contains("kept on this"))
+        check("top 100 footer: speaks of Bengali songs only where they stay out",
+              !plain.contains("Bengali") && footer(nil, leavesOutBengali: true).contains("Bengali songs and songs you remove"))
+        let shared = footer(.shared(devices: 2, checked: now.addingTimeInterval(-300)))
         check("top 100 footer: how the sharing stands",
               shared.contains("private playlist in your YouTube Music account")
                   && shared.hasSuffix("Shared by 2 devices, last checked 5 minutes ago."), shared)
-        check("top 100 footer: nothing more when it is off", TopSongsText.footer(.off) == plain)
+        check("top 100 footer: nothing more when it is off", footer(.off) == plain)
         check("top 100 footer: signed out, only that signing in shares it",
-              TopSongsText.footer(.signedOut) == plain + " Sign in to share it with your other devices.")
+              footer(.signedOut) == plain + " Sign in to share it with your other devices.")
         let library = LibraryContent(items: ["PL1", "PL2"].map { .playlist(PlaylistItem(id: $0, title: "My Top 100")) })
         check("library: the playlist the top 100 is kept in is left out",
               library.hiding(["PL2"]).items.map(\.id) == ["playlist:PL1"] && library.hiding([]) == library)
@@ -114,6 +122,14 @@ enum ListeningSelfCheck {
         downloads.download(Array(songs.suffix(3)), as: own)
         services.removeDownloadedCollection("PLsomething")
         check("downloads: a real playlist is removed as before", !downloads.collections.contains { $0.id == "PLsomething" })
+        let others = DownloadCollection(id: ListeningStore.topCollectionID + ".other", kind: .playlist, title: "My Top 100")
+        downloads.download(Array(songs.suffix(3)), as: others)
+        check("downloads: another account's top list is never asked for from the service",
+              DownloadedCollectionScreen.source(for: others).endpoint == nil
+                  && DownloadedCollectionScreen.source(for: own).endpoint != nil)
+        services.removeDownloadedCollection(others.id)
+        check("downloads: removing another account's top list leaves this one's",
+              listening.keepsTopDownloaded && downloads.collections.map(\.id) == [ListeningStore.topCollectionID])
         services.removeDownloadedCollection(ListeningStore.topCollectionID)
         check("downloads: removing the top list switches keeping off",
               !listening.keepsTopDownloaded && !downloads.collections.contains { $0.id == ListeningStore.topCollectionID })

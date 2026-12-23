@@ -129,7 +129,9 @@ private final class TwoSongAPI: MusicAPI, @unchecked Sendable {
         window.orderBack(nil)
         browser.start()
         let folder = FileManager.default.temporaryDirectory.appending(path: suite)
-        let broker = StreamBroker(browser: browser, cache: AudioCache(folder: folder), defaults: defaults)
+        let broker = StreamBroker(
+            browser: browser, cache: AudioCache(folder: folder),
+            downloads: DownloadLibrary(folder: folder.appending(path: "downloads")), defaults: defaults)
         let engine = LiveEngine(broker: broker, system: SystemAudio(), rendersOffline: true)
         let player = PlayerStore(api: TwoSongAPI(), engine: engine, defaults: defaults)
         player.isAutoplayEnabled = false
@@ -214,7 +216,9 @@ private final class TwoSongAPI: MusicAPI, @unchecked Sendable {
         window.orderBack(nil)
         browser.start()
 
-        let broker = StreamBroker(browser: browser, cache: AudioCache(folder: folder), defaults: defaults)
+        let broker = StreamBroker(
+            browser: browser, cache: AudioCache(folder: folder),
+            downloads: DownloadLibrary(folder: folder.appending(path: "downloads")), defaults: defaults)
         if let mode = environment["BOOM_LIVE_VIDEO"] {
             // Set as soon as the script is in the page.
             Task {

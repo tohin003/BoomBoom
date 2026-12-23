@@ -34,8 +34,6 @@ struct LibraryGalleryApp: App {
         let listeningDefaults = UserDefaults(suiteName: "gallery.listening") ?? .standard
         listeningDefaults.removePersistentDomain(forName: "gallery.listening")
         let listening = ListeningStore(downloads: downloads, defaults: listeningDefaults)
-        // The listening store allows mobile data for the top list's sake; the Wi-Fi state needs it off.
-        if script == .wifi { downloads.isMobileDataAllowed = false }
         _services = State(initialValue: AppServices(
             api: api, player: base.player, equalizer: base.equalizer, session: base.session, cache: base.cache,
             downloads: downloads, listening: listening))

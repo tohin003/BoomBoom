@@ -4,7 +4,11 @@
 //! A decode thread keeps a ring buffer a few seconds ahead of the render thread. Everything is converted to one fixed
 //! format (48 kHz stereo float): YouTube's Opus is already 48 kHz, so it passes through unresampled, and one song can
 //! run into the next without the output ever being reconfigured.
+//!
+//! While nothing can change (paused or over, with as much decoded as there is room or audio for) the thread sleeps
+//! until a command wakes it. Audio that arrives meanwhile is decoded when playback carries on.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -12,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::decode::{DecodeError, PacketDecoder, Pcm, To48k};
 use crate::ffi::{self, BoomRenderer, RingPtr};
-use crate::track::{PacketRun, TrackBuffer};
+use crate::track::{PacketRun, TrackBuffer, LONGEST_LENGTH};
 
 pub const SAMPLE_RATE: f64 = 48_000.0;
 /// About 5.5 seconds: generous, since jumps swap in a fresh ring rather than waiting for this one to drain.
@@ -98,6 +102,7 @@ pub struct PlaybackPipeline {
     renderer: Arc<RendererPtr>,
     timeline: Arc<Mutex<Timeline>>,
     commands: Mutex<Sender<Command>>,
+    asleep: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -118,12 +123,13 @@ impl PlaybackPipeline {
         let renderer = Arc::new(RendererPtr(raw));
         let timeline = Arc::new(Mutex::new(Timeline::default()));
         let (sender, receiver) = mpsc::channel();
-        let mut decoding = Decoding::new(renderer.clone(), timeline.clone());
+        let asleep = Arc::new(AtomicBool::new(true));
+        let mut decoding = Decoding::new(renderer.clone(), timeline.clone(), asleep.clone());
         let thread = std::thread::Builder::new()
             .name("boom-pipeline".into())
             .spawn(move || decoding.run(receiver))
             .expect("could not start the decode thread");
-        PlaybackPipeline { renderer, timeline, commands: Mutex::new(sender), thread: Some(thread) }
+        PlaybackPipeline { renderer, timeline, commands: Mutex::new(sender), asleep, thread: Some(thread) }
     }
 
     fn send(&self, command: Command) {
@@ -153,7 +159,7 @@ impl PlaybackPipeline {
     /// Starts on a song, dropping whatever was playing.
     pub fn load(&self, item: PipelineItem, seconds: f64, autoplay: bool) {
         // The new song and place are reported from this moment, before the decode thread has caught up.
-        let start = seconds.max(0.0);
+        let start = seconds.max(0.0).min(LONGEST_LENGTH);
         *lock(&self.timeline) =
             Timeline { ring: None, item: Some((item.id, item.buffer.clone())), start_offset: 0, ring_start: 0, held: start };
         self.send(Command::Load(item, start, autoplay));
@@ -174,7 +180,7 @@ impl PlaybackPipeline {
 
     pub fn seek(&self, seconds: f64) {
         // `position` answers with the target at once, so a scrubber never sees the old place after letting go.
-        let target = seconds.max(0.0);
+        let target = seconds.max(0.0).min(LONGEST_LENGTH);
         {
             let mut timeline = lock(&self.timeline);
             timeline.ring = None;
@@ -215,6 +221,12 @@ impl PlaybackPipeline {
     /// Render calls so far (for diagnostics).
     pub fn render_count(&self) -> u64 {
         unsafe { ffi::boom_renderer_render_count(self.renderer.0) }
+    }
+
+    /// Whether the decode thread sleeps until something happens, rather than looking 50 times a second (for
+    /// diagnostics).
+    pub fn is_asleep(&self) -> bool {
+        self.asleep.load(Ordering::Acquire)
     }
 }
 
@@ -322,6 +334,7 @@ struct Decoding {
     output: Output,
     sink: Option<EventSink>,
     ticking: bool,
+    asleep: Arc<AtomicBool>,
     /// Rings the render thread may still be reading for one more call, and when they may go.
     retired: Vec<(RingPtr, Instant)>,
     // Scratch, kept to avoid allocating per packet.
@@ -331,7 +344,11 @@ struct Decoding {
 }
 
 impl Decoding {
-    fn new(renderer: Arc<RendererPtr>, timeline: Arc<Mutex<Timeline>>) -> Decoding {
+    fn new(
+        renderer: Arc<RendererPtr>,
+        timeline: Arc<Mutex<Timeline>>,
+        asleep: Arc<AtomicBool>,
+    ) -> Decoding {
         Decoding {
             renderer,
             timeline,
@@ -340,6 +357,7 @@ impl Decoding {
             output: Output::Held,
             sink: None,
             ticking: false,
+            asleep,
             retired: Vec::new(),
             run: PacketRun::default(),
             decoded: Pcm::default(),
@@ -350,10 +368,12 @@ impl Decoding {
     fn run(&mut self, commands: Receiver<Command>) {
         let mut next_tick = Instant::now() + TICK;
         loop {
-            let received = if self.ticking {
-                commands.recv_timeout(next_tick.saturating_duration_since(Instant::now()))
-            } else {
-                commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            let wake_at =
+                if self.ticking { Some(next_tick) } else { self.retired.iter().map(|&(_, when)| when).min() };
+            self.asleep.store(!self.ticking, Ordering::Release);
+            let received = match wake_at {
+                Some(when) => commands.recv_timeout(when.saturating_duration_since(Instant::now())),
+                None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match received {
                 Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
@@ -375,12 +395,13 @@ impl Decoding {
     }
 
     fn handle(&mut self, command: Command) {
+        // Whatever this changes, the next tick finds out whether there is more to do.
+        self.ticking = true;
         match command {
             Command::SetEventSink(sink) => self.sink = sink,
             Command::Load(item, seconds, autoplay) => {
                 self.decks = vec![Deck::new(item, 0.0)];
                 self.rebuild(seconds, if autoplay { Output::Waiting } else { Output::Held });
-                self.ticking = true;
             }
             Command::SetNext(item) => self.set_next(item),
             Command::Play => {
@@ -404,7 +425,6 @@ impl Decoding {
             Command::Stop => {
                 self.set_output(Output::Held);
                 self.decks.clear();
-                self.ticking = false;
                 let old = unsafe { ffi::boom_renderer_swap_ring(self.renderer.0, std::ptr::null_mut()) };
                 if !old.is_null() {
                     self.retire(RingPtr(old));
@@ -540,11 +560,15 @@ impl Decoding {
     }
 
     fn tick(&mut self) {
+        self.ticking = false;
         let Some(ring) = self.ring else { return };
         if self.decks.is_empty() {
             return;
         }
-        self.decode_ahead(48_000);
+        self.ticking = true;
+        let decoded_all = self.decode_ahead(48_000);
+        // Asked before the read place: once the render thread is idle, that place moves no more.
+        let faded_out = unsafe { ffi::boom_renderer_is_idle(self.renderer.0) };
 
         // Has the render thread crossed into the next song?
         let read = ring.frames_read();
@@ -611,42 +635,44 @@ impl Decoding {
                 }
             }
         }
+        self.ticking = !(decoded_all && faded_out && matches!(self.output, Output::Held | Output::Ended));
     }
 
-    /// Decodes into the ring until it is full, the audio in hand runs out, or `budget` frames were written.
-    fn decode_ahead(&mut self, budget: usize) {
-        let Some(ring) = self.ring else { return };
+    /// Decodes into the ring until it is full, the audio in hand runs out, or `budget` frames were written. True when
+    /// there is nothing more to do before the ring is read from, more audio arrives or a command comes.
+    fn decode_ahead(&mut self, budget: usize) -> bool {
+        let Some(ring) = self.ring else { return true };
         let mut produced = 0;
         while produced < budget {
             let Some(index) = self.decks.iter().position(|deck| !deck.is_finished()) else {
                 if !ring.is_finished() {
                     ring.set_finished(true);
                 }
-                return;
+                return true;
             };
             if !self.place(index) {
-                return;
+                return !self.decks[index].is_finished();
             }
             let deck = &mut self.decks[index];
-            let Some(decoder) = &deck.decoder else { return };
+            let Some(decoder) = &deck.decoder else { return true };
 
             let ratio = SAMPLE_RATE / decoder.sample_rate as f64;
             let frames_per_packet = (deck.frames_per_packet as f64 * ratio).ceil() as i64 + 8;
             let room = ring.available_write() as i64;
             let count = 12.min((room - frames_per_packet) / frames_per_packet);
             if count < 1 {
-                return;
+                return true;
             }
 
             let got = deck.item.buffer.packets(deck.next_packet, count as usize, &mut self.run);
             if got == 0 {
                 if !deck.item.buffer.has_reached_end(deck.next_packet) {
-                    return;
+                    return true;
                 }
                 // The song's last packet is decoded: what the resampler still holds goes out too.
                 if let Some(resampler) = &mut deck.resampler {
                     if (room as usize) < resampler.tail_bound() {
-                        return;
+                        return true;
                     }
                     self.converted.clear();
                     if resampler.flush(&mut self.converted).is_ok() {
@@ -674,10 +700,11 @@ impl Decoding {
                     deck.stage = Stage::Finished;
                     let id = deck.item.id;
                     self.emit(PipelineEvent::Failed(id, FailReason::Undecodable));
-                    return;
+                    return false;
                 }
             }
         }
+        false
     }
 
     /// Gets an unplaced deck ready to decode from its start position. That needs the stream's header (to make the

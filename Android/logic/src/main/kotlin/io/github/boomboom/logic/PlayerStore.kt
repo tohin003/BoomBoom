@@ -232,7 +232,11 @@ class PlayerStore(
     private var generation = 0
     private var ticker: Job? = null
     private var sleepJob: Job? = null
-    private var isFetchingMore = false
+    /**
+     * The queue (its [generation]) a request for more is out for; null while none is. A request for an earlier queue
+     * does not hold up this one.
+     */
+    private var fetchingMoreFor: Int? = null
     private val extras = HashMap<String, Extras>()
 
     private class Extras(val lyrics: String?, val related: String?)
@@ -312,7 +316,7 @@ class PlayerStore(
      */
     fun play(endpoint: WatchEndpoint, source: QueueSource? = null, shuffled: Boolean? = null) {
         generation += 1
-        val request = generation
+        var request = generation
         update { copy(isLoadingQueue = true) }
         if (queue.isEmpty()) statusValue = PlaybackStatus.Loading
         scope.launch {
@@ -332,9 +336,9 @@ class PlayerStore(
                 }
                 val start = entries.firstOrNull { it.song.videoId == wanted } ?: entries[0]
                 endpoint.videoId?.let { rememberExtras(it, result) }
-                // `replaceQueue` raises the generation itself; this request is still the current one afterwards.
-                generation -= 1
                 replaceQueue(entries, start.id, source, shuffled, keepsOrder = true)
+                // The new queue is this request's own.
+                request = generation
                 continuation = result.continuation
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -773,12 +777,12 @@ class PlayerStore(
 
     /** Loads more of the radio. At the end of a plain list, starts a radio from its last song when autoplay is on. */
     private fun fetchMore(thenAdvance: Boolean) {
-        if (isFetchingMore) return
+        if (fetchingMoreFor == generation) return
         val last = queue.lastOrNull() ?: return
         val token = continuation
         if (token == null && !(isAutoplayEnabled && thenAdvance)) return
-        isFetchingMore = true
         val request = generation
+        fetchingMoreFor = request
         val known = queue.map { it.song.videoId }.toSet()
         scope.launch {
             try {
@@ -809,7 +813,7 @@ class PlayerStore(
                     }
                 }
             } finally {
-                isFetchingMore = false
+                if (fetchingMoreFor == request) fetchingMoreFor = null
             }
         }
     }

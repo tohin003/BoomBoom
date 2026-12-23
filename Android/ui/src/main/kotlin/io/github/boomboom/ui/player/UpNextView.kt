@@ -78,6 +78,7 @@ import io.github.boomboom.ui.design.boomTime
 import io.github.boomboom.ui.sound.SoundSwitchKnob
 import java.util.UUID
 import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.min
 
 /** Where the list is in showing the queue the first time. */
 private enum class Stage {
@@ -157,15 +158,16 @@ private fun QueueList(player: PlayerStore, entries: List<QueueEntry>, currentId:
     var drag by remember { mutableStateOf<QueueDrag?>(null) }
     val latestEntries by rememberUpdatedState(entries)
 
-    val byId = entries.associateBy { it.id }
-    val shown = drag?.order?.mapNotNull { byId[it] } ?: entries
-    val currentIndex = entries.indexOfFirst { it.id == currentId }
+    val places = remember(entries) { entries.withIndex().associate { (index, entry) -> entry.id to index } }
+    val shown = drag?.order?.mapNotNull { id -> places[id]?.let { entries[it] } } ?: entries
+    val currentIndex = places[currentId] ?: -1
 
     LaunchedEffect(entries.isNotEmpty(), currentIndex) {
         if (stage == Stage.EMPTY && entries.isNotEmpty()) stage = Stage.WAITING_FOR_CURRENT
         if (stage == Stage.WAITING_FOR_CURRENT && currentIndex >= 0) {
             stage = Stage.SETTLED
-            listState.scrollToItem(currentIndex)
+            // What comes next is what the listener opened this for; the current song is on the page behind it.
+            listState.scrollToItem(min(currentIndex + 1, entries.lastIndex))
         }
     }
 
@@ -249,8 +251,8 @@ private fun QueueList(player: PlayerStore, entries: List<QueueEntry>, currentId:
             .testTag("queue.list"),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        items(shown, key = { it.id }) { entry ->
-            val index = entries.indexOfFirst { it.id == entry.id }
+        items(shown, key = { it.id }, contentType = { "song" }) { entry ->
+            val index = places[entry.id] ?: -1
             val isDragged = drag?.entry == entry.id
             QueueRow(
                 entry = entry,

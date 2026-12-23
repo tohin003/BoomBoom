@@ -17,6 +17,7 @@ val signing = Properties().apply {
 android {
     namespace = "io.github.boomboom"
     compileSdk = 36
+    buildToolsVersion = "36.1.0"
     // The NDK the engine (core/) is built with; Gradle also strips its libraries with it.
     ndkVersion = "28.2.13676358"
 
@@ -25,8 +26,8 @@ android {
         // Android 8.1: the first whose own audio path (AAudio) is dependable; on 8.0 it was not.
         minSdk = 27
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         // The on-device tests drive the engine themselves, in a process without the app's own player (BareRunner).
         testInstrumentationRunner = "io.github.boomboom.BareRunner"
         // Only the processors the engine is built for: a library of some other kind (a dependency brings one for
@@ -130,13 +131,16 @@ val buildCore by tasks.registering(Exec::class) {
     val home = System.getProperty("user.home")
     val sdk = android.sdkDirectory
     val ndk = android.ndkDirectory
-    val cmakeBin = sdk.resolve("cmake/3.22.1/bin")
+    val cmakeBin = sdk.resolve("cmake/3.31.6/bin")
     workingDir = coreDir
     environment("ANDROID_HOME", sdk.absolutePath)
     environment("ANDROID_NDK_HOME", ndk.absolutePath)
     // libopus is built with CMake through the NDK's toolchain file, for API 26 like the app.
     environment("ANDROID_PLATFORM", "android-26")
     environment("CMAKE", cmakeBin.resolve("cmake").absolutePath)
+    // Error texts carry the source's path: without this the library names the home folder of whoever built it.
+    environment("RUSTFLAGS", "--remap-path-prefix=$home=~")
+    environment("CFLAGS", "-ffile-prefix-map=$home=~")
     environment("PATH", "${cmakeBin.absolutePath}:$home/.cargo/bin:${System.getenv("PATH")}")
     commandLine(
         "$home/.cargo/bin/cargo", "ndk",

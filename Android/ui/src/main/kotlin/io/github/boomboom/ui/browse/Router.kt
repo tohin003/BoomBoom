@@ -10,6 +10,8 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.mutableStateListOf
 import io.github.boomboom.models.BrowseEndpoint
+import io.github.boomboom.models.LibrarySection
+import io.github.boomboom.models.MusicItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -56,6 +58,9 @@ sealed class BrowseRoute {
     data object Moods : BrowseRoute()
     data object Settings : BrowseRoute()
 
+    /** One of the account's lists: playlists, songs, albums, artists or subscriptions (from Library). */
+    data class LibraryList(val section: LibrarySection) : BrowseRoute()
+
     /** The songs the listener played, by day (from Library). */
     data object History : BrowseRoute()
 
@@ -74,7 +79,13 @@ sealed class BrowseRoute {
  * for its requests. A page covered by another keeps all of it; a page popped cancels its scope, so whatever it still
  * had out is dropped.
  */
-class BackStackEntry internal constructor(val route: BrowseRoute, parent: CoroutineScope, val id: Long) {
+class BackStackEntry internal constructor(
+    val route: BrowseRoute,
+    parent: CoroutineScope,
+    val id: Long,
+    /** The card that was tapped to get here: the page shows its cover and title until its own content is in. */
+    val card: MusicItem? = null,
+) {
     val scope: CoroutineScope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     private val kept = HashMap<String, Any>()
 
@@ -116,7 +127,7 @@ class ShellRouter(start: BrowseStart, private val scope: CoroutineScope) {
         route?.let { stacks.getValue(tab).add(entry(it)) }
     }
 
-    private fun entry(route: BrowseRoute) = BackStackEntry(route, scope, nextId++)
+    private fun entry(route: BrowseRoute, card: MusicItem? = null) = BackStackEntry(route, scope, nextId++, card)
 
     fun stack(tab: BrowseTab): List<BackStackEntry> = stacks.getValue(tab)
 
@@ -143,10 +154,10 @@ class ShellRouter(start: BrowseStart, private val scope: CoroutineScope) {
     }
 
     /** Pushes onto the current tab, ignoring a second tap that would push the same page twice. */
-    fun push(route: BrowseRoute) {
+    fun push(route: BrowseRoute, card: MusicItem? = null) {
         val stack = stacks.getValue(selected)
         if (stack.last().route == route) return
-        stack.add(entry(route))
+        stack.add(entry(route, card))
     }
 
     /**

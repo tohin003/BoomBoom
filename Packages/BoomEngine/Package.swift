@@ -27,9 +27,11 @@ let package = Package(
             ],
             resources: [.process("Resources")]
         ),
+        // Test support in portable C: the Rust tests build the same file (Android/core/build.rs).
+        .target(name: "CTornVoice", dependencies: ["CBoomAudio"], path: "Tests/CTornVoice"),
         .testTarget(
             name: "BoomAudioTests",
-            dependencies: ["BoomAudio", "CBoomAudio"],
+            dependencies: ["BoomAudio", "CBoomAudio", "CTornVoice"],
             resources: [.copy("Fixtures")]
         ),
         .testTarget(

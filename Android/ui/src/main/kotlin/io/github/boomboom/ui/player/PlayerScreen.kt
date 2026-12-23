@@ -3,12 +3,11 @@ package io.github.boomboom.ui.player
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.media.MediaRouter2
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -60,17 +59,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -82,13 +80,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.request.allowHardware
-import coil3.toBitmap
 import io.github.boomboom.logic.PlaybackStatus
 import io.github.boomboom.logic.PlayerStore
 import io.github.boomboom.logic.QueueSource
@@ -99,13 +93,12 @@ import io.github.boomboom.models.LikeStatus
 import io.github.boomboom.ui.design.BoomColor
 import io.github.boomboom.ui.design.BoomFont
 import io.github.boomboom.ui.design.BoomMetrics
+import io.github.boomboom.ui.design.CoverBackdrop
+import io.github.boomboom.ui.design.LocalNetworkReturns
 import io.github.boomboom.ui.design.LocalAppServices
 import io.github.boomboom.ui.design.LocalBoomNavigator
-import io.github.boomboom.ui.design.PreviewArt
 import io.github.boomboom.ui.design.SongMarks
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.min
 
@@ -121,21 +114,12 @@ internal fun PlayerScreen() {
     val extras = remember { PlayerExtras() }
     var menu by remember { mutableStateOf<PlayerMenuPage?>(null) }
 
-    val artwork = state.current?.artwork
-    var backdrop by remember { mutableStateOf(BoomColor.surface) }
-    val shownBackdrop by animateColorAsState(backdrop, tween(600), label = "backdrop")
-    val context = LocalContext.current
-    LaunchedEffect(artwork) {
-        // A cover that fails to load must not leave the previous song's colour behind.
-        backdrop = artwork?.let { backdropColor(context, it) } ?: BoomColor.surface
-    }
-
     Box(
         Modifier
             .fillMaxSize()
             .testTag("player"),
     ) {
-        PlayerBackdrop(shownBackdrop)
+        PlayerBackdrop(state.current?.artwork)
         Column(
             Modifier
                 .fillMaxSize()
@@ -164,59 +148,61 @@ internal fun PlayerScreen() {
     }
 }
 
-/** The page's gradient from the cover's colour, rounded at the top while it is dragged down. */
+/**
+ * The page's still picture, made of the cover's colours and rounded at the top while the page is dragged down. A change
+ * of song fades from one to the next, then nothing moves.
+ */
 @Composable
-private fun PlayerBackdrop(color: Color) {
+private fun PlayerBackdrop(artwork: Artwork?) {
     val model = LocalOverlayModel.current
+    val context = LocalContext.current
+    var wanted by remember { mutableStateOf(CoverBackdrop.ready(artwork) ?: CoverBackdrop.plain) }
+    var under by remember { mutableStateOf(wanted) }
+    var over by remember { mutableStateOf(wanted) }
+    val fade = remember { Animatable(1f) }
+    val returns = LocalNetworkReturns.current
+    val seen = remember(artwork) { returns }
+    LaunchedEffect(artwork, returns) {
+        // Again when the connection returns, with the cover itself; colours already worked out come from memory.
+        if (returns != seen) delay(1200)
+        wanted = CoverBackdrop.load(context, artwork)
+    }
+    LaunchedEffect(Unit) {
+        // One fade at a time: a song skipped halfway through a fade starts the next one after it, without a jump.
+        snapshotFlow { wanted }.collect { next ->
+            if (next === over) return@collect
+            under = over
+            fade.snapTo(0f)
+            over = next
+            fade.animateTo(1f, tween(600))
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
             .drawBehind {
-                // Read while drawing: following the finger does not recompose anything.
+                // Read while drawing: following the finger and fading do not recompose anything.
                 val radius = min(max(model.offset.value, 0f) / 4f, 40.dp.toPx())
-                val brush = Brush.verticalGradient(
-                    0f to color, 0.55f to lerp(color, BoomColor.background, 0.45f), 1f to BoomColor.background,
-                    startY = 0f, endY = size.height,
-                )
-                val path = Path().apply {
-                    addRoundRect(
-                        RoundRect(
-                            0f, 0f, size.width, size.height + radius,
-                            topLeftCornerRadius = CornerRadius(radius), topRightCornerRadius = CornerRadius(radius),
-                        ),
-                    )
+                val area = IntSize(size.width.toInt(), size.height.toInt())
+                fun DrawScope.pictures() {
+                    if (fade.value < 1f) drawImage(under, dstSize = area)
+                    drawImage(over, dstSize = area, alpha = fade.value)
                 }
-                drawPath(path, brush)
+                if (radius <= 0f) {
+                    pictures()
+                } else {
+                    val path = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                0f, 0f, size.width, size.height + radius,
+                                topLeftCornerRadius = CornerRadius(radius), topRightCornerRadius = CornerRadius(radius),
+                            ),
+                        )
+                    }
+                    clipPath(path) { pictures() }
+                }
             },
     )
-}
-
-/** The cover's colour, its brightness capped, as the iPhone app works it out: the whole picture averaged to a pixel. */
-private suspend fun backdropColor(context: Context, artwork: Artwork): Color? {
-    val url = artwork.url(96) ?: return null
-    val bitmap: Bitmap = PreviewArt.bitmap(url)?.asAndroidBitmap() ?: try {
-        val request = ImageRequest.Builder(context).data(url).allowHardware(false).build()
-        val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult ?: return null
-        result.image.toBitmap()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        return null
-    }
-    // Averaged over every pixel of a small copy (a one-pixel scale would only sample the middle).
-    val (red, green, blue) = withContext(Dispatchers.Default) {
-        val small = Bitmap.createScaledBitmap(bitmap, 24, 24, true)
-        val pixels = IntArray(24 * 24)
-        small.getPixels(pixels, 0, 24, 0, 0, 24, 24)
-        Triple(
-            pixels.sumOf { it shr 16 and 0xFF } / (pixels.size * 255f),
-            pixels.sumOf { it shr 8 and 0xFF } / (pixels.size * 255f),
-            pixels.sumOf { it and 0xFF } / (pixels.size * 255f),
-        )
-    }
-    // Keep the hue, cap the brightness.
-    val scale = min(1f, 0.42f / maxOf(red, green, blue, 0.001f))
-    return Color(red * scale, green * scale, blue * scale)
 }
 
 // Header

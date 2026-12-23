@@ -22,7 +22,6 @@
 		2D8D10ACCA8262277043CDD0 /* MacRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60624CAAC6F8DA9092FA38EB /* MacRootView.swift */; };
 		3408F4BD5A75A52B51E01DCA /* RenewerKit in Frameworks */ = {isa = PBXBuildFile; productRef = AE24A29059FA813301AD681E /* RenewerKit */; };
 		37C6366E22F97F1C24BCD63E /* FeaturePlayer in Frameworks */ = {isa = PBXBuildFile; productRef = 346402F028C46A4B904B0D1C /* FeaturePlayer */; };
-		3C617350F062537ABF5FE9ED /* install.sh in Resources */ = {isa = PBXBuildFile; fileRef = FA98C365844024C0BCA728CD /* install.sh */; };
 		3DF6EE9EC10E489AC4921DAE /* BoomModels in Frameworks */ = {isa = PBXBuildFile; productRef = 4F4D066E8CA829581F59EFF1 /* BoomModels */; };
 		41FE76F94B8BF1708B6BB963 /* FrameClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1DE251C4BDAE46FD3D2A0CF /* FrameClock.swift */; };
 		4E3295C934A36787C913D690 /* FeatureNotch in Frameworks */ = {isa = PBXBuildFile; productRef = E35ECDF7E975DDE7D9614B09 /* FeatureNotch */; };
@@ -101,7 +100,6 @@
 		F22E03F1EB853CD446FC5448 /* RenewalDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenewalDiagnostics.swift; sourceTree = "<group>"; };
 		F6B84E10031C220608EF8B5E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F821C9100169664C9F4B28F8 /* MacScrollTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacScrollTest.swift; sourceTree = "<group>"; };
-		FA98C365844024C0BCA728CD /* install.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = install.sh; sourceTree = "<group>"; };
 		FFA10DBFA783629FE8EB6438 /* EqualizerUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EqualizerUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -142,7 +140,6 @@
 			children = (
 				55FFA9C571F6E8CE636677CA /* Resources */,
 				E5AD7AA151C676341A1E07EA /* Sources */,
-				FA98C365844024C0BCA728CD /* install.sh */,
 			);
 			path = Mac;
 			sourceTree = "<group>";
@@ -399,7 +396,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				04C24BBD7DCB8F8326475C8A /* Assets.xcassets in Resources */,
-				3C617350F062537ABF5FE9ED /* install.sh in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -585,7 +581,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -605,7 +601,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -651,7 +647,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -665,7 +661,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

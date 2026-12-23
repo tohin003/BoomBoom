@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BoomOwnerDefaults</key>
+	<string>$(BOOM_OWNER_DEFAULTS)</string>
 	<key>BoomBoomRepository</key>
 	<string>$(BOOM_REPOSITORY)</string>
 	<key>CFBundleDevelopmentRegion</key>

@@ -35,6 +35,7 @@ import io.github.boomboom.ui.design.LocalBoomNavigator
 import io.github.boomboom.ui.design.LocalDownloadCollector
 import io.github.boomboom.ui.design.LocalSettingsStore
 import io.github.boomboom.ui.design.LocalNetworkReturns
+import io.github.boomboom.ui.design.endpoint
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -118,6 +119,12 @@ fun BoomApp(
             signIn = { onSignIn(null) },
             addAccount = { services.session.beginAddingAccount()?.let(onSignIn) },
             reportProblem = { onReportProblem() },
+            openItem = { item ->
+                item.endpoint()?.let { endpoint ->
+                    onWillOpen()
+                    router.push(BrowseRoute.Page(endpoint), item)
+                }
+            },
         )
     }
 

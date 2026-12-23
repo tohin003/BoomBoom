@@ -385,7 +385,7 @@ internal fun Scrubber(player: PlayerStore, modifier: Modifier = Modifier) {
             // What is really being played, measured from the stream itself.
             Text(
                 state.audioFormat ?: "", style = BoomFont.caption.copy(fontWeight = FontWeight.Medium),
-                color = BoomColor.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                color = BoomColor.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 8.dp)

@@ -3,6 +3,7 @@ package io.github.boomboom.ui.browse.downloads
 import io.github.boomboom.logic.DownloadCollection
 import io.github.boomboom.logic.DownloadItem
 import io.github.boomboom.logic.DownloadsState
+import io.github.boomboom.logic.ListeningStore
 import io.github.boomboom.logic.QueueSource
 import io.github.boomboom.models.BrowseEndpoint
 import io.github.boomboom.ui.design.DownloadSize
@@ -117,7 +118,8 @@ object DownloadsMath {
         )
         DownloadCollection.Kind.PLAYLIST -> QueueSource(
             QueueSource.Kind.PLAYLIST, "Playlist", collection.title,
-            BrowseEndpoint(collection.id, pageType = BrowseEndpoint.PageType.PLAYLIST),
+            // Nothing on a server stands behind a top list, whichever account's it is.
+            if (ListeningStore.isTop(collection.id)) null else BrowseEndpoint(collection.id, pageType = BrowseEndpoint.PageType.PLAYLIST),
         )
     }
 }

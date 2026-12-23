@@ -61,11 +61,12 @@ import io.github.boomboom.ui.design.LocalAppServices
 import io.github.boomboom.ui.design.LocalBoomNavigator
 import io.github.boomboom.ui.design.songsText
 import io.github.boomboom.ui.sound.SoundSwitch
+import io.github.boomboom.ui.update.UpdateRows
 import kotlinx.coroutines.launch
 
 /**
  * Settings, reached from the account menu: the accounts, playback and sound, downloads, the songs the app keeps by
- * itself, and the app (its version, and a way to report a problem).
+ * itself, and the app (its version, newer ones, and a way to report a problem).
  */
 @Composable
 fun SettingsScreen() {
@@ -320,12 +321,14 @@ private fun CacheSection() {
 
 @Composable
 private fun AboutSection() {
+    val services = LocalAppServices.current
     val navigator = LocalBoomNavigator.current
     val context = LocalContext.current
     val version = remember(context) { BuildInfo.version(context) }
     SettingsSection("About", tag = "settings.about") {
         SettingsRow("Version", Modifier.testTag("settings.version"), value = version)
         RowDivider()
+        services.updates?.let { UpdateRows(it) }
         SettingsRow(
             "Report a problem", Modifier.testTag("settings.reportProblem"),
             detail = "Makes a file of what the app did, with nothing personal in it, for you to send to whoever gave you BoomBoom.",

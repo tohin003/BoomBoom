@@ -11,7 +11,7 @@ final class DownloadLibrary: @unchecked Sendable {
 
     init(folder: URL? = nil) {
         var base = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "BoomDownloads", directoryHint: .isDirectory)
+            .appending(path: dataFolderName("BoomDownloads"), directoryHint: .isDirectory)
         try? files.createDirectory(at: base, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

@@ -91,7 +91,7 @@ private fun HistoryList(model: HistoryModel, list: LazyListState) {
                             ShelfHeader(day.title, Modifier.padding(top = BoomMetrics.shelfSpacing, bottom = 10.dp))
                         }
                         // The same song may be played twice in a day, so rows are keyed by position.
-                        itemsIndexed(day.items, key = { index, _ -> "day:${day.title}:$index" }) { _, item ->
+                        itemsIndexed(day.items, key = { index, _ -> "day:${day.title}:$index" }, contentType = { _, _ -> "song" }) { _, item ->
                             ItemRow(item, showsKind = false)
                         }
                     }

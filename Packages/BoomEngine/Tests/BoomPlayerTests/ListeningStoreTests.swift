@@ -18,9 +18,13 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
 @MainActor
 @Suite struct ListeningStoreTests {
     /// Downloads with nothing behind them: songs "arrive" at once, so what is on the phone is `items`.
-    private func makeStores(defaults: UserDefaults = freshDefaults(), file: URL? = nil) -> (ListeningStore, DownloadStore) {
+    /// With the owner's defaults, as most of these tests are about the songs kept on the phone.
+    private func makeStores(
+        defaults: UserDefaults = freshDefaults(), file: URL? = nil, ownerDefaults: Bool = true
+    ) -> (ListeningStore, DownloadStore) {
         let downloads = DownloadStore(backend: nil, defaults: defaults)
-        return (ListeningStore(downloads: downloads, fileURL: file, defaults: defaults), downloads)
+        return (
+            ListeningStore(downloads: downloads, fileURL: file, defaults: defaults, ownerDefaults: ownerDefaults), downloads)
     }
 
     private func onPhone(_ downloads: DownloadStore) -> Set<String> { Set(downloads.items.map(\.id)) }
@@ -288,6 +292,65 @@ private let start = Date(timeIntervalSince1970: 1_800_000_000)
         downloads.isMobileDataAllowed = false
         let (_, later) = makeStores(defaults: defaults)
         #expect(!later.isMobileDataAllowed)
+    }
+
+    @Test func aNewInstallOfSomebodyElseKeepsNothingByItselfAndCountsEverySong() {
+        let defaults = freshDefaults()
+        let (store, downloads) = makeStores(defaults: defaults, ownerDefaults: false)
+        store.record(song("bn", title: "আমার সোনার বাংলা"), at: start)
+        #expect(!store.keepsTopDownloaded && store.sharesTop && !downloads.isMobileDataAllowed)
+        #expect(store.top.map(\.id) == ["bn"] && downloads.items.isEmpty && downloads.collections.isEmpty)
+
+        // Turned on by the listener it keeps the songs, over Wi-Fi only, and none of the owner's defaults come with it.
+        store.keepsTopDownloaded = true
+        #expect(onPhone(downloads) == ["bn"] && !downloads.isMobileDataAllowed)
+        let later = ListeningStore(downloads: downloads, defaults: defaults)
+        #expect(later.keepsTopDownloaded && later.sharesTop && !later.leavesOutBengali && !downloads.isMobileDataAllowed)
+    }
+
+    @Test func theOwnersNewInstallHasTheirDefaults() {
+        let (store, downloads) = makeStores()
+        #expect(store.keepsTopDownloaded && store.sharesTop && store.leavesOutBengali && downloads.isMobileDataAllowed)
+    }
+
+    @Test(arguments: [true, false]) func sharingIsOnUntilTurnedOffAndThatIsKept(ownerDefaults: Bool) {
+        let defaults = freshDefaults()
+        let (store, downloads) = makeStores(defaults: defaults, ownerDefaults: ownerDefaults)
+        #expect(store.sharesTop)
+        store.sharesTop = false
+        let later = ListeningStore(downloads: downloads, defaults: defaults, ownerDefaults: ownerDefaults)
+        #expect(!later.sharesTop)
+    }
+
+    /// An install from before version 1.1, which never wrote down that the top songs are kept.
+    @Test(arguments: [true, false]) func anOlderInstallGoesOnAsItWas(mobileData: Bool) {
+        let file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let defaults = freshDefaults()
+        let (before, downloads) = makeStores(defaults: defaults, file: file)
+        for index in 0..<100 { before.record(song("s\(index)"), at: start.addingTimeInterval(Double(index))) }
+        for _ in 0..<3 { before.record(song("bn", title: "আমার সোনার বাংলা"), at: start.addingTimeInterval(200)) }
+        downloads.isMobileDataAllowed = mobileData
+        let kept = downloads.songs(of: ListeningStore.topCollectionID).map(\.id), settings = settings(defaults)
+        #expect(kept.count == 100)
+
+        let updated = ListeningStore(downloads: downloads, fileURL: file, defaults: defaults, ownerDefaults: false)
+        #expect(settings == self.settings(defaults))
+        #expect(updated.keepsTopDownloaded && updated.sharesTop && downloads.isMobileDataAllowed == mobileData)
+        updated.record(song("s99"), at: start.addingTimeInterval(300))
+        #expect(Set(downloads.songs(of: ListeningStore.topCollectionID).map(\.id)) == Set(kept))
+    }
+
+    private func settings(_ defaults: UserDefaults) -> [String: Bool?] {
+        let keys = ["listening.keepsTopDownloaded", "listening.didAllowMobileData", "listening.sharesTop", "downloads.mobileData"]
+        return Dictionary(uniqueKeysWithValues: keys.map { ($0, defaults.object(forKey: $0) as? Bool) })
+    }
+
+    @Test func aKeptListWithoutItsSettingsStaysOnThePhone() {
+        let (first, downloads) = makeStores()
+        first.record(song("a"), at: start)
+        let other = ListeningStore(downloads: downloads, defaults: freshDefaults(), ownerDefaults: false)
+        #expect(other.keepsTopDownloaded && onPhone(downloads) == ["a"])
     }
 
     @Test func theCountsStayBounded() {

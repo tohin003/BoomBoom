@@ -1,5 +1,6 @@
 package io.github.boomboom.ui.design
 
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,10 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,8 +39,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
+import coil3.memory.MemoryCache
+import coil3.request.ImageRequest
 import io.github.boomboom.models.Artwork
 import io.github.boomboom.models.Thumbnail
+import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -88,16 +96,43 @@ fun ArtworkView(
             )
         }
         if (url != null) {
-            AsyncImage(
-                model = url,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-                onState = { isLoaded = it is AsyncImagePainter.State.Success },
-            )
+            val context = LocalPlatformContext.current
+            // A cover already on screen in another size stands in until this size is here.
+            val request = remember(url, context) {
+                ImageRequest.Builder(context).data(url).placeholderMemoryCacheKey(seenCovers[coverKey(url)]).build()
+            }
+            // A cover that could not be fetched is asked for again when the phone gets its connection back.
+            val returns = LocalNetworkReturns.current
+            var attempt by remember(url) { mutableIntStateOf(returns) }
+            if (returns != attempt && !isLoaded) {
+                LaunchedEffect(returns) {
+                    // A network that has just come up needs a moment before names resolve.
+                    delay(1200)
+                    attempt = returns
+                }
+            }
+            key(attempt) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    onState = { state ->
+                        isLoaded = state is AsyncImagePainter.State.Success
+                        val key = (state as? AsyncImagePainter.State.Success)?.result?.memoryCacheKey
+                        if (key != null) seenCovers.put(coverKey(url), key)
+                    },
+                )
+            }
         }
     }
 }
+
+/** Where the picture cache has a cover, whatever size it was fetched at. Main thread only. */
+private val seenCovers = LruCache<String, MemoryCache.Key>(300)
+
+/** The address without the size Google's servers take after the last "=". */
+private fun coverKey(url: String): String = url.substringBeforeLast('=')
 
 /**
  * Invented cover art that needs no network, for previews and tests: a tiny two-colour picture with a soft disc,
@@ -126,6 +161,11 @@ object PreviewArt {
     }
 
     private fun draw(seed: String, width: Int, height: Int): ImageBitmap {
+        // "plain-ffffff": one flat colour, for the covers a page is hardest to read on.
+        if (seed.startsWith("plain-")) {
+            val flat = Color(0xFF000000 or seed.removePrefix("plain-").toLong(16))
+            return ImageBitmap(width, height).also { Canvas(it).drawRect(0f, 0f, width.toFloat(), height.toFloat(), Paint().apply { color = flat }) }
+        }
         val hash = stableHash(seed)
         val hue = (hash % 360) / 360.0
         val first = hsb(hue, 0.62, 0.92)

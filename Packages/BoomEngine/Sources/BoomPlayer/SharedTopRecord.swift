@@ -24,13 +24,35 @@ struct TopRecord: Codable, Equatable, Sendable {
     static let maxOut = 40
     static let maxLength = 1600
 
-    /// A record cut to what one may hold: songs go from the end of the list.
-    init(device: String, version: Int, songs: [Entry], out: [String]) {
+    /// A record cut to what one may hold. First go the songs that are not in `list`, the fewest plays first, then songs from
+    /// the end of `list`; kept-out songs only when there is no room for one song.
+    /// - Parameters:
+    ///   - limit: The most characters its text may have.
+    ///   - list: The devices' list with this record in full. Empty: songs go from the end.
+    init(device: String, version: Int, songs: [Entry], out: [String], limit: Int = Self.maxLength, list: [Entry] = []) {
         self.device = device
         self.version = version
         self.songs = Array(songs.prefix(Self.maxSongs))
         self.out = Array(out.prefix(Self.maxOut))
-        while text.count > Self.maxLength, !self.songs.isEmpty { self.songs.removeLast() }
+        // Counted with the version it is written with, so that the list made from it before is the one written.
+        var length = text.utf8.count + max(0, 10 - String(version).count)
+        guard length > limit else { return }
+        let place = Dictionary(list.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let songs = self.songs
+        var group = Dictionary(grouping: songs, by: \.plays).mapValues(\.count)
+        var gone = Set<String>()
+        for (_, song) in songs.enumerated().sorted(by: {
+            (place[$0.element.id] ?? .max, $0.offset) > (place[$1.element.id] ?? .max, $1.offset)
+        }) where length > limit {
+            gone.insert(song.id)
+            group[song.plays, default: 1] -= 1
+            length -= 11 + (group[song.plays] == 0 ? " \(song.plays)=".count : 0)
+        }
+        self.songs.removeAll { gone.contains($0.id) }
+        while length > limit, !self.out.isEmpty {
+            self.out.removeLast()
+            length -= 11 + (self.out.isEmpty ? " 0=".count : 0)
+        }
     }
 
     // MARK: Text
@@ -107,9 +129,20 @@ enum SharedTopText {
     private static let marker = "BoomBoomTop100"
     private static let format = 1
 
-    // shortcut: the text holds three devices (the writer and the two newest others), because the service takes 5,000
-    // characters. A second playlist for more text when somebody uses a fourth device every day.
-    static let maxOthers = 2
+    // shortcut: the text holds six devices (the writer and the five newest others), because the service takes 5,000
+    // characters. A second playlist for more text when somebody uses a seventh device every day.
+    static let maxOthers = 5
+    static let maxLength = 4900
+    /// Room every device leaves free, enough for the record of a new one without songs. Seeing its name there, the others
+    /// make room at their next look.
+    static let newcomer = 50
+
+    /// The most characters this device's record may have beside the others': an even share, and never more than they leave.
+    static func room(beside others: [TopRecord]) -> Int {
+        let all = maxLength - newcomer - write([]).utf8.count
+        let free = all - others.reduce(0) { $0 + $1.text.utf8.count + 1 } - 1
+        return min(TopRecord.maxLength, all / (others.count + 1) - 1, free)
+    }
 
     static func write(_ records: [TopRecord]) -> String {
         ([intro, "", "\(marker) \(format)"] + records.sorted { $0.device < $1.device }.map(\.text)).joined(separator: "\n")

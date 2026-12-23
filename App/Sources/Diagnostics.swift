@@ -15,6 +15,8 @@ import Foundation
 ///   -BoomSoundTest 1      with -BoomPlay: plays the same ten seconds of the song under several sound settings and
 ///                         prints how loud each comes out ("BOOM sound ..."). The listener's own settings are
 ///                         neither used nor changed.
+///   -BoomUpdateFeed <path of a file | http://localhost…>   looks for a newer version there; only a test copy or a Debug
+///                         build does, and without it neither looks by itself
 /// Lines start with "BOOM" so they are easy to pick out of the device console.
 @MainActor
 final class Diagnostics {
@@ -148,6 +150,21 @@ final class Diagnostics {
 }
 
 extension Diagnostics {
+    private static let mayBeTested: Bool = {
+        #if DEBUG
+        true
+        #else
+        BuildInfo.isTestCopy(Bundle.main.bundleIdentifier ?? "")
+        #endif
+    }()
+
+    /// Where a test run looks for a newer version.
+    static let updateSource: UpdateSource? = mayBeTested
+        ? UserDefaults.standard.string(forKey: "BoomUpdateFeed").flatMap(UpdateSource.test) : nil
+
+    /// Tests never ask the real address by themselves.
+    static var looksForUpdates: Bool { !mayBeTested || updateSource != nil }
+
     /// Diagnostic launches can open straight onto a screen: -BoomStart explore | library | settings | charts |
     /// moods | downloads | top | search:<words> | suggest:<words> | album:<id> | artist:<id> | playlist:<id>
     /// | history.

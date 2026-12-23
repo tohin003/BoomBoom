@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.boomboom.logic.AppServices
 import io.github.boomboom.logic.EqualizerStore
 import io.github.boomboom.logic.KotlinSoundMath
+import io.github.boomboom.logic.SoundOutput
 import io.github.boomboom.logic.SoundSettings
 import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertEquals
@@ -103,6 +104,27 @@ class SoundBehaviourTests : PlayerTest() {
         for (band in 1..6) assertEquals("band $band", 6f, gains[band], 0.15f)
         for (band in listOf(0, 7, 8, 9)) assertEquals("band $band", 0f, gains[band])
         assertTrue("each new band ticks", haptics.played.count { it == HapticFeedbackType.SegmentFrequentTick } >= 5)
+    }
+
+    @Test
+    fun theSeparationSwitchTellsTheStore() {
+        open { it.setEnabled(false) }
+        compose.onNodeWithTag("sound.separation").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertFalse(equalizer.isSeparationEnabled)
+        compose.onNodeWithTag("sound.separation").performClick()
+        compose.waitForIdle()
+        assertTrue(equalizer.isSeparationEnabled)
+    }
+
+    @Test
+    fun withHeadphonesTheSeparationCardSaysItRestsAndStaysUsable() {
+        open { it.outputChanged(SoundOutput("headphones", "Headphones")) }
+        compose.onNodeWithTag("sound.separation").performScrollTo()
+        compose.onNodeWithText("Rests while headphones or other speakers play.").assertExists()
+        compose.onNodeWithTag("sound.separation").performClick()
+        compose.waitForIdle()
+        assertFalse(equalizer.isSeparationEnabled)
     }
 
     @Test
@@ -201,6 +223,7 @@ class SoundBehaviourTests : PlayerTest() {
         compose.runOnIdle { equalizer.setBoost(2f) }
         assertEquals(null, equalizer.selectedPresetId)
         compose.onNode(hasText("Loud night") and hasClickAction()).performClick()
+        compose.onNodeWithTag("sound.replace.confirm").performClick()
         assertEquals(6f, equalizer.settings.boost)
         assertEquals(4f, gains[0])
     }

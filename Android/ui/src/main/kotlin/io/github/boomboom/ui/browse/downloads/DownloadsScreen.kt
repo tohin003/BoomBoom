@@ -211,7 +211,7 @@ fun DownloadsScreen() {
                         }
                     }
                     val playable = shown.filter { it.isDownloaded }
-                    items(shown, key = { "song:" + it.id }) { item ->
+                    items(shown, key = { "song:" + it.id }, contentType = { "song" }) { item ->
                         SwipeToRemove(
                             enabled = !mode.isSelecting, onRemove = { services.listening.removeDownloads(setOf(item.id)) },
                             modifier = Modifier
@@ -244,7 +244,7 @@ fun DownloadsScreen() {
                             )
                         }
                     }
-                    items(state.collections, key = { "collection:" + it.id }) { collection ->
+                    items(state.collections, key = { "collection:" + it.id }, contentType = { "collection" }) { collection ->
                         // A whole album or playlist goes only once the listener says so.
                         SwipeToRemove(
                             enabled = !mode.isSelecting, asksFirst = true,

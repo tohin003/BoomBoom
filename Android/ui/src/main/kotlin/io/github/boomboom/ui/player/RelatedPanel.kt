@@ -56,7 +56,7 @@ internal fun RelatedPanel(extras: PlayerExtras) {
                         contentPadding = PaddingValues(top = 20.dp, bottom = 44.dp),
                         verticalArrangement = Arrangement.spacedBy(BoomMetrics.shelfSpacing),
                     ) {
-                        itemsIndexed(shelves, key = { index, shelf -> "$index|${shelf.id}" }) { _, shelf -> ShelfView(shelf) }
+                        itemsIndexed(shelves, key = { index, shelf -> "$index|${shelf.id}" }, contentType = { _, shelf -> shelf.layout }) { _, shelf -> ShelfView(shelf) }
                     }
                 }
             }

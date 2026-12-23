@@ -6,6 +6,7 @@ import io.github.boomboom.models.Song
 import io.github.boomboom.models.SongsContinuation
 import io.github.boomboom.models.WatchEndpoint
 import io.github.boomboom.models.WatchQueue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -24,8 +25,12 @@ private class StubAPI : StubMusicAPI() {
     var radioLength = 5
     var moreLength = 3
 
+    /** Answers that wait until the test lets them go, by their request ("more-abc", or a song's id for its radio). */
+    val held = mutableMapOf<String, CompletableDeferred<Unit>>()
+
     override suspend fun watchQueue(endpoint: WatchEndpoint): WatchQueue {
         val seed = endpoint.videoId ?: endpoint.playlistId ?: "x"
+        held[seed]?.await()
         val first = Song(videoId = seed, title = "Song $seed", duration = 200.0)
         val rest = (1..radioLength).map { Song(videoId = "$seed-r$it", title = "Radio $it", duration = 180.0) }
         return WatchQueue(
@@ -34,9 +39,12 @@ private class StubAPI : StubMusicAPI() {
         )
     }
 
-    override suspend fun watchQueueContinuation(token: String) = SongsContinuation(
-        (1..moreLength).map { Song(videoId = "$token-$it", title = "More $it", duration = 150.0) }, null,
-    )
+    override suspend fun watchQueueContinuation(token: String): SongsContinuation {
+        held[token]?.await()
+        return SongsContinuation(
+            (1..moreLength).map { Song(videoId = "$token-$it", title = "More $it", duration = 150.0) }, null,
+        )
+    }
 
     override suspend fun lyrics(browseId: String) = Lyrics(lines = listOf(Lyrics.Line(text = browseId)))
 }
@@ -614,6 +622,45 @@ class PlayerStoreTests {
         }
         assertEquals(shuffled(7), shuffled(7))
         assertNotEquals(shuffled(7), shuffled(8))
+    }
+
+    @Test
+    fun aSlowRequestForAnEarlierQueueDoesNotHoldUpTheNewOnes() = runTest {
+        val api = StubAPI().apply { radioLength = 1; held["more-a"] = CompletableDeferred() }
+        val (store, _) = makeStore(api)
+        store.play(WatchEndpoint(videoId = "a"))
+        runCurrent()
+        store.next()
+        runCurrent()
+        store.play(WatchEndpoint(videoId = "b"))
+        runCurrent()
+        store.next()
+        runCurrent()
+        assertEquals(listOf("b", "b-r1", "more-b-1", "more-b-2", "more-b-3"), store.queue.map { it.song.videoId })
+    }
+
+    @Test
+    fun songsOfTheOldQueueDoNotJoinTheOneAnEndpointStarted() = runTest {
+        val api = StubAPI().apply {
+            radioLength = 1
+            held["more-a"] = CompletableDeferred()
+            held["b"] = CompletableDeferred()
+            held["more-b"] = CompletableDeferred()
+        }
+        val (store, _) = makeStore(api)
+        store.play(WatchEndpoint(videoId = "a"))
+        runCurrent()
+        // The old queue asks for more while the new one is still on its way.
+        store.play(WatchEndpoint(videoId = "b"))
+        store.next()
+        runCurrent()
+        api.held.getValue("b").complete(Unit)
+        runCurrent()
+        assertEquals(listOf("b", "b-r1"), store.queue.map { it.song.videoId })
+        api.held.getValue("more-a").complete(Unit)
+        runCurrent()
+        assertEquals(listOf("b", "b-r1"), store.queue.map { it.song.videoId })
+        assertFalse(store.isLoadingQueue)
     }
 }
 

@@ -5,9 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -49,8 +50,11 @@ import io.github.boomboom.logic.QueueSource
 import io.github.boomboom.models.ArtistPage
 import io.github.boomboom.models.Artwork
 import io.github.boomboom.models.BrowseEndpoint
+import io.github.boomboom.models.MusicItem
 import io.github.boomboom.models.Shelf
+import io.github.boomboom.ui.browse.LoadState
 import io.github.boomboom.ui.browse.LoadStateView
+import io.github.boomboom.ui.browse.LocalBackStackEntry
 import io.github.boomboom.ui.browse.PageBarHeight
 import io.github.boomboom.ui.browse.PageFrame
 import io.github.boomboom.ui.browse.RefreshBox
@@ -66,6 +70,7 @@ import io.github.boomboom.ui.design.BoomMetrics
 import io.github.boomboom.ui.design.CircleIconButton
 import io.github.boomboom.ui.design.ExpandableText
 import io.github.boomboom.ui.design.LoadingStyle
+import io.github.boomboom.ui.design.LoadingView
 import io.github.boomboom.ui.design.LocalAppScope
 import io.github.boomboom.ui.design.LocalAppServices
 import io.github.boomboom.ui.design.PillButton
@@ -78,6 +83,9 @@ import io.github.boomboom.ui.design.rememberItemActions
 /** How tall the artist's picture is, below the status bar. */
 private val BannerHeight = 340.dp
 
+/** Where the artist's name begins, below the bar. */
+private val NameTop = BannerHeight - 150.dp - PageBarHeight
+
 /** An artist: a wide banner with the name over it, the audience, Subscribe / Radio / Shuffle / Play, shelves, About. */
 @Composable
 fun ArtistScreen(id: String) {
@@ -88,12 +96,24 @@ fun ArtistScreen(id: String) {
     val isTitleShown by list.scrolledPast(BannerHeight - 120.dp - PageBarHeight)
     LaunchedEffect(Unit) { model.loadIfNeeded() }
     val page = model.state.valueOrNull
+    val card = (LocalBackStackEntry.current.card as? MusicItem.OfArtist)?.artist?.takeIf { model.state == LoadState.Loading }
+    val picture = page?.let { if (it.banner.isEmpty) it.artist.artwork else it.banner } ?: card?.artwork
 
     PageFrame(
         page?.artist?.name ?: "", isTitleShown,
-        backdrop = page?.let { { ArtistBanner(if (it.banner.isEmpty) it.artist.artwork else it.banner, list) } },
+        backdrop = picture?.let { { ArtistBanner(it, list) } },
     ) {
-        LoadStateView(model.state, retry = { model.retry() }, style = LoadingStyle.ARTIST) { loaded ->
+        LoadStateView(
+            model.state, retry = { model.retry() }, style = LoadingStyle.ARTIST,
+            arrival = card?.let {
+                {
+                    Column(Modifier.fillMaxSize().clipToBounds()) {
+                        ArtistName(it.name, Modifier.padding(horizontal = BoomMetrics.margin).padding(top = NameTop))
+                        LoadingView(LoadingStyle.ROWS, Modifier.padding(top = BoomMetrics.shelfSpacing))
+                    }
+                }
+            },
+        ) { loaded ->
             val source = QueueSource(
                 QueueSource.Kind.ARTIST, "Artist", loaded.artist.name,
                 BrowseEndpoint(loaded.artist.id, pageType = BrowseEndpoint.PageType.ARTIST),
@@ -108,7 +128,7 @@ fun ArtistScreen(id: String) {
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
                     item(key = "header") { ArtistHeader(loaded, model, source) }
-                    items(loaded.shelves, key = { "shelf:" + it.id }) { shelf ->
+                    items(loaded.shelves, key = { "shelf:" + it.id }, contentType = { it.layout }) { shelf ->
                         if (shelf.id == firstList) {
                             ShelfView(
                                 shelf, Modifier.padding(top = BoomMetrics.shelfSpacing),
@@ -136,49 +156,60 @@ private fun ArtistHeader(page: ArtistPage, model: ArtistModel, source: QueueSour
         Modifier
             .fillMaxWidth()
             .padding(horizontal = BoomMetrics.margin)
-            .padding(top = BannerHeight - 190.dp - PageBarHeight + 40.dp, bottom = 4.dp),
+            .padding(top = NameTop, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            page.artist.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(
-                fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp,
-                color = BoomColor.textPrimary, shadow = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 24f),
-            ),
-            modifier = Modifier
-                .semantics { heading() }
-                .testTag("artist.name"),
-        )
+        ArtistName(page.artist.name)
         val audience = listOfNotNull(page.monthlyListenersText, page.subscribersText)
         if (audience.isNotEmpty()) {
             Text(audience.joinToString(" • "), style = BoomFont.itemSubtitle, color = BoomColor.textSecondary)
         }
-        Row(
+        // Large text on a narrow phone: Shuffle and Play go to a line of their own.
+        FlowRow(
             Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            val subscribed = model.subscription.isOn
-            PillButton(
-                if (subscribed) "Subscribed" else "Subscribe",
-                { if (session.isSignedIn) model.toggleSubscription() else actions.navigator.signIn() },
-                Modifier
-                    .semantics { selected = subscribed }
-                    .testTag("artist.subscribe"),
-            )
-            val radio = page.radio
-            PillButton(
-                "Radio", { radio?.let { services.player.play(it, source) } }, style = PillStyle.TONAL,
-                icon = Icons.Outlined.Sensors, enabled = radio != null,
-            )
-            Spacer(Modifier.weight(1f))
-            val shuffle = page.shuffle
-            CircleIconButton(Icons.Filled.Shuffle, "Shuffle", { shuffle?.let { services.player.play(it, source, shuffled = true) } }, enabled = shuffle != null)
-            AccentPlayButton({ playTopSongs(page, source, actions) }, size = 56.dp, modifier = Modifier.testTag("artist.play"))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val subscribed = model.subscription.isOn
+                PillButton(
+                    if (subscribed) "Subscribed" else "Subscribe",
+                    { if (session.isSignedIn) model.toggleSubscription() else actions.navigator.signIn() },
+                    Modifier
+                        .semantics { selected = subscribed }
+                        .testTag("artist.subscribe"),
+                )
+                val radio = page.radio
+                PillButton(
+                    "Radio", { radio?.let { services.player.play(it, source) } }, style = PillStyle.TONAL,
+                    icon = Icons.Outlined.Sensors, enabled = radio != null,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val shuffle = page.shuffle
+                CircleIconButton(Icons.Filled.Shuffle, "Shuffle", { shuffle?.let { services.player.play(it, source, shuffled = true) } }, enabled = shuffle != null)
+                AccentPlayButton({ playTopSongs(page, source, actions) }, size = 56.dp, modifier = Modifier.testTag("artist.play"))
+            }
         }
     }
+}
+
+/** The artist's name, big, at the foot of the banner. */
+@Composable
+private fun ArtistName(name: String, modifier: Modifier = Modifier) {
+    Text(
+        name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        style = TextStyle(
+            fontSize = 40.sp, lineHeight = 44.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp,
+            color = BoomColor.textPrimary, shadow = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 24f),
+        ),
+        modifier = modifier
+            .semantics { heading() }
+            .testTag("artist.name"),
+    )
 }
 
 private fun playTopSongs(page: ArtistPage, source: QueueSource, actions: io.github.boomboom.ui.design.ItemActions) {

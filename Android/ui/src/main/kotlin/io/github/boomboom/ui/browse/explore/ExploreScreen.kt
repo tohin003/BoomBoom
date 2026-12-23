@@ -93,7 +93,7 @@ fun ExploreScreen() {
                         BrowsePageModel.Shelves.Switching -> item(key = "switching") {
                             LoadingView(modifier = Modifier.padding(top = BoomMetrics.shelfSpacing))
                         }
-                        is BrowsePageModel.Shelves.Shown -> items(shelves.list.content, key = { "shelf:" + it.id }) { shelf ->
+                        is BrowsePageModel.Shelves.Shown -> items(shelves.list.content, key = { "shelf:" + it.id }, contentType = { it.layout }) { shelf ->
                             ShelfView(shelf, Modifier.padding(top = BoomMetrics.shelfSpacing))
                         }
                     }

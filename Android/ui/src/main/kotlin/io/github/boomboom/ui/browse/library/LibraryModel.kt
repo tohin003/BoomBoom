@@ -19,11 +19,16 @@ import io.github.boomboom.ui.browse.userMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /** The items of one Library section, in the order YouTube Music lists them, and where the next part stands. */
 data class LibraryContent(val items: List<MusicItem>, val more: MoreState) {
     val songs: List<Song> get() = items.mapNotNull { it.asSong }
+
+    /** Without [playlists]: the one that carries My Top 100 between the devices is shown as that page only. */
+    fun hiding(playlists: Set<String>): LibraryContent =
+        if (playlists.isEmpty()) this else copy(items = items.filter { it.asPlaylist?.id !in playlists })
 }
 
 /** A short message about something that did not work, shown as a dialog. */
@@ -33,15 +38,11 @@ data class LibraryNotice(val title: String, val message: String)
 val PlaylistItem.isOwn: Boolean get() = id.startsWith("PL")
 
 /**
- * The Library tab's data: every section keeps its own state, so switching sections shows what was loaded before and
+ * The Library tab's data: every section keeps its own state, so opening one again shows what was loaded before and
  * an answer can never land in a section it was not asked for. Main thread only.
  */
 class LibraryModel(private val api: MusicAPI, private val scope: CoroutineScope) {
     private val states = mutableStateMapOf<LibrarySection, LoadState<LibraryContent>>()
-
-    /** The section on screen: a chip tap changes it. */
-    var section by mutableStateOf(LibrarySection.PLAYLISTS)
-        private set
 
     var notice by mutableStateOf<LibraryNotice?>(null)
 
@@ -57,12 +58,6 @@ class LibraryModel(private val api: MusicAPI, private val scope: CoroutineScope)
 
     fun state(of: LibrarySection): LoadState<LibraryContent> = states[of] ?: LoadState.Loading
 
-    fun select(section: LibrarySection) {
-        if (section == this.section) return
-        cancelLoadingMore()
-        this.section = section
-    }
-
     /** Forgets everything when the active account changed since the last call: the library is that account's. */
     fun sync(revision: Int) {
         if (revision == knownRevision) return
@@ -76,7 +71,7 @@ class LibraryModel(private val api: MusicAPI, private val scope: CoroutineScope)
         states.clear()
     }
 
-    fun cancelLoadingMore() {
+    private fun cancelLoadingMore() {
         mores.values.forEach { it.cancel() }
         for ((section, state) in states.toMap()) {
             val content = (state as? LoadState.Loaded)?.value ?: continue
@@ -105,6 +100,23 @@ class LibraryModel(private val api: MusicAPI, private val scope: CoroutineScope)
                 .onFailure { error -> if (!state(section).isLoaded) states[section] = LoadState.Failed(userMessage(error)) }
         }
     }
+
+    /**
+     * The newest playlists and albums. Each list comes newest first and without dates, so the two take turns. Waits for
+     * both, and fails only when neither could be had.
+     */
+    fun recentlyAdded(hiding: Set<String> = emptySet()): LoadState<LibraryContent> {
+        val both = recentSections.map { state(it) }
+        if (LoadState.Loading in both) return LoadState.Loading
+        val lists = both.mapNotNull { (it as? LoadState.Loaded)?.value?.hiding(hiding)?.items }
+        if (lists.isEmpty()) return both.first()
+        val turns = (0 until RECENT_LIMIT).flatMap { place -> lists.mapNotNull { it.getOrNull(place) } }
+        return LoadState.Loaded(LibraryContent(turns.take(RECENT_LIMIT), MoreState.End))
+    }
+
+    fun refreshRecent(): Job = scope.launch { recentSections.map { refresh(it) }.joinAll() }
+
+    fun retryRecent() = recentSections.forEach { retry(it) }
 
     fun loadMore(section: LibrarySection) {
         val loaded = states[section] as? LoadState.Loaded ?: return
@@ -158,6 +170,11 @@ class LibraryModel(private val api: MusicAPI, private val scope: CoroutineScope)
     }
 
     companion object {
+        const val RECENT_LIMIT = 8
+
+        /** The lists that "Recently added" is made of. */
+        val recentSections = listOf(LibrarySection.PLAYLISTS, LibrarySection.ALBUMS)
+
         /**
          * One flat list of the page's items. Playlists leave out "Liked music", which has its own row; repeats are
          * dropped so that every row has an identity of its own.

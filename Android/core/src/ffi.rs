@@ -63,6 +63,79 @@ impl Default for SoundParams {
     }
 }
 
+pub const BOOM_DSP_POINTS: usize = 16;
+
+/// `BoomPoint` in `BoomSound.h`: one point of the parametric equaliser.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Point {
+    pub id: u64,
+    /// `BoomPointKind`: bell, low shelf, high shelf, low cut, high cut, notch (0...5).
+    pub kind: u32,
+    pub enabled: bool,
+    pub frequency: f64,
+    pub gain_db: f64,
+    pub q: f64,
+}
+
+pub const BOOM_POINT_KINDS: u32 = 6;
+
+/// `BoomSound` in `BoomSound.h`: everything the processor is told.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sound {
+    pub params: SoundParams,
+    /// `BoomEqualizerMode`: the ten bands (0) or the points (1).
+    pub mode: u32,
+    pub point_count: u32,
+    pub points: [Point; BOOM_DSP_POINTS],
+    pub full: bool,
+}
+
+impl From<SoundParams> for Sound {
+    fn from(params: SoundParams) -> Self {
+        Sound { params, ..Sound::default() }
+    }
+}
+
+impl Sound {
+    /// Points beyond the sixteenth are left out.
+    pub fn parametric(params: SoundParams, points: &[Point]) -> Sound {
+        let count = points.len().min(BOOM_DSP_POINTS);
+        let mut sound = Sound { params, mode: 1, point_count: count as u32, ..Sound::default() };
+        sound.points[..count].copy_from_slice(&points[..count]);
+        sound
+    }
+}
+
+/// `BoomLoudness` in `BoomSound.h`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loudness {
+    pub before: f32,
+    pub after: f32,
+    pub valid: bool,
+}
+
+// The places the C compiler gives them, which `layout.c` checks from the other side.
+const _: () = {
+    use std::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<SoundParams>() == 92 && offset_of!(SoundParams, band_gain_db) == 4);
+    assert!(offset_of!(SoundParams, preamp_db) == 44 && offset_of!(SoundParams, headroom_db) == 48);
+    assert!(offset_of!(SoundParams, bass_db) == 52 && offset_of!(SoundParams, treble_db) == 56);
+    assert!(offset_of!(SoundParams, boost_db) == 60 && offset_of!(SoundParams, limiter) == 64);
+    assert!(offset_of!(SoundParams, balance) == 68 && offset_of!(SoundParams, width) == 72);
+    assert!(offset_of!(SoundParams, deep_bass) == 76 && offset_of!(SoundParams, air) == 80);
+    assert!(offset_of!(SoundParams, crossfeed) == 84 && offset_of!(SoundParams, spatial) == 88);
+    assert!(size_of::<Point>() == 40 && align_of::<Point>() == 8);
+    assert!(offset_of!(Point, id) == 0 && offset_of!(Point, kind) == 8 && offset_of!(Point, enabled) == 12);
+    assert!(offset_of!(Point, frequency) == 16 && offset_of!(Point, gain_db) == 24 && offset_of!(Point, q) == 32);
+    assert!(size_of::<Sound>() == 752 && offset_of!(Sound, mode) == 92 && offset_of!(Sound, point_count) == 96);
+    assert!(offset_of!(Sound, points) == 104 && offset_of!(Sound, full) == 744);
+    assert!(size_of::<Loudness>() == 12 && offset_of!(Loudness, after) == 4 && offset_of!(Loudness, valid) == 8);
+    assert!(size_of::<Levels>() == 20 && offset_of!(Levels, gain_reduction_db) == 16);
+};
+
 /// `BoomLevels` in `BoomDSP.h`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -95,24 +168,26 @@ unsafe extern "C" {
     pub fn boom_renderer_is_idle(renderer: *const BoomRenderer) -> bool;
     pub fn boom_renderer_render(renderer: *mut BoomRenderer, left: *mut f32, right: *mut f32, frames: u32) -> bool;
 
-    pub fn boom_dsp_create(sample_rate: c_double) -> *mut BoomDSP;
+    pub fn boom_dsp_create_full(sample_rate: c_double) -> *mut BoomDSP;
     pub fn boom_dsp_destroy(dsp: *mut BoomDSP);
     pub fn boom_dsp_band_frequency(band: u32) -> c_double;
     pub fn boom_dsp_latency(dsp: *const BoomDSP) -> u32;
-    pub fn boom_dsp_set_params(dsp: *mut BoomDSP, params: *const SoundParams);
+    pub fn boom_dsp_set_sound(dsp: *mut BoomDSP, sound: *const Sound);
+    pub fn boom_dsp_loudness(dsp: *mut BoomDSP) -> Loudness;
     pub fn boom_dsp_process(dsp: *mut BoomDSP, left: *mut f32, right: *mut f32, frames: u32, input_silent: bool)
     -> bool;
     pub fn boom_dsp_set_head_turn(dsp: *mut BoomDSP, radians: f32);
+    pub fn boom_dsp_set_separation(dsp: *mut BoomDSP, amount: f32, degrees: f32);
     pub fn boom_dsp_take_levels(dsp: *mut BoomDSP, levels: *mut Levels);
     pub fn boom_dsp_spectrum(dsp: *mut BoomDSP, decibels: *mut f32, bands: u32, low_hz: c_double, high_hz: c_double);
-    pub fn boom_dsp_response(
-        params: *const SoundParams,
+    pub fn boom_sound_response(
+        sound: *const Sound,
         sample_rate: c_double,
         frequencies: *const c_double,
         count: u32,
         decibels: *mut c_double,
     );
-    pub fn boom_dsp_peak_response(params: *const SoundParams, sample_rate: c_double) -> c_double;
+    pub fn boom_sound_peak_response(sound: *const Sound, sample_rate: c_double) -> c_double;
 }
 
 /// A ring pointer that may be handed between threads: the ring's own functions are what make that safe (one writer,
@@ -168,7 +243,7 @@ unsafe impl Sync for Dsp {}
 
 impl Dsp {
     pub fn new(sample_rate: f64) -> Dsp {
-        let raw = unsafe { boom_dsp_create(sample_rate) };
+        let raw = unsafe { boom_dsp_create_full(sample_rate) };
         assert!(!raw.is_null(), "no memory for the sound processor");
         Dsp { raw }
     }
@@ -181,8 +256,8 @@ impl Dsp {
         unsafe { boom_dsp_latency(self.raw) }
     }
 
-    pub fn set_params(&self, params: &SoundParams) {
-        unsafe { boom_dsp_set_params(self.raw, params) }
+    pub fn set_sound(&self, sound: &Sound) {
+        unsafe { boom_dsp_set_sound(self.raw, sound) }
     }
 
     /// The audio thread. Returns true when the output is all zeros.
@@ -195,10 +270,20 @@ impl Dsp {
         unsafe { boom_dsp_set_head_turn(self.raw, radians) }
     }
 
+    pub fn set_separation(&self, amount: f32, degrees: f32) {
+        unsafe { boom_dsp_set_separation(self.raw, amount, degrees) }
+    }
+
     pub fn take_levels(&self) -> Levels {
         let mut levels = Levels::default();
         unsafe { boom_dsp_take_levels(self.raw, &mut levels) };
         levels
+    }
+
+    /// Before and after the amplifier over the last three seconds, in LUFS; None until there is something to tell.
+    pub fn loudness(&self) -> Option<Loudness> {
+        let loudness = unsafe { boom_dsp_loudness(self.raw) };
+        loudness.valid.then_some(loudness)
     }
 
     pub fn spectrum(&self, bands: usize, low_hz: f64, high_hz: f64) -> Vec<f32> {
@@ -216,20 +301,20 @@ impl Drop for Dsp {
     }
 }
 
-/// The gain in decibels that the bands, bass and treble of `params` give at each frequency: the curve a screen draws.
-pub fn response(params: &SoundParams, sample_rate: f64, frequencies: &[f64]) -> Vec<f64> {
+/// The gain in decibels that the bands or points, bass and treble of `sound` give at each frequency: the curve a screen draws.
+pub fn response(sound: &Sound, sample_rate: f64, frequencies: &[f64]) -> Vec<f64> {
     let mut result = vec![0.0; frequencies.len()];
     if !frequencies.is_empty() {
         unsafe {
-            boom_dsp_response(params, sample_rate, frequencies.as_ptr(), frequencies.len() as u32, result.as_mut_ptr())
+            boom_sound_response(sound, sample_rate, frequencies.as_ptr(), frequencies.len() as u32, result.as_mut_ptr())
         };
     }
     result
 }
 
 /// The largest gain of that curve between 20 Hz and 20 kHz, in decibels, never below 0.
-pub fn peak_response(params: &SoundParams, sample_rate: f64) -> f64 {
-    unsafe { boom_dsp_peak_response(params, sample_rate) }
+pub fn peak_response(sound: &Sound, sample_rate: f64) -> f64 {
+    unsafe { boom_sound_peak_response(sound, sample_rate) }
 }
 
 /// The bands' centre frequencies in hertz.

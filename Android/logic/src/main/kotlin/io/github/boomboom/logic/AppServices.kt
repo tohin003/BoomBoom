@@ -20,6 +20,10 @@ class AppServices(
     val listening: ListeningStore = ListeningStore(downloads, InMemoryKeyValueStore()),
     /** Which of the listener's own playlists hold which songs. */
     val playlists: PlaylistIndex = PlaylistIndex(api),
+    /** Newer versions of the app. Null in previews: Settings then has no word about them. */
+    val updates: UpdateStore? = null,
+    /** Keeps My Top 100 the same on the listener's devices. Null in previews. */
+    val topSharing: TopSharing? = null,
 ) {
     init {
         player.onListen = { song -> listening.record(song) }

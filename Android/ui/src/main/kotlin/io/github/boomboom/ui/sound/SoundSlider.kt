@@ -44,7 +44,6 @@ import io.github.boomboom.logic.SoundSettings
 import io.github.boomboom.ui.design.BoomColor
 import io.github.boomboom.ui.design.BoomFont
 import kotlin.math.abs
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -143,7 +142,7 @@ internal enum class SoundControl(val title: String, val tag: String) {
     }
 
     fun accessibilityValue(value: Float): String = when (this) {
-        BOOST -> "${decibels(value)}, ${percent(value)} level"
+        BOOST -> decibels(value)
         WIDTH -> if (value == 0f) "Mono" else if (value == 1f) "100%, as recorded" else "${(value * 100).roundToInt()}%"
         else -> readout(value)
     }
@@ -166,9 +165,6 @@ internal enum class SoundControl(val title: String, val tag: String) {
     companion object {
         /** "0.0 dB", "+3.5 dB", "−2.0 dB". */
         fun decibels(value: Float): String = "${faderReadout(value)} dB"
-
-        /** The boost as a level: +6 dB is about twice the level, 200 %. */
-        fun percent(boost: Float): String = "${(10.0.pow(boost / 20.0) * 100).roundToInt()}%"
     }
 }
 
@@ -302,7 +298,7 @@ private fun ScaleLabels(control: SoundControl, middleFraction: Float) {
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .height(14.dp),
+            .height(with(LocalDensity.current) { 14.sp.toDp() }),
     ) {
         Text(start, style = style, color = BoomColor.textTertiary, modifier = Modifier.align(Alignment.CenterStart))
         Text(end, style = style, color = BoomColor.textTertiary, modifier = Modifier.align(Alignment.CenterEnd))

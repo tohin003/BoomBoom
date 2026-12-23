@@ -8,12 +8,16 @@ import io.github.boomboom.engine.Engine
 import io.github.boomboom.engine.PipelineEvent
 import io.github.boomboom.engine.Sound
 import io.github.boomboom.engine.SoundParams
+import io.github.boomboom.engine.SoundPoint
 import io.github.boomboom.logic.DownloadBackend
 import io.github.boomboom.logic.DownloadEvent
 import io.github.boomboom.logic.EngineState
+import io.github.boomboom.logic.EqualizerMode
+import io.github.boomboom.logic.EqualizerPoint
 import io.github.boomboom.logic.PlaybackEngine
 import io.github.boomboom.logic.PlaybackEngineDelegate
 import io.github.boomboom.logic.SoundLevels
+import io.github.boomboom.logic.SoundLoudness
 import io.github.boomboom.logic.SoundMath
 import io.github.boomboom.logic.SoundProcessing
 import io.github.boomboom.logic.SoundProfile
@@ -76,6 +80,12 @@ class LiveEngine(
         }
     private var audio: Audio = Audio.None
     private var wantsPlay = false
+        set(value) {
+            field = value
+            if (value) return
+            playheadJob?.cancel()
+            restOutputSoon()
+        }
     private var reported: EngineState? = null
 
     /** The system took the audio away (a call) while the listener wanted it playing: resume when it is given back. */
@@ -101,7 +111,7 @@ class LiveEngine(
     init {
         Thread({
             while (true) {
-                val events = Engine.pollEvents(250)
+                val events = Engine.pollEvents(Int.MAX_VALUE)
                 if (events.isNotEmpty()) main.post { events.forEach(::handle) }
             }
         }, "boom-engine-events").apply {
@@ -142,15 +152,14 @@ class LiveEngine(
         broker.setPlayhead(startAt, song.videoId)
         val failure = captured.failure
         if (failure != null) {
-            audio = Audio.Failed(failure)
-            report()
+            fail(failure)
             return
         }
         audio = Audio.Awaited(heardBefore = false)
         report()
-        startOutput()
+        if (autoplay) startOutput()
         Engine.load(captured.track, loaded.item, startAt, autoplay, loaded.gain)
-        startPlayheadReports()
+        if (autoplay) startPlayheadReports()
     }
 
     override fun prepareNext(song: Song?) {
@@ -190,6 +199,7 @@ class LiveEngine(
         wantsPlay = true
         startOutput()
         Engine.play()
+        startPlayheadReports()
         report()
     }
 
@@ -198,7 +208,6 @@ class LiveEngine(
         wantsPlay = false
         Engine.pause()
         report()
-        restOutputSoon()
     }
 
     override fun seek(seconds: Double) {
@@ -210,14 +219,12 @@ class LiveEngine(
 
     override fun stop() {
         wantsPlay = false
-        playheadJob?.cancel()
         Engine.stop()
         current = null
         next = null
         audio = Audio.None
         reported = null
         system.deactivate()
-        restOutputSoon()
     }
 
     override val position: Double
@@ -441,12 +448,22 @@ class LiveEngine(
         if (normalizationChanged) applySongGains()
     }
 
+    override fun setSeparation(amount: Float) {
+        BoomTrace.note("speaker separation $amount at ${system.speakerDegrees} degrees")
+        Engine.setSeparation(amount, system.speakerDegrees)
+    }
+
     /** Head tracking needs a sensor in the headphones; Android's is not read yet. */
     override val isHeadTrackingAvailable: Boolean get() = false
 
     override fun takeLevels(): SoundLevels {
         val levels = Engine.takeLevels()
-        return SoundLevels(levels.peakLeft, levels.peakRight, levels.rmsLeft, levels.rmsRight, levels.gainReductionDb)
+        val before = levels.loudnessBefore
+        val after = levels.loudnessAfter
+        return SoundLevels(
+            levels.peakLeft, levels.peakRight, levels.rmsLeft, levels.rmsRight, levels.gainReductionDb,
+            loudness = if (before != null && after != null) SoundLoudness(before, after) else null,
+        )
     }
 
     override fun spectrum(bands: Int): FloatArray = Engine.spectrum(bands)
@@ -483,9 +500,11 @@ class LiveEngine(
         return maxOf(0.0, Sound.peakResponse(curve(settings), SoundMath.SAMPLE_RATE))
     }
 
-    /** Only what shapes the curve: the bands, bass and treble. */
-    private fun curve(settings: SoundSettings): SoundParams =
-        SoundParams(enabled = true, bandGainDb = bands(settings.gains), bassDb = settings.bass, trebleDb = settings.treble)
+    /** Only what shapes the curve: the bands or points, bass and treble. */
+    private fun curve(settings: SoundSettings): SoundParams = SoundParams(
+        enabled = true, bandGainDb = bands(settings.gains), bassDb = settings.bass, trebleDb = settings.treble,
+        parametric = settings.mode == EqualizerMode.PARAMETRIC, points = points(settings.points),
+    )
 
     // MARK: DownloadBackend
 
@@ -511,6 +530,24 @@ class LiveEngine(
 
         private fun bands(gains: List<Float>): List<Float> = List(SoundParams.BANDS) { gains.getOrElse(it) { 0f } }
 
+        private fun points(points: List<EqualizerPoint>): List<SoundPoint> = EqualizerPoint.usable(points).map {
+            SoundPoint(
+                id = it.id.mostSignificantBits xor it.id.leastSignificantBits,
+                kind = when (it.kind) {
+                    EqualizerPoint.Kind.BELL -> SoundPoint.Kind.BELL
+                    EqualizerPoint.Kind.LOW_SHELF -> SoundPoint.Kind.LOW_SHELF
+                    EqualizerPoint.Kind.HIGH_SHELF -> SoundPoint.Kind.HIGH_SHELF
+                    EqualizerPoint.Kind.LOW_CUT -> SoundPoint.Kind.LOW_CUT
+                    EqualizerPoint.Kind.HIGH_CUT -> SoundPoint.Kind.HIGH_CUT
+                    EqualizerPoint.Kind.NOTCH -> SoundPoint.Kind.NOTCH
+                },
+                enabled = it.isEnabled,
+                frequencyHz = it.frequency,
+                gainDb = it.gain.toDouble(),
+                q = it.q.toDouble(),
+            )
+        }
+
         private fun params(profile: SoundProfile): SoundParams = SoundParams(
             enabled = profile.isEnabled,
             bandGainDb = bands(profile.bandGains),
@@ -526,6 +563,9 @@ class LiveEngine(
             air = profile.air,
             crossfeed = profile.crossfeed,
             spatial = if (profile.isSpatial) 1f else 0f,
+            parametric = profile.mode == EqualizerMode.PARAMETRIC,
+            points = points(profile.points),
+            fullSound = profile.isFullSound,
         )
 
         /** "48", "44.1". */

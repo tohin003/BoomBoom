@@ -53,7 +53,10 @@ public struct EqualizerScreen: View {
                     tone(settings)
                     enhance(settings)
                 }
-                stereo(settings)
+                VStack(spacing: 12) {
+                    separation
+                    stereo(settings)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             output(settings)
@@ -123,6 +126,7 @@ public struct EqualizerScreen: View {
                 .padding(.bottom, 10)
                 Form {
                     fullSound(settings)
+                    separation
                     amplifier(settings)
                     tone(settings)
                     enhance(settings)
@@ -197,6 +201,11 @@ public struct EqualizerScreen: View {
 
     private func fullSound(_ settings: SoundSettings) -> some View {
         SoundFullGroup(isOn: settings.isFullSoundEnabled, equalizer: equalizer)
+    }
+
+    private var separation: some View {
+        SoundSeparationGroup(
+            isOn: equalizer.isSpeakerSeparationEnabled, isOnOwnSpeakers: equalizer.isOnOwnSpeakers, equalizer: equalizer)
     }
 
     private func amplifier(_ settings: SoundSettings) -> some View {

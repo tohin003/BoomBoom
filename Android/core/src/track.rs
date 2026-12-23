@@ -7,10 +7,17 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 
-use crate::demux::{Codec, PacketRef, TrackInfo};
+use crate::demux::{Codec, PacketRef, TrackInfo, LATEST_MEDIA_TIME};
 
 /// No song has this many packets (about 23 hours of 20 ms packets): a packet numbered past it is not believed.
 const MOST_PACKETS: usize = 1 << 22;
+
+/// A week, in seconds. No song is longer: a stated length past it is not believed.
+pub(crate) const LONGEST_LENGTH: f64 = 7.0 * 24.0 * 3600.0;
+
+fn plausible(seconds: &f64) -> bool {
+    *seconds > 0.0 && *seconds <= LONGEST_LENGTH
+}
 
 #[derive(Default)]
 struct State {
@@ -30,11 +37,12 @@ struct State {
 impl State {
     fn update_expected_count(&mut self) {
         let (Some(info), Some(duration)) = (&self.info, self.stated_duration) else { return };
-        if self.packet_duration == 0 || !(duration > 0.0) {
+        if self.packet_duration == 0 {
             return;
         }
         let units = duration * info.timescale as f64;
-        self.expected_count = Some(((units / self.packet_duration as f64).round() as usize).max(1));
+        let count = ((units / self.packet_duration as f64).round() as usize).max(1);
+        self.expected_count = (count <= MOST_PACKETS).then_some(count);
     }
 
     fn holds_all(&self, range: std::ops::Range<usize>) -> bool {
@@ -102,18 +110,20 @@ impl TrackBuffer {
     /// Sets the stream's description. `duration` (seconds) is what the page says the song lasts; the stream's own
     /// header wins when it states one.
     pub fn set_track(&self, info: &TrackInfo, duration: Option<f64>) {
+        let mut info = info.clone();
+        info.duration = info.duration.filter(plausible);
         let mut state = self.lock();
         if let Some(packet) = info.default_packet_duration.filter(|&p| p > 0) {
             state.packet_duration = packet;
         }
-        state.stated_duration = info.duration.or(duration).or(state.stated_duration);
-        state.info = Some(info.clone());
+        state.stated_duration = info.duration.or(duration.filter(plausible)).or(state.stated_duration);
+        state.info = Some(info);
         state.update_expected_count();
     }
 
     pub fn set_duration(&self, duration: f64) {
         let mut state = self.lock();
-        if state.info.as_ref().is_some_and(|info| info.duration.is_some()) {
+        if !plausible(&duration) || state.info.as_ref().is_some_and(|info| info.duration.is_some()) {
             return;
         }
         state.stated_duration = Some(duration);
@@ -137,9 +147,9 @@ impl TrackBuffer {
         }
         let length = state.packet_duration as i64;
         let mut added = 0;
-        for packet in packets.iter().filter(|p| !p.data.is_empty()) {
+        for packet in packets.iter().filter(|p| !p.data.is_empty() && (0..=LATEST_MEDIA_TIME).contains(&p.decode_time)) {
             let index = (packet.decode_time + length / 2) / length;
-            if index < 0 || index as usize >= MOST_PACKETS || state.places.contains_key(&(index as usize)) {
+            if index as usize >= MOST_PACKETS || state.places.contains_key(&(index as usize)) {
                 continue;
             }
             let start = state.storage.len();
@@ -287,7 +297,8 @@ impl TrackBuffer {
         if state.packet_duration == 0 || !(seconds > 0.0) {
             return 0;
         }
-        (seconds * info.timescale as f64 / state.packet_duration as f64) as usize
+        // Far past every song, and still safe to add to.
+        (seconds * info.timescale as f64 / state.packet_duration as f64).min(i32::MAX as f64) as usize
     }
 
     // Keeping on disk
@@ -388,7 +399,7 @@ impl TrackBuffer {
         let config_length = header.u32()? as usize;
         let audio_specific_config = header.take(config_length)?.to_vec();
         let count = header.u32()? as usize;
-        if packet_duration == 0 || timescale == 0 || count == 0 || count >= MOST_PACKETS {
+        if packet_duration == 0 || count == 0 || count > header_bytes.len() / 4 {
             return None;
         }
         let mut sizes = Vec::with_capacity(count);
@@ -396,7 +407,7 @@ impl TrackBuffer {
             sizes.push(header.u32()?);
         }
         let body = &file[12 + header_length..];
-        if body.len() != sizes.iter().map(|&s| s as usize).sum::<usize>() {
+        if body.len() as u64 != sizes.iter().map(|&s| s as u64).sum::<u64>() {
             return None;
         }
         let info = TrackInfo {
@@ -408,8 +419,11 @@ impl TrackBuffer {
             audio_specific_config,
             lead_in,
             default_packet_duration: (stated_packet_duration > 0).then_some(stated_packet_duration),
-            duration: (!duration.is_nan()).then_some(duration),
+            duration: Some(duration).filter(plausible),
         };
+        if !info.is_within_limits() {
+            return None;
+        }
         let mut places = BTreeMap::new();
         let mut offset = 0usize;
         for (index, &size) in sizes.iter().enumerate() {
@@ -425,7 +439,7 @@ impl TrackBuffer {
             places,
             is_sealed: true,
         };
-        Some(TrackBuffer { state: Mutex::new(state) })
+        Some(TrackBuffer { state: Mutex::new(state), ..Default::default() })
     }
 
     /// Writes the whole song to `path` (through a temporary file beside it, so a reader never sees half a file).

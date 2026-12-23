@@ -73,12 +73,18 @@ enum TopSongsText {
     }
 
     /// The words under the list: what is in it, whose plays count, and how the sharing stands.
-    /// - Parameter sharing: Nil where nothing is ever shared (previews).
-    static func footer(_ sharing: TopSharing.Status?, now: Date = Date()) -> String {
-        let own = "Your most played songs, kept on this \(DeviceText.device). Bengali songs and songs you remove stay out of "
-            + "this list. Download one yourself to let it back in."
+    /// - Parameters:
+    ///   - keeps: Whether the songs are kept on this device.
+    ///   - leavesOutBengali: Whether songs that look Bengali stay out.
+    ///   - sharing: Nil where nothing is ever shared (previews).
+    static func footer(
+        keeps: Bool, leavesOutBengali: Bool, sharing: TopSharing.Status?, now: Date = Date()
+    ) -> String {
+        let own = "Your most played songs" + (keeps ? ", kept on this \(DeviceText.device). " : ". ")
+            + (leavesOutBengali ? "Bengali songs and songs" : "Songs")
+            + " you remove stay out of this list. Download one yourself to let it back in."
         guard let sharing, let stand = stand(sharing, now: now) else { return own }
-        if sharing == .signedOut || sharing == .otherAccount { return own + " " + stand }
+        if sharing == .signedOut { return own + " " + stand }
         return own + "\n\nThe plays of all your devices count. BoomBoom keeps the list as a private playlist in your "
             + "YouTube Music account. " + stand
     }
@@ -87,7 +93,6 @@ enum TopSongsText {
         switch sharing {
         case .off: nil
         case .signedOut: "Sign in to share it with your other devices."
-        case .otherAccount: "It is shared through another of your accounts, and pauses while this one is in use."
         case .waiting: "Not checked yet."
         case .shared(let devices, let checked):
             (devices == 1 ? "No other device has joined yet" : "Shared by \(devices) devices")
@@ -107,10 +112,10 @@ enum TopSongsText {
 }
 
 extension AppServices {
-    /// Removes a downloaded album or playlist. The top list is kept by the listening store, which would fetch it
-    /// again at the next play, so it is switched off there instead.
+    /// Removes a downloaded album or playlist. The active account's top list is kept by the listening store, which would
+    /// fetch it again at the next play, so it is switched off there instead.
     func removeDownloadedCollection(_ id: String) {
-        if id == ListeningStore.topCollectionID {
+        if id == listening.collectionID {
             listening.keepsTopDownloaded = false
         } else {
             downloads.removeCollection(id)

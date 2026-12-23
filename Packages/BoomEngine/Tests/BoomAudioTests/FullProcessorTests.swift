@@ -154,9 +154,9 @@ private func quietAboveTheTone(blocks: Int, _ change: (FullProcessor, Int) -> Vo
         for setting in cases {
             let processor = FullProcessor(setting)
             let out = processor.process(left, right: right, block: 471)
-            #expect(processor.latency == 648)
-            #expect(Array(out.left[648...]) == Array(left[..<(left.count - 648)]))
-            #expect(Array(out.right[648...]) == Array(right[..<(right.count - 648)]))
+            #expect(processor.latency == 1008)
+            #expect(Array(out.left[1008...]) == Array(left[..<(left.count - 1008)]))
+            #expect(Array(out.right[1008...]) == Array(right[..<(right.count - 1008)]))
         }
     }
 
@@ -357,7 +357,7 @@ private func quietAboveTheTone(blocks: Int, _ change: (FullProcessor, Int) -> Vo
         let processor = FullProcessor(sound { $0.params.boost_db = 12; $0.params.limiter = false })
         let out = processor.process(input).left
         let gain = Float(pow(10, 12.0 / 20))
-        #expect(zip(out[648...], input).allSatisfy { abs($0 - $1 * gain) < 1e-5 })
+        #expect(zip(out[1008...], input).allSatisfy { abs($0 - $1 * gain) < 1e-5 })
     }
 
     @Test func aSampleThatIsNoNumberDoesNotStay() {
@@ -396,12 +396,13 @@ private func quietAboveTheTone(blocks: Int, _ change: (FullProcessor, Int) -> Vo
     }
 
     @Test func theReadingTellsWhatTheAmplifierReallyGives() {
-        // A tone 1 dB under full scale has next to no room: of the 12 dB asked for it gets what is left under the ceiling.
+        // A tone 1 dB under full scale has next to no room: of the 12 dB asked for it gets what is left under the ceiling, which
+        // is 0.44 dB under full scale: 1 + 3 - 0.44.
         let input = tone(1000, amplitude: pow(10, -1.0 / 20), seconds: 3.2)
         let processor = FullProcessor(sound { $0.params.boost_db = 12; $0.params.preamp_db = -3 })
         _ = processor.process(input)
         let reading = processor.loudness
         #expect(reading.valid && abs(reading.before + 4) < 0.1)
-        #expect(abs(reading.after - reading.before - 3.7) < 0.15)
+        #expect(abs(reading.after - reading.before - 3.56) < 0.05)
     }
 }

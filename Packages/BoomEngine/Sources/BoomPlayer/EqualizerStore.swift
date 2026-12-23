@@ -289,6 +289,8 @@ public typealias SoundBands = BoomAudio.SoundBands
 @MainActor
 public protocol SoundProcessing: AnyObject {
     func apply(_ settings: SoundSettings)
+    /// Keeps left and right apart on the device's own loudspeakers. Only ever on while the sound goes there.
+    func setSpeakerSeparation(_ isOn: Bool)
     /// The output levels since the last call, after the limiter.
     func takeLevels() -> SoundLevels
     /// The output's spectrum over the last moment: `bands` values, evenly spaced on a logarithmic scale from 20 Hz
@@ -302,7 +304,8 @@ public protocol SoundProcessing: AnyObject {
 }
 
 extension SoundProcessing {
-    /// For the stand-ins that make no sound.
+    // For the stand-ins that make no sound.
+    public func setSpeakerSeparation(_ isOn: Bool) {}
     public func listenAhead(at time: TimeInterval) -> SoundAhead { SoundAhead() }
 }
 
@@ -398,6 +401,8 @@ public final class EqualizerStore {
     public private(set) var keepsSoundPerOutput: Bool
     /// Where the sound is going. Nil where the system does not say.
     public private(set) var output: SoundOutput?
+    /// "Speaker separation", for this device: not part of a preset or of an output's own sound. On from the start.
+    public private(set) var isSpeakerSeparationEnabled: Bool
     public let meter = LevelMeter()
 
     @ObservationIgnored private weak var sink: (any SoundProcessing)?
@@ -412,6 +417,7 @@ public final class EqualizerStore {
         static let favoritePresets = "sound.favoritePresets"
         static let settingsVersion = "sound.settingsVersion"
         static let keepsSoundPerOutput = "sound.keepsPerOutput"
+        static let speakerSeparation = "sound.speakerSeparation"
     }
 
     public init(sink: (any SoundProcessing)? = nil, defaults: UserDefaults = .standard) {
@@ -432,6 +438,7 @@ public final class EqualizerStore {
         loaded.bringPointsUpToDate()
         settings = loaded
         keepsSoundPerOutput = defaults.bool(forKey: Keys.keepsSoundPerOutput)
+        isSpeakerSeparationEnabled = defaults.object(forKey: Keys.speakerSeparation) as? Bool ?? true
         let custom = defaults.data(forKey: Keys.customPresets)
             .flatMap { try? JSONDecoder().decode([EqualizerPreset].self, from: $0) } ?? []
         let all = Self.builtInPresets + custom.filter { $0.gains.count == Self.bands.count }
@@ -447,6 +454,7 @@ public final class EqualizerStore {
     public func attach(_ sink: any SoundProcessing) {
         self.sink = sink
         sink.apply(settings)
+        tellSeparation()
     }
 
     // MARK: Changing the sound
@@ -542,6 +550,7 @@ public final class EqualizerStore {
         guard isComparing != self.isComparing else { return }
         self.isComparing = isComparing
         sink?.apply(heard)
+        tellSeparation()
     }
 
     /// The app's own sound, with the equaliser on or off.
@@ -692,6 +701,7 @@ public final class EqualizerStore {
         guard output != self.output else { return }
         keepSoundForOutput()
         self.output = output
+        tellSeparation()
         guard keepsSoundPerOutput, let output else { return }
         if let kept = OutputSounds(defaults: defaults).sound(for: output) {
             selectedPresetID = kept.presetID.flatMap { id in presets.contains { $0.id == id } ? id : nil }
@@ -712,6 +722,21 @@ public final class EqualizerStore {
     private func keepSoundForOutput() {
         guard keepsSoundPerOutput, let output else { return }
         OutputSounds(defaults: defaults).keep(OutputSounds.Sound(settings: settings, presetID: selectedPresetID), for: output)
+    }
+
+    // MARK: Speaker separation
+
+    /// True while the sound goes to the device's own loudspeakers; elsewhere the separation rests, whatever its switch says.
+    public var isOnOwnSpeakers: Bool { output?.isOwnSpeakers ?? false }
+
+    public func setSpeakerSeparationEnabled(_ isEnabled: Bool) {
+        isSpeakerSeparationEnabled = isEnabled
+        defaults.set(isEnabled, forKey: Keys.speakerSeparation)
+        tellSeparation()
+    }
+
+    private func tellSeparation() {
+        sink?.setSpeakerSeparation(isSpeakerSeparationEnabled && isOnOwnSpeakers && !isComparing)
     }
 
     // MARK: Favourites
@@ -787,7 +812,10 @@ public final class EqualizerStore {
             return
         }
         settings = next
-        isComparing = false
+        if isComparing {
+            isComparing = false
+            tellSeparation()
+        }
         // A preset stays selected only while the settings are still what it sets.
         if let id = selectedPresetID, let preset = presets.first(where: { $0.id == id }), !preset.matches(next) {
             selectedPresetID = nil

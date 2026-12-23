@@ -51,9 +51,10 @@ class QueueDragTests : PlayerTest() {
         compose.waitForIdle()
 
         val after = services.player.queue.map { it.id }
-        val moved = before[1]
+        // The list opens at the song after the playing one: its second row is the third of the queue.
+        val moved = before[2]
         val landed = after.indexOf(moved)
-        println("queue edge drag: ${shown.size} rows showed, the row went from 1 to $landed of ${after.size}")
+        println("queue edge drag: ${shown.size} rows showed, the row went from 2 to $landed of ${after.size}")
         assertTrue("it went past the ${shown.size} rows that showed (landed at $landed)", landed > shown.size)
         assertEquals("one entry moved, the rest kept their order", before - moved, after - moved)
         assertEquals("the playing entry is still playing", before[0], services.player.currentEntryId)
@@ -72,7 +73,7 @@ class QueueDragTests : PlayerTest() {
         compose.mainClock.advanceTimeBy(1000)
         handle.performTouchInput { up() }
         compose.waitForIdle()
-        val landed = services.player.queue.map { it.id }.indexOf(before[1])
-        assertTrue("a short drag moves it a place or two, no more (landed at $landed)", landed in 1..3)
+        val landed = services.player.queue.map { it.id }.indexOf(before[2])
+        assertTrue("a short drag moves it a place or two, no more (landed at $landed)", landed in 3..4)
     }
 }

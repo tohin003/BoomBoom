@@ -69,6 +69,22 @@ pub struct TrackInfo {
     pub duration: Option<f64>,
 }
 
+/// The latest moment a packet may claim, in timeline units. Far past any song, and far enough from the end of an i64
+/// that sums with it cannot overflow.
+pub const LATEST_MEDIA_TIME: i64 = 1 << 48;
+
+impl TrackInfo {
+    /// Whether the header's numbers can describe a song at all. A stream or a kept file whose numbers cannot is damaged.
+    pub fn is_within_limits(&self) -> bool {
+        self.timescale >= 1
+            && self.sample_rate.is_finite()
+            && self.sample_rate > 0.0
+            && self.channels <= 255
+            && (0..self.timescale as i64 * 60).contains(&self.lead_in)
+            && self.default_packet_duration != Some(0)
+    }
+}
+
 /// One compressed audio packet and where it sits on the stream's timeline, borrowed from the demuxer's buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PacketRef<'a> {

@@ -22,7 +22,11 @@ import io.github.boomboom.models.MusicAPI
 import io.github.boomboom.ui.browse.BrowseRoute
 import io.github.boomboom.ui.browse.BrowseStart
 import io.github.boomboom.ui.browse.BrowseTab
+import io.github.boomboom.ui.browse.LoadState
+import io.github.boomboom.ui.browse.library.LibraryModel
 import io.github.boomboom.ui.preview.PreviewMusicAPI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,13 +41,17 @@ private class EmptyLibrary(private val base: PreviewMusicAPI) : MusicAPI by base
     override suspend fun library(section: LibrarySection): BrowsePage = BrowsePage(title = section.title)
 }
 
+private fun PlacesTest.emptyLibrary(): AppServices {
+    val api = PreviewMusicAPI(delays = false)
+    return build(api).run { AppServices(EmptyLibrary(api), player, equalizer, session, cache, downloads) }
+}
+
 private val library = BrowseStart.Tab(BrowseTab.LIBRARY)
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = PHONE)
 class LibraryScreenshots : PlacesTest() {
-    private fun chip(title: String) = compose.onNode(hasTestTag("chip") and hasText(title)).performClick()
 
     @Test
     fun signedOut() {
@@ -61,36 +69,49 @@ class LibraryScreenshots : PlacesTest() {
     }
 
     @Test
+    fun home() {
+        showApp(build(), library)
+        shot("library_home")
+        compose.onNodeWithTag("library.list").performScrollToNode(hasTestTag("library.recent"))
+        shot("library_home_recent")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.5f)
+    fun homeSmallAndLarge() {
+        showApp(build(), library)
+        shot("library_320_font_1.5")
+    }
+
+    @Test
     fun sections() {
         showApp(build(), library)
-        shot("library_playlists")
-        chip("Songs")
-        shot("library_songs")
-        chip("Albums")
-        shot("library_albums")
-        chip("Artists")
-        shot("library_artists")
-        chip("Subscriptions")
-        shot("library_subscriptions")
+        LibrarySection.entries.forEach { section ->
+            openSection(section)
+            shot("library_" + section.rawValue)
+            goBack()
+        }
     }
 
     @Test
     fun grid() {
         showApp(build(), library)
-        chip("Albums")
+        openSection(LibrarySection.ALBUMS)
         compose.onNodeWithTag("library.layout").performClick()
         shot("library_albums_grid")
-        chip("Playlists")
+        goBack()
+        openSection(LibrarySection.PLAYLISTS)
         shot("library_playlists_grid")
     }
 
     @Test
     fun empty() {
-        val api = PreviewMusicAPI(delays = false)
-        val services = build(api)
-        showApp(AppServices(EmptyLibrary(api), services.player, services.equalizer, services.session, services.cache, services.downloads), library)
+        showApp(emptyLibrary(), library)
+        shot("library_empty")
+        openSection(LibrarySection.PLAYLISTS)
         shot("library_empty_playlists")
-        chip("Albums")
+        goBack()
+        openSection(LibrarySection.ALBUMS)
         shot("library_empty_albums")
     }
 
@@ -106,6 +127,7 @@ class LibraryScreenshots : PlacesTest() {
     @Test
     fun newPlaylist() {
         showApp(build(), library)
+        openSection(LibrarySection.PLAYLISTS)
         compose.onNodeWithTag("library.newPlaylist").performClick()
         shot("library_new_playlist_empty")
         compose.onNodeWithTag("newPlaylist.name").performTextInput("Road trip")
@@ -115,6 +137,7 @@ class LibraryScreenshots : PlacesTest() {
     @Test
     fun ownPlaylistMenu() {
         showApp(build(), library)
+        openSection(LibrarySection.PLAYLISTS)
         val own = compose.onAllNodesWithTag("row.more").fetchSemanticsNodes().size
         assertTrue(own > 3)
         // The third playlist row is "Late Night Drive", one of the listener's own (its id starts with PL).
@@ -187,16 +210,18 @@ class LibraryBehaviourTests : PlacesTest() {
         compose.runOnUiThread { backend.change { list = list.map { it.copy(isSignedIn = false) } } }
         compose.waitForIdle()
         compose.onNodeWithTag("signedOut").assertIsDisplayed()
-        assertEquals(2, api.log.count("library:"))
+        assertEquals("playlists and albums, once for each account", 4, api.log.count("library:"))
     }
 
     @Test
     fun sectionsKeepTheirOwnStateAndLoadOnce() {
         val api = PreviewMusicAPI(delays = false)
         showApp(build(api), library)
-        compose.onNode(hasTestTag("chip") and hasText("Songs")).performClick()
-        compose.onNode(hasTestTag("chip") and hasText("Playlists")).performClick()
-        compose.onNode(hasTestTag("chip") and hasText("Songs")).performClick()
+        openSection(LibrarySection.SONGS)
+        goBack()
+        openSection(LibrarySection.PLAYLISTS)
+        goBack()
+        openSection(LibrarySection.SONGS)
         assertEquals(1, api.log.count("library:playlists"))
         assertEquals(1, api.log.count("library:songs"))
     }
@@ -204,9 +229,13 @@ class LibraryBehaviourTests : PlacesTest() {
     @Test
     fun likedMusicOpensItsPlaylist() {
         showApp(build(), library)
+        openSection(LibrarySection.PLAYLISTS)
         compose.onNodeWithTag("library.liked").performClick()
         assertEquals(
-            listOf(BrowseRoute.Page(BrowseEndpoint("LM", pageType = BrowseEndpoint.PageType.PLAYLIST))),
+            listOf(
+                BrowseRoute.LibraryList(LibrarySection.PLAYLISTS),
+                BrowseRoute.Page(BrowseEndpoint("LM", pageType = BrowseEndpoint.PageType.PLAYLIST)),
+            ),
             router.path(BrowseTab.LIBRARY),
         )
     }
@@ -215,6 +244,7 @@ class LibraryBehaviourTests : PlacesTest() {
     fun deletingAPlaylistAsksFirstAndTakesItOut() {
         val api = PreviewMusicAPI(delays = false)
         showApp(build(api), library)
+        openSection(LibrarySection.PLAYLISTS)
         // The third row is "Late Night Drive". Counting rows would depend on how many the screen has room for.
         compose.onNode(hasTestTag("row.playlist") and hasText("Late Night Drive")).assertExists()
         compose.onAllNodesWithTag("row.more")[2].performClick()
@@ -246,6 +276,7 @@ class LibraryBehaviourTests : PlacesTest() {
         val api = PreviewMusicAPI(delays = false)
         val keyboard = RecordingKeyboard()
         showWithKeyboard(build(api), keyboard)
+        openSection(LibrarySection.PLAYLISTS)
         compose.onNodeWithTag("library.newPlaylist").performClick()
         // Nothing to create without a name.
         compose.onNodeWithTag("newPlaylist.create").assertIsNotEnabled()
@@ -259,7 +290,10 @@ class LibraryBehaviourTests : PlacesTest() {
         assertTrue("and not brought back", "show" !in keyboard.calls)
         compose.onNodeWithTag("newPlaylist").assertDoesNotExist()
         assertEquals(
-            listOf(BrowseRoute.Page(BrowseEndpoint("PLbb_newroadtrip", pageType = BrowseEndpoint.PageType.PLAYLIST))),
+            listOf(
+                BrowseRoute.LibraryList(LibrarySection.PLAYLISTS),
+                BrowseRoute.Page(BrowseEndpoint("PLbb_newroadtrip", pageType = BrowseEndpoint.PageType.PLAYLIST)),
+            ),
             router.path(BrowseTab.LIBRARY),
         )
         // The playlists were asked for again, so the new one shows on the way back.
@@ -271,6 +305,7 @@ class LibraryBehaviourTests : PlacesTest() {
         val api = PreviewMusicAPI(delays = false)
         val keyboard = RecordingKeyboard()
         showWithKeyboard(build(api), keyboard)
+        openSection(LibrarySection.PLAYLISTS)
         compose.onNodeWithTag("library.newPlaylist").performClick()
         compose.onNodeWithTag("newPlaylist.name").performTextInput("Late swims")
         keyboard.calls.clear()
@@ -285,6 +320,7 @@ class LibraryBehaviourTests : PlacesTest() {
     fun cancellingANewPlaylistMakesNothing() {
         val api = PreviewMusicAPI(delays = false)
         showApp(build(api), library)
+        openSection(LibrarySection.PLAYLISTS)
         compose.onNodeWithTag("library.newPlaylist").performClick()
         compose.onNodeWithTag("newPlaylist.name").performTextInput("Not this one")
         compose.onNodeWithTag("newPlaylist.cancel").performClick()
@@ -293,11 +329,71 @@ class LibraryBehaviourTests : PlacesTest() {
     }
 
     @Test
-    fun historyOpensFromTheBarAndShowsItsDays() {
+    fun historyOpensFromTheListAndShowsItsDays() {
         showApp(build(), library)
         compose.onNodeWithTag("library.history").performClick()
         assertEquals(listOf(BrowseRoute.History), router.path(BrowseTab.LIBRARY))
         compose.onAllNodesWithTag("row.song").onFirst().assertIsDisplayed()
         compose.onNode(hasText("Today")).assertIsDisplayed()
+    }
+
+    @Test
+    fun theLibraryStartsWithItsPlacesInTheirOrder() {
+        showApp(build(), library)
+        val places = listOf("playlists", "artists", "albums", "songs", "subscriptions", "downloads", "top100", "history")
+        val tops = places.map { compose.onNodeWithTag("library.$it").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(tops.sorted(), tops)
+    }
+
+    @Test
+    fun signedOutOnlyWhatIsOnThePhoneIsListed() {
+        showApp(build(PreviewMusicAPI(delays = false, signedIn = false), signedIn = false), library)
+        listOf("downloads", "top100", "history").forEach { compose.onNodeWithTag("library.$it").assertIsDisplayed() }
+        listOf("playlists", "artists", "albums", "songs", "subscriptions", "recent").forEach {
+            compose.onNodeWithTag("library.$it").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun aSectionIsAPageOfItsOwnWithAWayBack() {
+        showApp(build(), library)
+        openSection(LibrarySection.ALBUMS)
+        assertEquals(listOf(BrowseRoute.LibraryList(LibrarySection.ALBUMS)), router.path(BrowseTab.LIBRARY))
+        compose.onAllNodesWithTag("row.album").onFirst().assertIsDisplayed()
+        compose.onNodeWithTag("page.back").performClick()
+        compose.onNodeWithTag("library.list").assertIsDisplayed()
+    }
+
+    @Test
+    fun recentlyAddedTakesTurnsBetweenPlaylistsAndAlbums() {
+        val api = PreviewMusicAPI(delays = false)
+        val model = LibraryModel(api, CoroutineScope(Dispatchers.Unconfined))
+        assertEquals(LoadState.Loading, model.recentlyAdded())
+        model.loadIfNeeded(LibrarySection.PLAYLISTS)
+        assertEquals("waits for the albums too", LoadState.Loading, model.recentlyAdded())
+        model.loadIfNeeded(LibrarySection.ALBUMS)
+        val recent = (model.recentlyAdded() as LoadState.Loaded).value.items
+        val lists = LibraryModel.recentSections.map { (model.state(it) as LoadState.Loaded).value.items }
+        assertEquals((0 until 4).flatMap { listOf(lists[0][it], lists[1][it]) }, recent)
+    }
+
+    @Test
+    fun recentlyAddedOffersToTryAgainWhenNothingCouldBeLoaded() {
+        val api = PreviewMusicAPI(delays = false, failsBrowsing = true)
+        showApp(build(api), library)
+        compose.onNodeWithTag("library.list").performScrollToNode(hasTestTag("error"))
+        compose.onNodeWithTag("library.recent").assertDoesNotExist()
+        compose.onNodeWithTag("error.retry").performClick()
+        compose.waitForIdle()
+        assertEquals(2, api.log.count("library:playlists"))
+        assertEquals(2, api.log.count("library:albums"))
+    }
+
+    @Test
+    fun anEmptyLibraryHasNoRecentlyAdded() {
+        showApp(emptyLibrary(), library)
+        compose.onNodeWithTag("library.playlists").assertIsDisplayed()
+        compose.onNodeWithTag("library.recent").assertDoesNotExist()
+        compose.onNode(hasText("Recently added")).assertDoesNotExist()
     }
 }

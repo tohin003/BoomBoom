@@ -62,4 +62,50 @@ class AdRulesTest {
         assertFalse(parsed.refuses("https://example.com/?ctier=A"))
         assertTrue(parsed.refuses("https://ad.doubleclick.net/x"))
     }
+
+    // MARK: What the hidden page only shows (tab-rules.json)
+
+    private val tabRules = AdRules.parse(File("../../Packages/BoomEngine/Sources/BoomPlayer/Resources/tab-rules.json").readText())
+
+    @Test
+    fun theHiddenPageGetsNoPicturesAndNoFonts() {
+        val refused = listOf(
+            "https://i.ytimg.com/vi/x/hqdefault.jpg",
+            "https://yt3.ggpht.com/a/photo=s88",
+            "https://lh3.googleusercontent.com/cover=w544-h544",
+            "https://fonts.gstatic.com/s/roboto/v18/x.woff2",
+            "https://fonts.googleapis.com/css2?family=Roboto",
+            "https://music.youtube.com/img/on_platform_logo_dark.svg",
+        )
+        for (url in refused) assertTrue(url, tabRules.refuses(url))
+    }
+
+    @Test
+    fun theSitesOwnFilesAreRefusedOnlyAsStyleSheets() {
+        val file = "https://music.youtube.com/s/_/ytmusic/_/ss/k=ytmusic.x/d=0"
+        assertTrue(tabRules.refuses(file, isStyleSheet = true))
+        assertFalse(tabRules.refuses(file))
+        assertFalse(tabRules.refuses("https://music.youtube.com/s/_/ytmusic/_/js/k=ytmusic.y/d=1"))
+    }
+
+    @Test
+    fun thePageItsPlayerAndTheMusicAreLetThrough() {
+        val allowed = listOf(
+            "https://music.youtube.com/",
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://music.youtube.com/s/player/abc/player_ias.vflset/en_US/base.js",
+            "https://music.youtube.com/youtubei/v1/player?prettyPrint=false",
+            "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+            "https://rr5---sn-x.googlevideo.com/videoplayback?itag=251&ctier=A",
+        )
+        for (url in allowed) assertFalse(url, tabRules.refuses(url))
+        assertFalse(tabRules.refuses("https://rr5---sn-x.googlevideo.com/videoplayback?itag=251", isStyleSheet = true))
+    }
+
+    @Test
+    fun aRuleForAnotherKindOfRequestIsLeftOut() {
+        val parsed = AdRules.parse("""[{"trigger":{"url-filter":"example","resource-type":["script"]},"action":{"type":"block"}}]""")
+        assertFalse(parsed.refuses("https://example.com/a.js"))
+        assertFalse(parsed.refuses("https://example.com/a.css", isStyleSheet = true))
+    }
 }

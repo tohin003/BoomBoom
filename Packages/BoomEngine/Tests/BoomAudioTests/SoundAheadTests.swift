@@ -76,6 +76,41 @@ struct SoundAheadTests {
         #expect(marks[1023].time == 1023)
     }
 
+    /// A gap in the middle of a song must not tap; a song's own last frame is played as it is, and a pause fades as ever.
+    @Test(arguments: [0, 1, 100, 400], [128, 512])
+    func runningDryFadesOutAndTheEndOfASongDoesNot(over: Int, frames: Int) throws {
+        let left = min(over, frames - 1)
+        for isTheEnd in [false, true] {
+            let renderer = try #require(boom_renderer_create()), ring = try #require(boom_ring_create(4096, 2))
+            defer { boom_renderer_destroy(renderer); boom_ring_destroy(ring) }
+            let sound = [Float](repeating: 0.5, count: 2 * frames + left)
+            sound.withUnsafeBufferPointer { sound in
+                [sound.baseAddress!, sound.baseAddress!].withUnsafeBufferPointer {
+                    _ = boom_ring_write(ring, $0.baseAddress!, UInt32(sound.count))
+                }
+            }
+            boom_ring_set_finished(ring, isTheEnd)
+            _ = boom_renderer_swap_ring(renderer, ring)
+            boom_renderer_set_playing(renderer, true)
+            var out: [Float] = [], silent: [Bool] = []
+            for _ in 0..<4 {
+                var l = [Float](repeating: 0, count: frames), r = l
+                silent.append(boom_renderer_render(renderer, &l, &r, UInt32(frames)))
+                #expect(l == r)
+                out += l
+            }
+            let after = out[(2 * frames - 1)...]
+            if isTheEnd {
+                #expect(after.prefix(left + 1).allSatisfy { $0 == 0.5 } && after.dropFirst(left + 1).allSatisfy { $0 == 0 })
+            } else {
+                let steps = zip(after, after.dropFirst()).map { abs($1 - $0) }
+                #expect(steps.max()! <= 0.5 / Float(min(frames, 256)) + 1e-6)
+            }
+            #expect(out[(3 * frames)...].allSatisfy { $0 == 0 })
+            #expect(silent == [false, false, left == 0 && isTheEnd, true])
+        }
+    }
+
     @Test func eachToneIsLoudestAtItsOwnPitch() {
         for tone in stride(from: 0, to: SoundHop.toneCount, by: 4) {
             let hertz = 40 * pow(350, Double(tone) / Double(SoundHop.toneCount - 1))

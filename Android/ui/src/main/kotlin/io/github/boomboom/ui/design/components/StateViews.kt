@@ -53,6 +53,9 @@ enum class LoadingStyle {
     /** Shelves of cards and rows (Home, Explore, a page of shelves). */
     SHELVES,
 
+    /** Two cards side by side (Library's "Recently added"). */
+    GRID,
+
     /** A plain list of rows (filtered search, a library tab). */
     LIST,
 
@@ -61,6 +64,12 @@ enum class LoadingStyle {
 
     /** A wide banner, a name and shelves (artist). */
     ARTIST,
+
+    /** The buttons and the tracklist of an album or playlist whose cover and title are already there. */
+    TRACKS,
+
+    /** Rows with covers, below an artist's name that is already there. */
+    ROWS,
 }
 
 /** Placeholders shaped like the content that is on its way, with a soft shimmer. */
@@ -81,6 +90,12 @@ fun LoadingView(style: LoadingStyle = LoadingStyle.SHELVES, modifier: Modifier =
                 SkeletonCarousel()
                 SkeletonCarousel()
             }
+            LoadingStyle.GRID -> Row(
+                Modifier.padding(horizontal = BoomMetrics.margin),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                repeat(2) { SkeletonBox(null, 160.dp, BoomMetrics.coverRadius, Modifier.weight(1f)) }
+            }
             LoadingStyle.LIST -> SkeletonRows(9)
             LoadingStyle.COLLECTION -> {
                 Column(
@@ -93,18 +108,15 @@ fun LoadingView(style: LoadingStyle = LoadingStyle.SHELVES, modifier: Modifier =
                     SkeletonBox(240.dp, 240.dp, BoomMetrics.cardRadius)
                     SkeletonBox(200.dp, 22.dp)
                     SkeletonBox(140.dp, 14.dp)
-                    Row(
-                        Modifier.padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        repeat(2) { SkeletonBox(44.dp, 44.dp, 22.dp) }
-                        SkeletonBox(64.dp, 64.dp, 32.dp)
-                        repeat(2) { SkeletonBox(44.dp, 44.dp, 22.dp) }
-                    }
+                    SkeletonActions(Modifier.padding(top = 6.dp))
                 }
                 SkeletonRows(6, covers = false)
             }
+            LoadingStyle.TRACKS -> {
+                SkeletonActions(Modifier.align(Alignment.CenterHorizontally))
+                SkeletonRows(6, covers = false)
+            }
+            LoadingStyle.ROWS -> SkeletonRows(6)
             LoadingStyle.ARTIST -> {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SkeletonBox(null, 260.dp, 0.dp)
@@ -133,6 +145,15 @@ fun SkeletonBox(width: Dp?, height: Dp, radius: Dp = 4.dp, modifier: Modifier = 
             .clip(RoundedCornerShape(radius))
             .background(BoomColor.surfaceRaised),
     )
+}
+
+@Composable
+private fun SkeletonActions(modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(2) { SkeletonBox(44.dp, 44.dp, 22.dp) }
+        SkeletonBox(64.dp, 64.dp, 32.dp)
+        repeat(2) { SkeletonBox(44.dp, 44.dp, 22.dp) }
+    }
 }
 
 @Composable

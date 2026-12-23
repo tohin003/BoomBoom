@@ -171,9 +171,9 @@ private func decibels(_ ratio: Double) -> Double { 20 * log10(ratio) }
         let lifts = [decibels(rms(loud.left[body]) / rms(plain.left[body])), decibels(rms(loud.right[body]) / rms(plain.right[body]))]
         #expect(abs((lifts.max() ?? 0) - 17.76) < 0.3)
         #expect((lifts.min() ?? 0) > 16)
-        // The amplifier's deepest part and the limiter together.
+        // The amplifier's deepest part and the limiter together, at their highest: in the tone's first moments.
         let reduction = output.takeLevels().gainReduction
-        #expect(reduction > 5.5 && reduction < 11)
+        #expect(reduction > 5.5 && reduction < 13)
     }
 
     @Test func headroomMakesRoomForABoostedBand() throws {

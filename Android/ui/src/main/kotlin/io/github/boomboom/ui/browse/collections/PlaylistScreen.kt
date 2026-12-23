@@ -32,7 +32,9 @@ import io.github.boomboom.logic.DownloadCollection
 import io.github.boomboom.models.MusicItem
 import io.github.boomboom.models.PlaylistPage
 import io.github.boomboom.ui.browse.LoadMoreRow
+import io.github.boomboom.ui.browse.LoadState
 import io.github.boomboom.ui.browse.LoadStateView
+import io.github.boomboom.ui.browse.LocalBackStackEntry
 import io.github.boomboom.ui.browse.LocalShellRouter
 import io.github.boomboom.ui.browse.MoreState
 import io.github.boomboom.ui.browse.PageFrame
@@ -69,12 +71,16 @@ fun PlaylistScreen(id: String) {
     var isEditing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { model.loadIfNeeded() }
     val loaded = model.state.valueOrNull
+    val card = (LocalBackStackEntry.current.card as? MusicItem.OfPlaylist)?.playlist?.takeIf { model.state == LoadState.Loading }
 
     PageFrame(
         loaded?.content?.playlist?.title ?: "", isTitleShown,
-        backdrop = loaded?.let { { CollectionBackdrop(it.content.playlist.artwork, list) } },
+        backdrop = (loaded?.content?.playlist ?: card)?.let { { CollectionBackdrop(it.artwork, list) } },
     ) {
-        LoadStateView(model.state, retry = { model.retry() }, style = LoadingStyle.COLLECTION) { paged ->
+        LoadStateView(
+            model.state, retry = { model.retry() }, style = LoadingStyle.COLLECTION,
+            arrival = card?.let { { CollectionArrival(it.artwork, it.title) { it.detailText?.let { detail -> Text(detail) } } } },
+        ) { paged ->
             val page = paged.content
             RefreshBox({ model.refresh() }) {
                 LazyColumn(
@@ -87,7 +93,7 @@ fun PlaylistScreen(id: String) {
                     item(key = "header") { PlaylistHeader(page, paged.more.tokenOrNull, model) { isEditing = true } }
                     val context = PlayContext.InList(page.tracks, ItemActions.source(page.playlist))
                     // Append-only, and songs may repeat: rows are keyed by position.
-                    itemsIndexed(page.tracks, key = { index, _ -> "track:$index" }) { _, track ->
+                    itemsIndexed(page.tracks, key = { index, _ -> "track:$index" }, contentType = { _, _ -> "song" }) { _, track ->
                         SongRow(track, context = context, showsKind = false)
                     }
                     if (paged.more != MoreState.End) {
@@ -95,7 +101,7 @@ fun PlaylistScreen(id: String) {
                     } else if (page.tracks.isEmpty()) {
                         item(key = "empty") { MessageView("This playlist is empty") }
                     }
-                    items(page.shelves, key = { "shelf:" + it.id }) { shelf ->
+                    items(page.shelves, key = { "shelf:" + it.id }, contentType = { it.layout }) { shelf ->
                         ShelfView(shelf, Modifier.padding(top = BoomMetrics.shelfSpacing))
                     }
                 }

@@ -201,6 +201,27 @@ class CollectionScreenshots : ScreenTest() {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.5f)
+    fun albumSmallAndLarge() {
+        showApp(services(PreviewMusicAPI(delays = false)), albumPage())
+        shot("album_320_font_1.5")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.5f)
+    fun playlistSmallAndLarge() {
+        showApp(services(PreviewMusicAPI(delays = false)), playlistPage("PLbb_latenightdrive"))
+        shot("playlist_320_font_1.5")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 1.5f)
+    fun artistSmallAndLarge() {
+        showApp(services(PreviewMusicAPI(delays = false)), artistPage())
+        shot("artist_320_font_1.5")
+    }
+
+    @Test
     fun ownPlaylistEditor() {
         showApp(services(PreviewMusicAPI(delays = false)), playlistPage("LM"))
         compose.onNodeWithTag("playlist.edit").performClick()

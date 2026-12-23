@@ -174,7 +174,7 @@ enum OutputActivity: Equatable {
 /// The audio engine: pulls samples from the playback pipeline, sends them through the equaliser and amplifier
 /// (`BoomDSP`, in C, as `boom_dsp_create_full` makes it) and out to the hardware.
 ///
-///     pipeline (48 kHz float) → bands or points, bass, treble → stereo, level → amplifier → limiter → mixer → output
+///     pipeline (48 kHz float) → bands or points, bass, treble → stereo, speaker separation, level → amplifier → limiter → mixer → output
 ///
 /// With the profile off the samples reach the mixer exactly as decoded, `processingLatency` frames later.
 public final class AudioOutput: @unchecked Sendable {
@@ -340,6 +340,12 @@ public final class AudioOutput: @unchecked Sendable {
         self.profile = profile
         var sound = profile.sound
         boom_dsp_set_sound(processor.pointer, &sound)
+    }
+
+    /// Keeps left and right apart on the device's own two loudspeakers, each so many degrees to the side of straight ahead. Nil:
+    /// the sound goes elsewhere, or the listener does not want it. The change glides in like the others.
+    public func setSeparation(degrees: Double?) {
+        boom_dsp_set_separation(processor.pointer, degrees == nil ? 0 : 1, Float(degrees ?? 14))
     }
 
     /// For the spatial stage with head tracking: how far the listener's head is turned to the right of where the two

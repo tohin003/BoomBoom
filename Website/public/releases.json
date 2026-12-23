@@ -1,0 +1,46 @@
+{
+  "mac": {
+    "version": "1.1",
+    "build": 2,
+    "date": "2026-12-23",
+    "url": "https://github.com/tohin003/BoomBoom/releases/download/mac-v1.1/BoomBoom.dmg",
+    "sha256": "376c5d08690cd420c7b081fd46cf3d73bc0aebe12a16b39da483ebea7796c533",
+    "size": 3152695,
+    "page": "https://getboomboom.vercel.app/#mac",
+    "notes": [
+      "The first version for everyone",
+      "Speaker separation: left and right kept apart on the device's own speakers",
+      "My Top 100 is the same list on every device you sign in to",
+      "Tells you when a newer version is here"
+    ]
+  },
+  "ios": {
+    "version": "1.1",
+    "build": 2,
+    "date": "2026-12-23",
+    "url": "https://github.com/tohin003/BoomBoom/archive/refs/tags/apple-v1.1.zip",
+    "page": "https://getboomboom.vercel.app/#iphone",
+    "notes": [
+      "Louder, with much cleaner voices at high boost",
+      "Speaker separation: left and right kept apart on the device's own speakers",
+      "My Top 100 is the same list on every device you sign in to",
+      "Tells you when a newer version is here"
+    ]
+  },
+  "android": {
+    "version": "1.2",
+    "build": 3,
+    "date": "2026-12-23",
+    "url": "https://github.com/tohin003/BoomBoom/releases/download/android-v1.2/BoomBoom.apk",
+    "sha256": "7b65f334824567f8fc15c7e7de1d6bbe79a89155f989dfcb7776dd689ea86bf0",
+    "size": 6102698,
+    "page": "https://getboomboom.vercel.app/#android",
+    "notes": [
+      "Louder, with much cleaner voices at high boost",
+      "Speaker separation: left and right kept apart on the device's own speakers",
+      "An equaliser with free points, and Full Sound",
+      "My Top 100 is the same list on every device you sign in to",
+      "Tells you when a newer version is here"
+    ]
+  }
+}

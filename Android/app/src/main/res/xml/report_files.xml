@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The one folder the app ever shares a file from: problem reports the listener chose to send. -->
+<!-- The only folders the app shares a file from: problem reports the listener chose to send, and a new version of the
+     app for Android's installer. -->
 <paths>
     <cache-path name="reports" path="reports/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

@@ -22,14 +22,17 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.boomboom.logic.TopSharing
 import io.github.boomboom.models.MusicItem
 import io.github.boomboom.models.Song
 import io.github.boomboom.ui.browse.PageFrame
@@ -55,7 +58,8 @@ private const val REMOVE_LABEL = "Remove from Top 100"
 
 /**
  * "My Top 100": the songs the listener plays most, ranked, and kept on the phone by themselves once the listener
- * switches that on. The list is counted on the phone, so it opens with no connection and signed out.
+ * switches that on. The list is counted on the phone, so it opens with no connection and signed out; the listener's
+ * other devices are asked for their plays when it opens.
  */
 @Composable
 fun TopSongsScreen() {
@@ -64,10 +68,12 @@ fun TopSongsScreen() {
     val downloads by services.downloads.state.collectAsState()
     val list = rememberPageListState()
     val isTitleShown by list.scrolledPast(40.dp)
-    val top = listening.top(downloads)
+    val top = remember(listening, downloads) { listening.top(downloads) }
     val songs = top.map { it.song }
     // A song the listener downloaded themselves stays in the list whatever is kept out.
     val standalone = downloads.items.filter { it.isStandalone }.map { it.id }.toSet()
+
+    LaunchedEffect(services) { services.topSharing?.lookSoon() }
 
     PageFrame(ListeningShelves.TOP_TITLE, isTitleShown) {
         LazyColumn(
@@ -86,7 +92,7 @@ fun TopSongsScreen() {
                     )
                 }
             } else {
-                itemsIndexed(top, key = { _, listen -> "song:" + listen.id }) { index, listen ->
+                itemsIndexed(top, key = { _, listen -> "song:" + listen.id }, contentType = { _, _ -> "song" }) { index, listen ->
                     // Not `downloads.remove`: the next play would bring the song back. Kept out, it stays out.
                     val removal: (() -> Unit)? = if (listen.id in standalone) null else ({ services.listening.keepOut(listen.id) })
                     SwipeToRemove(
@@ -108,8 +114,9 @@ fun TopSongsScreen() {
                 }
             }
             item(key = "footer") {
+                val session by services.session.state.collectAsState()
                 Text(
-                    "Songs you remove stay out of this list. Download one yourself to let it back in.",
+                    TopSongsText.footer(services.topSharing?.let { TopSharing.status(listening, session) }, System.currentTimeMillis()),
                     style = BoomFont.caption, color = BoomColor.textTertiary,
                     modifier = Modifier
                         .padding(horizontal = BoomMetrics.margin, vertical = 20.dp)
@@ -157,6 +164,13 @@ private fun Header(songs: List<Song>, progress: TopProgress) {
                 .padding(horizontal = 14.dp),
         ) {
             TopSwitch("Keep on this phone", null, "top100.keep", keeps) { services.listening.keepsTopDownloaded = it }
+            if (services.topSharing != null) {
+                HorizontalDivider(thickness = 0.5.dp, color = BoomColor.separator)
+                TopSwitch(
+                    "Same list on all my devices", "Makes a private playlist in your own YouTube Music account",
+                    "top100.share", listening.sharesTop,
+                ) { services.listening.sharesTop = it }
+            }
             HorizontalDivider(thickness = 0.5.dp, color = BoomColor.separator)
             TopSwitch(
                 "Download over mobile data", "The same setting as in Settings. It applies to all downloads, not only this list.",

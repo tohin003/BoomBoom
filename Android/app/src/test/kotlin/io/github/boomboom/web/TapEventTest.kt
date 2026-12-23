@@ -45,6 +45,16 @@ class TapEventTest {
     }
 
     @Test
+    fun playerAnswerThatAlsoTellsOfThePicture() {
+        val text = """{"t":"player","token":"x","videoId":"a","status":"OK","reason":null,"seconds":213,"isLive":false,"wantsPicture":false,""" +
+            """"picture":[{"itag":278,"mime":"video/webm; codecs=\"vp9\"","width":256,"height":144}],"audio":[],""" +
+            """"chosen":{"itag":251,"mime":"audio/webm; codecs=\"opus\"","bitrate":134840,"quality":"AUDIO_QUALITY_MEDIUM","picture":278}}"""
+        val event = TapEvent.parse(text) as TapEvent.Player
+        assertEquals("OK", event.status)
+        assertEquals(251, event.chosen!!.itag)
+    }
+
+    @Test
     fun theOthers() {
         assertEquals(TapEvent.Ready("https://music.youtube.com/watch?v=a"), TapEvent.parse("""{"t":"ready","href":"https://music.youtube.com/watch?v=a"}"""))
         assertEquals(TapEvent.Buffer("x", 1, "audio/webm; codecs=\"opus\""), TapEvent.parse("""{"t":"buffer","token":"x","id":1,"mime":"audio/webm; codecs=\"opus\"","videoId":"a"}"""))

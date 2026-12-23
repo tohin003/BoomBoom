@@ -55,12 +55,15 @@ internal object BoomCore {
     @JvmStatic external fun enginePollEvents(timeoutMs: Int): LongArray
 
     // Sound
-    @JvmStatic external fun soundApply(params: FloatArray)
+    @JvmStatic external fun soundApply(params: FloatArray, points: LongArray)
     @JvmStatic external fun soundSetHeadTurn(radians: Float)
+    @JvmStatic external fun soundSetSeparation(amount: Float, degrees: Float)
     @JvmStatic external fun soundTakeLevels(): FloatArray
     @JvmStatic external fun soundSpectrum(bands: Int, lowHz: Double, highHz: Double): FloatArray
-    @JvmStatic external fun soundResponse(params: FloatArray, frequencies: DoubleArray, sampleRate: Double): DoubleArray
-    @JvmStatic external fun soundPeakResponse(params: FloatArray, sampleRate: Double): Double
+    @JvmStatic external fun soundResponse(
+        params: FloatArray, points: LongArray, frequencies: DoubleArray, sampleRate: Double,
+    ): DoubleArray
+    @JvmStatic external fun soundPeakResponse(params: FloatArray, points: LongArray, sampleRate: Double): Double
     @JvmStatic external fun soundBandFrequencies(): DoubleArray
     @JvmStatic external fun soundLatency(): Int
 
