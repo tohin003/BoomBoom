@@ -24,6 +24,8 @@ public sealed class AppServices
     }
 
     public IMusicApi Api { get; }
+    /// <summary>The settings on this computer, for what only a screen keeps (the earlier searches).</summary>
+    public IKeyValueStore Storage { get; init; } = new InMemoryKeyValueStore();
     public PlayerStore Player { get; }
     public EqualizerStore Equalizer { get; }
     public SessionStore Session { get; }
@@ -57,7 +59,8 @@ public sealed class AppServices
             downloads,
             new ListeningStore(downloads, storage, time: time),
             new PlaylistIndex(api),
-            new UpdateStore(0, storage, new NoNetwork(), time: time));
+            new UpdateStore(0, storage, new NoNetwork(), time: time))
+        { Storage = storage };
     }
 
     private sealed class NoNetwork : HttpMessageHandler

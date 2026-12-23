@@ -3,5 +3,19 @@
   { "name": "home-playing", "click": "card.song", "ids": ["Page.home", "player.playPause"] },
   { "name": "home-small", "page": "home --size 900x600", "ids": ["Page.home", "home.Title", "Shelf.quick"] },
   { "name": "home-failed", "page": "home --fail", "ids": ["Page.home", "home.Failed", "home.Retry"] },
-  { "name": "home-loading", "page": "home --slow", "ids": ["Page.home", "home.Title", "home.Loading"] }
+  { "name": "home-loading", "page": "home --slow", "ids": ["Page.home", "home.Title", "home.Loading"] },
+  { "name": "explore", "page": "explore", "ids": ["Page.explore", "explore.Title", "explore.NewReleases", "explore.Charts", "explore.Moods", "Shelf.new", "card.album"] },
+  { "name": "explore-small", "page": "explore --size 900x600", "ids": ["Page.explore", "explore.Moods", "Shelf.new"] },
+  { "name": "charts", "page": "charts", "ids": ["Page.charts", "charts.Title", "charts.Chips", "Shelf.top-songs", "row.song"] },
+  { "name": "charts-small", "page": "charts --size 900x600", "ids": ["Page.charts", "charts.Chips", "Shelf.top-songs"] },
+  { "name": "moods", "page": "moods", "ids": ["Page.moods", "moods.Title", "mood.tile"] },
+  { "name": "moods-small", "page": "moods --size 900x600", "ids": ["Page.moods", "mood.tile"] },
+  { "name": "browse", "page": "browse:FEmusic_new_releases", "ids": ["Page.browse", "browse.Title", "Shelf.albums"] },
+  { "name": "browse-small", "page": "browse:FEmusic_new_releases --size 900x600", "ids": ["Page.browse", "Shelf.albums"] },
+  { "name": "search", "page": "search", "ids": ["Page.search", "search.Title", "search.Recent", "search.Clear"] },
+  { "name": "search-small", "page": "search --size 900x600", "ids": ["Page.search", "search.Recent"] },
+  { "name": "search-query", "page": "search:juniper", "ids": ["Page.search", "search.Filters", "topResult", "row.song"] },
+  { "name": "search-filter", "click": "chip.0", "ids": ["Page.search", "row.song"] },
+  { "name": "search-empty", "page": "search:zzz", "ids": ["Page.search", "search.Empty"] },
+  { "name": "search-failed", "page": "search:juniper --fail", "ids": ["Page.search", "search.Failed", "search.Retry"] }
 ]

@@ -10,6 +10,10 @@ public sealed class Sidebar
     private readonly Action<Route> open;
     private readonly SidebarPlaylists playlists;
     private readonly AutoSuggestBox search;
+    private readonly SuggestionLoader suggestions;
+    /// What the field's list shows now, line for line.
+    private IReadOnlyList<SearchSuggestion> offered = [];
+    private IReadOnlyList<string> lines = [];
     private readonly NavigationViewItem account;
     /// Everything from here on in the list belongs to the playlists.
     private readonly int playlistsFrom;
@@ -28,10 +32,41 @@ public sealed class Sidebar
 
         search = new AutoSuggestBox { PlaceholderText = "Search", QueryIcon = Ui.Glyph(Glyphs.Search, 14) }.Id("Shell.Search");
         AutomationProperties.SetName(search, "Search");
+        search.UpdateTextOnSelect = false;
+        suggestions = new SuggestionLoader(context.Services.Api);
+        search.TextChanged += (_, change) =>
+        {
+            if (change.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+            suggestions.Update(search.Text);
+            // Emptied: the page with the earlier searches.
+            if (search.Text.Length == 0) open(new Route.Search());
+        };
         search.QuerySubmitted += (_, entry) =>
         {
-            if (entry.QueryText.Trim() is { Length: > 0 } words) open(new Route.Search(words));
+            var line = entry.ChosenSuggestion is string chosen ? lines.ToList().IndexOf(chosen) : -1;
+            var picked = line < 0 ? null : offered[line];
+            suggestions.Cancel();
+            search.IsSuggestionListOpen = false;
+            switch (picked)
+            {
+                case SearchSuggestion.Item item:
+                    context.Actions.Tap(item.Music);
+                    break;
+                case SearchSuggestion.Query query:
+                    open(new Route.Search(search.Text = query.Suggestion.Text));
+                    break;
+                default:
+                    open(new Route.Search(entry.QueryText.Trim() is { Length: > 0 } words ? words : null));
+                    break;
+            }
         };
+        // A click into the empty field leads to the earlier searches; Tab passing through does not.
+        search.GotFocus += (_, focus) =>
+        {
+            if (search.Text.Length == 0 && focus.OriginalSource is Control { FocusState: FocusState.Pointer }) open(new Route.Search());
+        };
+        search.Loaded += (_, _) => suggestions.State.Changed += ShowSuggestions;
+        search.Unloaded += (_, _) => { if (!search.IsLoaded) suggestions.State.Changed -= ShowSuggestions; };
         View.AutoSuggestBox = search;
 
         View.MenuItems.Add(Section(new Route.Home(), Glyphs.Home));
@@ -106,6 +141,21 @@ public sealed class Sidebar
         // With icons only the field is hidden until the list is open.
         View.IsPaneOpen = true;
         search.DispatcherQueue.TryEnqueue(() => search.Focus(FocusState.Keyboard));
+        if (search.Text.Length == 0) open(new Route.Search());
+    }
+
+    private void ShowSuggestions(SuggestionState state)
+    {
+        offered = suggestions.Visible(search.Text);
+        IReadOnlyList<string> now = [.. offered.Select(it => it switch
+        {
+            SearchSuggestion.Item item => $"{item.Music.Title}  ·  {item.Music.SecondLine(showsKind: true)}",
+            SearchSuggestion.Query query => query.Suggestion.Text,
+            _ => "",
+        })];
+        if (now.SequenceEqual(lines)) return;
+        lines = now;
+        search.ItemsSource = lines.ToList();
     }
 
     private static NavigationViewItem Section(Route route, string glyph)

@@ -261,5 +261,7 @@ public static class PreviewListening
         var tick = 0;
         for (var round = 1; round <= 14; round++)
             foreach (var song in songs.Take(15 - round)) services.Listening.Record(song, Start + ++tick * 1000L);
+        var recents = new RecentSearches(services.Storage);
+        foreach (var words in (string[])["lofi beats to study", "low orbit", "juniper vale"]) recents.Add(words);
     }
 }

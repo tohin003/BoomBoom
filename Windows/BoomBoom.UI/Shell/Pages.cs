@@ -6,10 +6,10 @@ public static class Pages
     public static BoomPage Make(Route route, UiContext context) => route switch
     {
         Route.Home => new HomePage(context),
-        Route.Explore => new PageToCome(context, route),
-        Route.Charts => new PageToCome(context, route),
-        Route.Moods => new PageToCome(context, route),
-        Route.Search => new PageToCome(context, route),
+        Route.Explore => new ShelvesPage(context, route, new BrowseSource.Explore(), ExploreEntries.Make(context)),
+        Route.Charts => new ShelvesPage(context, route, new BrowseSource.Charts(null)),
+        Route.Moods => new MoodsPage(context),
+        Route.Search search => new SearchPage(context, search),
         Route.Library => new PageToCome(context, route),
         Route.Downloads => new PageToCome(context, route),
         Route.DownloadedCollection => new PageToCome(context, route),
@@ -18,7 +18,7 @@ public static class Pages
         Route.Album => new PageToCome(context, route),
         Route.Artist => new PageToCome(context, route),
         Route.Playlist => new PageToCome(context, route),
-        Route.Browse => new PageToCome(context, route),
+        Route.Browse browse => new ShelvesPage(context, route, new BrowseSource.Endpoint(browse.Endpoint)),
         Route.Equalizer => new PageToCome(context, route),
         Route.Settings => new PageToCome(context, route),
         _ => throw new ArgumentOutOfRangeException(nameof(route)),

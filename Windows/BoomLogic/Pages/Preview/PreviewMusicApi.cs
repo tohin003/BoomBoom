@@ -119,6 +119,8 @@ public sealed class PreviewMusicApi(TimeProvider? time = null, bool delays = tru
     {
         await WaitAsync("search", $"{query}|{filter?.RawValue()}", cancel, page: true);
         var words = query.Trim().ToLowerInvariant();
+        // Words nothing answers, so that the empty page can be seen.
+        if (words.StartsWith("zzz", StringComparison.Ordinal)) return new SearchResults(query, Filter: filter);
         string? corrected = null;
         var found = Match(words);
         if (words.Length > 0 && found.IsEmpty)

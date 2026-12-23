@@ -153,7 +153,7 @@ public class PagesTests
     public void ARefusedLikeIsPutBackUnlessANewerOneCame() => loop.Run(() =>
     {
         var refused = true;
-        var api = new PreviewMusicApi(loop, failOverride: (call, _) => call == "rate" && refused);
+        var api = new PreviewMusicApi(loop, delayOverride: (_, _) => TimeSpan.FromMilliseconds(300), failOverride: (call, _) => call == "rate" && refused);
         var changes = new SongChanges(AppServices.Preview(api, PreviewMusicApi.Account, time: loop));
         var song = api.Catalog.AllSongs[1];
         changes.SetLike(song, LikeStatus.Like);

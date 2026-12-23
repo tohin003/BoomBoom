@@ -94,7 +94,7 @@ public partial class App : Application, ISystemShell
     {
         var runtime = running.Runtime;
         return new AppServices(running.Api, runtime.Player, runtime.Equalizer, runtime.Session, runtime.Cache, runtime.Downloads,
-            runtime.Listening, runtime.Playlists, runtime.Updates, runtime.TopSharing);
+            runtime.Listening, runtime.Playlists, runtime.Updates, runtime.TopSharing) { Storage = running.Storage };
     }
 
     private AppServices PreviewServices()
