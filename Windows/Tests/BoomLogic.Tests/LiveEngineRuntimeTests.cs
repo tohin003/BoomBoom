@@ -39,7 +39,12 @@ public class LiveEngineRuntimeTests
         rig.Pass(1);
         await rig.SettleAsync();
         await runtime.Cache.RefreshAsync();
-        rig.Pass(1);
+        // The download is written on a thread of its own, in a folder the rig does not know.
+        for (var i = 0; i < 500 && !runtime.Downloads.Items.All(it => it.IsDownloaded); i++)
+        {
+            await Task.Delay(10);
+            rig.Pass(1);
+        }
         Assert.IsType<PlaybackStatus.Playing>(runtime.Player.Status);
         Assert.Contains(rig.Trace, line => line.StartsWith("first sound of aaaaaaaaaaa after", StringComparison.Ordinal));
         Assert.True(Assert.Single(runtime.Downloads.Items).IsDownloaded);

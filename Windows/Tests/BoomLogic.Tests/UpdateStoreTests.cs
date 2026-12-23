@@ -11,13 +11,16 @@ public sealed class UpdateStoreTests
         public string Body { get; set; } = Answer(2);
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
         public bool IsOffline { get; set; }
+        public Uri? Location { get; set; }
         public List<HttpRequestMessage> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             Requests.Add(request);
             if (IsOffline) throw new HttpRequestException("No network.");
-            return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(Body) });
+            var response = new HttpResponseMessage(Status) { Content = new StringContent(Body) };
+            response.Headers.Location = Location;
+            return Task.FromResult(response);
         }
     }
 
@@ -106,7 +109,13 @@ public sealed class UpdateStoreTests
         "",
         "nonsense",
         "[]",
-        """{"mac":{"build":9}}""",
+        Answer(2).Replace("\"windows\":{", "\"windows\":null,\"was\":{"),
+        Answer(2).Replace("\"windows\":{", "\"windows\":[],\"was\":{"),
+        Answer(2).Replace("\"windows\":{", "\"windows\":\"1.1\",\"was\":{"),
+        Answer(2).Replace("\"date\":\"2026-12-23\"", "\"date\":7"),
+        Answer(2).Replace($"\"url\":\"{Download}\"", "\"url\":null"),
+        Answer(2).Replace("\"size\":123", "\"size\":\"123\""),
+        Answer(2).Replace("\"build\":2", "\"build\":99999999999999999999"),
         Answer(2).Replace("\"build\":2", "\"build\":\"2\""),
         Answer(2).Replace("\"build\":2", "\"build\":2.5"),
         Answer(2).Replace("\"version\":\"1.1\"", "\"version\":null"),
@@ -132,12 +141,51 @@ public sealed class UpdateStoreTests
         Assert.Null(store.Prompt.Value);
     });
 
+    [Fact]
+    public void AListWithNothingForWindowsIsNoUpdateAndNoError() => loop.Run(async () =>
+    {
+        feed.Body = """{"mac":{"build":9}}""";
+        using var store = Store();
+        await store.CheckAsync();
+        Assert.Equal(new UpdateState.UpToDate(), store.State.Value);
+        Assert.Null(store.Prompt.Value);
+    });
+
+    [Fact]
+    public void ALookThatLearnsNothingLeavesTheUpdateOnOffer() => loop.Run(async () =>
+    {
+        using var store = Store();
+        await store.CheckAsync();
+        var (offered, prompt) = (store.State.Value, store.Prompt.Value);
+        Assert.IsType<UpdateState.Available>(offered);
+        feed.IsOffline = true;
+        await store.CheckAsync();
+        Assert.Equal((offered, prompt), (store.State.Value, store.Prompt.Value));
+        feed.IsOffline = false;
+        feed.Body = Answer(1);
+        await store.CheckAsync();
+        Assert.Equal(new UpdateState.UpToDate(), store.State.Value);
+        Assert.Null(store.Prompt.Value);
+    });
+
+    [Fact]
+    public void ALookByHandShowsWhatWasPutOffForLater() => loop.Run(async () =>
+    {
+        using var store = Store();
+        await store.CheckAsync();
+        store.Later();
+        Assert.Null(store.Prompt.Value);
+        await store.CheckAsync();
+        Assert.NotNull(store.Prompt.Value);
+    });
+
     [Theory]
     [InlineData(HttpStatusCode.NotFound)]
     [InlineData(HttpStatusCode.Found)]
     public void AnotherStatusIsNoUpdate(HttpStatusCode status) => loop.Run(async () =>
     {
         feed.Status = status;
+        feed.Location = new Uri("https://example.com/releases.json");
         using var store = Store();
         await store.CheckAsync();
         Assert.Equal(new UpdateState.Failed(), store.State.Value);

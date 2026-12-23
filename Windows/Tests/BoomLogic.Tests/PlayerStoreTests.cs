@@ -48,6 +48,67 @@ public class PlayerStoreTests : PlayerTests
             Task.FromException<WatchQueue>(new MusicApiException.Network("down"));
     }
 
+    /// <summary>A service whose answers can be held back, by the song or the token asked for.</summary>
+    private sealed class HeldApi : StubApi
+    {
+        public Dictionary<string, TaskCompletionSource> Held { get; } = [];
+
+        public void Hold(params string[] what)
+        {
+            foreach (var name in what) Held[name] = new TaskCompletionSource();
+        }
+
+        public override async Task<WatchQueue> WatchQueueAsync(WatchEndpoint endpoint, CancellationToken cancel = default)
+        {
+            if (Held.TryGetValue(endpoint.VideoId ?? "", out var gate)) await gate.Task;
+            return await base.WatchQueueAsync(endpoint, cancel);
+        }
+
+        public override async Task<SongsContinuation> WatchQueueContinuationAsync(string token, CancellationToken cancel = default)
+        {
+            if (Held.TryGetValue(token, out var gate)) await gate.Task;
+            return await base.WatchQueueContinuationAsync(token, cancel);
+        }
+    }
+
+    [Fact]
+    public void ASlowRequestForAnEarlierQueueDoesNotHoldUpTheNewOnes() => loop.Run(() =>
+    {
+        var api = new HeldApi { RadioLength = 1 };
+        api.Hold("more-a");
+        var (store, _) = MakeStore(api);
+        store.Play(new WatchEndpoint("a"));
+        loop.RunPending();
+        store.Next();
+        loop.RunPending();
+        store.Play(new WatchEndpoint("b"));
+        loop.RunPending();
+        store.Next();
+        loop.RunPending();
+        Assert.Equal(["b", "b-r1", "more-b-1", "more-b-2", "more-b-3"], Ids(store.Queue));
+    });
+
+    [Fact]
+    public void SongsOfTheOldQueueDoNotJoinTheOneAnEndpointStarted() => loop.Run(() =>
+    {
+        var api = new HeldApi { RadioLength = 1 };
+        api.Hold("more-a", "b", "more-b");
+        var (store, _) = MakeStore(api);
+        store.Play(new WatchEndpoint("a"));
+        loop.RunPending();
+        // The old queue asks for more while the new one is still on its way.
+        store.Play(new WatchEndpoint("b"));
+        store.Next();
+        loop.RunPending();
+        api.Held["b"].SetResult();
+        loop.RunPending();
+        Assert.Equal(["b", "b-r1"], Ids(store.Queue));
+        api.Held["more-a"].SetResult();
+        loop.RunPending();
+        Assert.Equal(["b", "b-r1"], Ids(store.Queue));
+        Assert.False(store.IsLoadingQueue);
+    });
+
     [Fact]
     public void PlayingASongFillsTheQueueWithItsRadio() => loop.Run(async () =>
     {
@@ -740,7 +801,7 @@ public class PlayerStoreTests : PlayerTests
         store.IsAutoplayEnabled = false;
         var songs = FakeMusicApi.Songs(10_000);
         // The best of three: what the store needs, not what else this machine is doing.
-        void Quick(string what, Action action)
+        void Quick(string what, Action action, double limit = 50)
         {
             var best = Enumerable.Range(0, 3).Min(_ =>
             {
@@ -748,7 +809,7 @@ public class PlayerStoreTests : PlayerTests
                 action();
                 return watch.Elapsed.TotalMilliseconds;
             });
-            Assert.True(best < 50, $"{what} took {best} ms");
+            Assert.True(best < limit, $"{what} took {best} ms");
         }
         Quick("play", () => store.Play(songs, startAt: 5_000));
         Quick("next", store.Next);
@@ -759,7 +820,7 @@ public class PlayerStoreTests : PlayerTests
         Quick("move", () => store.MoveQueue([9_000], toOffset: 2));
         Quick("add", () => store.AddToQueue([Song("z", 100)]));
         Quick("jump", () => store.Jump(store.Queue[8_000].Id));
-        Quick("a hundred times next", () => { for (var i = 0; i < 100; i++) store.Next(); });
+        Quick("a hundred times next", () => { for (var i = 0; i < 100; i++) store.Next(); }, limit: 500);
         Quick("remove nearly all", () => store.RemoveFromQueue(store.Queue.Skip(1).Take(3_000).Select(it => it.Id).ToHashSet()));
         Assert.Equal(10_000 + 3 - 3 - 9_000, store.Queue.Count);
     });

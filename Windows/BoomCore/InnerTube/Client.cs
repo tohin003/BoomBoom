@@ -14,8 +14,16 @@ namespace BoomBoom.Core;
 public sealed class InnerTubeClient : IMusicApi
 {
     /// One handler for the whole app, so connections are reused. The session's cookies go in the request header;
-    /// the handler must never add any of its own.
+    /// the handler must never add any of its own, and must never follow a redirect, which would carry ours to another host.
     internal static readonly SocketsHttpHandler DefaultHandler = new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.All,
+    };
+
+    /// For reading the start page, which may be redirected and carries no cookie of the listener's.
+    internal static readonly SocketsHttpHandler PageHandler = new()
     {
         UseCookies = false,
         AutomaticDecompression = DecompressionMethods.All,

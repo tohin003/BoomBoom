@@ -42,7 +42,7 @@ public sealed class BootstrapSessionProvider : IInnerTubeSessionProviding
     {
         this.language = language;
         this.region = region;
-        http = new HttpClient(handler ?? InnerTubeClient.DefaultHandler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+        http = new HttpClient(handler ?? InnerTubeClient.PageHandler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         this.refreshInterval = refreshInterval ?? TimeSpan.FromHours(12);
         this.time = time ?? TimeProvider.System;
     }

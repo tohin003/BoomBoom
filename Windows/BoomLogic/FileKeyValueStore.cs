@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -88,7 +89,12 @@ internal static class SafeFile
         {
             var full = Path.GetFullPath(path);
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-            File.WriteAllText(full + ".tmp", text);
+            using (var stream = new FileStream(full + ".tmp", FileMode.Create))
+            {
+                stream.Write(Encoding.UTF8.GetBytes(text));
+                // On the disk before it takes the old file's place, or a power cut can leave an empty one.
+                stream.Flush(flushToDisk: true);
+            }
             File.Move(full + ".tmp", full, overwrite: true);
             return true;
         }

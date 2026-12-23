@@ -65,10 +65,11 @@ public partial class App : Application
             var network = new NetworkWatch();
             var tab = new HiddenTab(new Browser(BrowserFolder), storage, network);
             var api = new InnerTubeClient(new WebSessionProvider(tab));
-            var runtime = new BoomRuntime(api, tab, tab, native, network, storage, options.DataFolder, Trace.Write);
+            var runtime = new BoomRuntime(api, tab, tab, native, network, storage, options.DataFolder, Trace.Write, build: Build);
             if (options.IsSilent) runtime.Engine.RunLevel = 0;
             tab.Start();
             runtime.Start();
+            _ = SetSpeakerAngleAsync(runtime);
             if (options.Play is { } song) runtime.Player.Play(new Song(song, song));
             return new Machinery(storage, network, tab, runtime, options.TraceFile is null ? null : new PlayTrace(runtime, native, tab));
         }
@@ -78,6 +79,13 @@ public partial class App : Application
             return null;
         }
     }
+
+    /// The number that releases are compared by: `BoomBuild`, the last part of the file's version.
+    private static long? Build =>
+        Environment.ProcessPath is { } exe ? System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).FilePrivatePart : null;
+
+    private static async Task SetSpeakerAngleAsync(BoomRuntime runtime) =>
+        runtime.Engine.SpeakerDegrees = EqualizerStore.SpeakerDegrees(await BuiltInScreen.WidthAsync());
 
     private void End()
     {

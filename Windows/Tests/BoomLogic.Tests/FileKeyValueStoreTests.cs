@@ -11,6 +11,22 @@ public sealed class FileKeyValueStoreTests : IDisposable
 
     public void Dispose() => Directory.Delete(folder, recursive: true);
 
+    /// <summary>The flush to the disk itself cannot be seen from here; that the file is replaced whole can.</summary>
+    [Fact]
+    public void AWriteReplacesTheFileWholeAsPlainUtf8() => loop.Run(() =>
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Settings)!);
+        File.WriteAllText(Settings + ".tmp", new string('x', 4096));
+        var store = new FileKeyValueStore(Settings, loop);
+        store.Set("a", "é");
+        store.Flush();
+        var bytes = File.ReadAllBytes(Settings);
+        Assert.Equal((byte)'{', bytes[0]);
+        Assert.Equal((byte)'}', bytes[^1]);
+        Assert.Equal("é", new FileKeyValueStore(Settings, loop).GetString("a"));
+        Assert.False(File.Exists(Settings + ".tmp"));
+    });
+
     [Fact]
     public void ValuesComeBackAndAnotherTypeAnswersNull() => loop.Run(() =>
     {

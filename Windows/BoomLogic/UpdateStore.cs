@@ -53,6 +53,9 @@ public sealed class UpdateStore : IDisposable
         client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     }
 
+    /// <summary>The newer version last heard of.</summary>
+    private Release? known;
+
     public Observable<UpdateState> State { get; } = new(new UpdateState.Idle());
 
     /// <summary>The release to tell the listener about now; null while they asked for later.</summary>
@@ -110,24 +113,26 @@ public sealed class UpdateStore : IDisposable
 
     private async Task LookAsync()
     {
-        var release = await FetchAsync();
+        var (release, isNone) = await FetchAsync();
         var asked = isAsked;
         isAsked = false;
         if (stop.IsCancellationRequested) return;
-        if (release is null)
+        if (release is null && !isNone)
         {
-            if (asked) Set(new UpdateState.Failed());
+            // Nothing was learnt: an update that is known stays on offer.
+            if (asked) Set(known is null ? new UpdateState.Failed() : new UpdateState.Available(known), byHand: true);
         }
-        else if (release.Build > build) Set(new UpdateState.Available(release));
+        else if (release?.Build > build) Set(new UpdateState.Available(release), byHand: asked);
         else Set(asked ? new UpdateState.UpToDate() : new UpdateState.Idle());
     }
 
-    private void Set(UpdateState state)
+    private void Set(UpdateState state, bool byHand = false)
     {
         State.Value = state;
         // Looking again does not take a shown prompt away.
         if (state is UpdateState.Checking) return;
-        Prompt.Value = state is UpdateState.Available { Release: var release } && !IsQuietAbout(release.Build) ? release : null;
+        known = (state as UpdateState.Available)?.Release;
+        Prompt.Value = known is not null && (byHand || !IsQuietAbout(known.Build)) ? known : null;
     }
 
     private bool IsQuietAbout(long newer)
@@ -138,8 +143,11 @@ public sealed class UpdateStore : IDisposable
         return left > 0 && left <= (long)Quiet.TotalMilliseconds;
     }
 
-    /// <summary>Null for no network and for every answer that is not exactly what is expected.</summary>
-    private async Task<Release?> FetchAsync()
+    /// <summary>
+    /// No release for no network and for every answer that is not exactly what is expected. "None" is a sound list that has
+    /// nothing for Windows.
+    /// </summary>
+    private async Task<(Release? Release, bool IsNone)> FetchAsync()
     {
         try
         {
@@ -147,18 +155,20 @@ public sealed class UpdateStore : IDisposable
             using var either = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, stop.Token);
             using var request = new HttpRequestMessage(HttpMethod.Get, address);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, either.Token);
-            if (response.StatusCode != HttpStatusCode.OK) return null;
+            if (response.StatusCode != HttpStatusCode.OK) return default;
             await using var body = await response.Content.ReadAsStreamAsync(either.Token);
             var bytes = new byte[LargestBytes + 1];
             var length = await body.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false, either.Token);
-            if (length > LargestBytes) return null;
+            if (length > LargestBytes) return default;
             using var document = JsonDocument.Parse(new MemoryStream(bytes, 0, length));
-            return Read(document.RootElement);
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && !root.TryGetProperty("windows", out _)) return (null, true);
+            return (Read(root), false);
         }
         catch (Exception)
         {
             // Whatever goes wrong on the way, there is nothing to tell the listener by itself.
-            return null;
+            return default;
         }
     }
 

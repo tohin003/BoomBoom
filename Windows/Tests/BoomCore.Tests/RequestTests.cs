@@ -33,6 +33,7 @@ public class RequestBuilderTests
         Assert.Equal(HttpMethod.Post, sent.Method);
         // The handler the app uses never takes cookies from a jar: the session's go in the header, when signed in.
         Assert.False(InnerTubeClient.DefaultHandler.UseCookies);
+        Assert.False(InnerTubeClient.DefaultHandler.AllowAutoRedirect);
         Assert.False(sent.Headers.ContainsKey("Authorization"));
         Assert.False(sent.Headers.ContainsKey("Cookie"));
         Assert.False(sent.Headers.ContainsKey("X-Goog-AuthUser"));
