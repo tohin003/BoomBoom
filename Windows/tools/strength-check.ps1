@@ -440,8 +440,8 @@ Step 'D updates' {
     $feed = (New-Item -ItemType Directory -Force "$work\feed").FullName
     $build = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FilePrivatePart
     function Release([long] $number) {
-        return @{ version = '9.9'; build = $number; date = '2026-12-23'; url = 'https://github.com/x'; sha256 = '0' * 64; size = 1
-            page = 'https://github.com/x'; notes = @('A test.') }
+        return @{ version = '9.9'; build = $number; date = '2026-12-23'; url = 'https://github.com/tohin003/BoomBoom/releases'; sha256 = '0' * 64; size = 1
+            page = 'https://github.com/tohin003/BoomBoom/releases'; notes = @('A test.') }
     }
     $answers = [ordered]@{
         newer     = @{ windows = (Release 999999) } | ConvertTo-Json -Depth 5
