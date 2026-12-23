@@ -59,7 +59,12 @@ public sealed partial class SettingsPageView : BoomPage
         {
             var name = entry.Account?.Name ?? "Signed-in account";
             var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            if (entry.IsActive) controls.Children.Add(Ui.Secondary("Active"));
+            if (entry.IsActive)
+            {
+                var active = Ui.Secondary("Active");
+                active.VerticalAlignment = VerticalAlignment.Center;
+                controls.Children.Add(active);
+            }
             else
             {
                 var change = Act(switchingTo == entry.Id ? "Switching…" : "Switch", "settings.Switch", () => _ = SwitchAsync(entry.Id));

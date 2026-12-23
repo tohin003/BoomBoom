@@ -247,8 +247,12 @@ Step 'E given away' {
     $needles = '/Users/', 'C:\Users\', '@gmail', 'SAPISID=', 'AIza', 'BEGIN PRIVATE KEY'
     $found = New-Object System.Collections.Generic.List[string]
     $harmless = New-Object System.Collections.Generic.List[string]
-    # unins000.dat is written on the listener's own machine, with its paths.
+    # unins000.dat is written on the listener's own machine, with its paths. What Microsoft signed holds Microsoft's build paths.
     $files = @(Get-ChildItem $folder -Recurse -File | Where-Object { $_.Name -ne 'unins000.dat' })
+    $all = $files.Count
+    $files = @($files | Where-Object {
+        $signed = Get-AuthenticodeSignature -LiteralPath $_.FullName
+        -not ($signed.Status -eq 'Valid' -and $signed.SignerCertificate.Subject -like '*O=Microsoft Corporation*') })
     foreach ($each in $files) {
         $text = $latin.GetString([IO.File]::ReadAllBytes($each.FullName))
         $name = $each.FullName.Substring($folder.Length + 1)
@@ -285,7 +289,7 @@ Step 'E given away' {
     Write-Host "  build machine's own paths: $($harmless.Count)"
     $harmless | Select-Object -First 10 | ForEach-Object { Write-Host "  build  $_" }
     @($found) + @($harmless) | Set-Content "$Out\searched.txt"
-    Say (-not $found.Count) "E searched $($files.Count) files for $($needles -join ', ') (also UTF-16): $($found.Count) finds$(if ($found.Count) { ', first: ' + $found[0] }); the build account's paths (runneradmin and the like): $($harmless.Count)"
+    Say (-not $found.Count) "E searched $($files.Count) of $all files (the others are signed by Microsoft) for $($needles -join ', ') (also UTF-16): $($found.Count) finds$(if ($found.Count) { ', first: ' + $found[0] }); the build account's paths (runneradmin and the like): $($harmless.Count)"
 }
 
 # B. Damaged data. First a good copy, made by the app: the tone is heard long enough to count, and is then kept as a download.

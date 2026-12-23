@@ -81,8 +81,9 @@ public sealed partial class DownloadsPageView : BoomPage
             Children = { Ui.Title("Downloads").Id("downloads.Title"), count, held, pending, failed, play },
         };
         var sorting = new StackPanel { Margin = new Thickness(Theme.Margin, 0, Theme.Margin, 0), Children = { sort } };
-        table.Header = new StackPanel { Spacing = 10, Margin = new Thickness(0, 0, 0, 8), Children = { words, views, sorting } };
-        table.Footer = new StackPanel { Children = { collections, empty, removeAll } };
+        table.Header = new StackPanel { Spacing = 10, Margin = new Thickness(0, 0, 0, 8), Children = { words, views, sorting, collections, empty } };
+        // A list without rows puts its footer at the foot of the window: only the last button may stand there.
+        table.Footer = removeAll;
         state.Show(table);
         Content = state;
         this.Follow(context.Downloads.State, _ => Show());
@@ -109,8 +110,8 @@ public sealed partial class DownloadsPageView : BoomPage
         failedWords.Text = $"{downloads.FailedCount} couldn't be downloaded";
         failed.Visibility = Seen(downloads.FailedCount > 0);
         play.Visibility = Seen(downloads.Items.Any(it => it.IsDownloaded));
-        views.Visibility = Seen(any);
         views.Show(["Songs", "Albums & playlists"], showsCollections ? 1 : 0);
+        views.Visibility = Seen(any);
         sort.Visibility = Seen(any && !showsCollections);
         removeAll.Visibility = Seen(any);
 
