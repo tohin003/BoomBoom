@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -64,6 +65,7 @@ public sealed partial class ShellWindow : Window
         root.Children.Add(inside);
 
         Content = root;
+        if (options.WatchesFrames) FrameWatch.Follow(root);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(titleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
@@ -101,6 +103,7 @@ public sealed partial class ShellWindow : Window
         void TakeScale()
         {
             Cover.ScreenScale = root.XamlRoot.RasterizationScale;
+            Trace.Write(string.Create(CultureInfo.InvariantCulture, $"screen scale: {Cover.ScreenScale}"));
             if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
             presenter.PreferredMinimumWidth = (int)(640 * Cover.ScreenScale);
             presenter.PreferredMinimumHeight = (int)(480 * Cover.ScreenScale);

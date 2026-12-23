@@ -255,6 +255,27 @@ jobs:
           name: use
           path: use
 
+  measure:
+    needs: app
+    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: BoomBoom-Setup
+          path: setup
+      - name: Starts, memory, processor, ten thousand songs, 200 percent
+        # Windows PowerShell, not pwsh: UI Automation is part of the .NET it runs on.
+        shell: powershell
+        run: ./Windows/tools/measure.ps1 -Setup setup/BoomBoom-Setup.exe -Out measure
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: measure
+          path: measure
+
   song:
     needs: app
     if: ${{ !cancelled() && needs.app.result == 'success' }}
