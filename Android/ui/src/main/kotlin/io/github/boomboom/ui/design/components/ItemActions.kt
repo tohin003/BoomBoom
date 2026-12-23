@@ -55,7 +55,7 @@ class ItemActions(
                     }
                 }
             }
-            else -> item.endpoint()?.let(navigator.open)
+            else -> navigator.openItem(item)
         }
     }
 

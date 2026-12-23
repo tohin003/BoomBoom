@@ -148,10 +148,16 @@ fun <T> LoadStateView(
     state: LoadState<T>,
     retry: () -> Unit,
     style: LoadingStyle = LoadingStyle.SHELVES,
+    /** What a page shows of the card that was tapped, in place of the plain skeleton. */
+    arrival: (@Composable () -> Unit)? = null,
     content: @Composable (T) -> Unit,
 ) {
     when (state) {
-        LoadState.Loading -> Column(Modifier.fillMaxSize()) { LoadingView(style, Modifier.padding(top = 8.dp)) }
+        LoadState.Loading -> if (arrival != null) {
+            arrival()
+        } else {
+            Column(Modifier.fillMaxSize()) { LoadingView(style, Modifier.padding(top = 8.dp)) }
+        }
         is LoadState.Failed -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             PageErrorView(state.message, retry)
         }

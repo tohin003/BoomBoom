@@ -1,10 +1,15 @@
 package io.github.boomboom.runtime
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
+import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.content.pm.PackageInfoCompat
 import io.github.boomboom.capture.AudioCache
 import io.github.boomboom.capture.DownloadLibrary
 import io.github.boomboom.capture.StreamBroker
@@ -18,19 +23,20 @@ import io.github.boomboom.logic.PlaybackStatus
 import io.github.boomboom.logic.PlayerStore
 import io.github.boomboom.logic.PlaylistIndex
 import io.github.boomboom.logic.SessionStore
+import io.github.boomboom.logic.TopSharing
+import io.github.boomboom.logic.UpdateStore
 import io.github.boomboom.service.PlaybackService
 import io.github.boomboom.web.HiddenBrowser
 import io.github.boomboom.web.WebSessionProvider
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.UUID
 
 /**
  * The running app's machinery, put together once at process start: the hidden tab, the capture broker, the audio
@@ -72,18 +78,26 @@ class BoomRuntime(private val context: Context) {
         val player = PlayerStore(api, engine, storage, scope)
         val equalizer = EqualizerStore(engine, storage, scope)
         equalizer.attach(engine)
+        system.onOutputChange = equalizer::outputChanged
         val downloadStore = DownloadStore(engine, storage, scope, downloads.indexFile)
+        val ownBuild = PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(context.packageName, 0))
+        val updateNetwork = UpdateNetwork(File(context.cacheDir, "updates"), ownBuild, TestHooks.updateAddresses)
+        val updates = UpdateStore(ownBuild, updateNetwork, storage, scope, TestHooks.updateAddresses)
+        val session = SessionStore(api, browser, storage, scope)
+        // Kept with the app's own files: a store that forgot the counts would take the kept top songs off the phone.
+        val listening = ListeningStore(downloadStore, storage, File(context.filesDir, "Listening.json"))
         services = AppServices(
             api = api,
             player = player,
             equalizer = equalizer,
-            session = SessionStore(api, browser, storage, scope),
+            session = session,
             cache = CacheStore(cache, storage),
             downloads = downloadStore,
-            // Kept with the app's own files: a store that forgot the counts would take the kept top songs off the phone.
-            listening = ListeningStore(downloadStore, storage, File(context.filesDir, "Listening.json")),
+            listening = listening,
             // Remembered, so the marks on songs show at launch.
             playlists = PlaylistIndex(api, File(context.filesDir, "Playlists.json")),
+            updates = updates,
+            topSharing = TopSharing(api, session, listening, scope),
         )
         broker.onFetchingChange = { fetchingChanged() }
         network.onAvailable = {
@@ -100,30 +114,52 @@ class BoomRuntime(private val context: Context) {
                 }
             }
         }
+        traceFirstSounds()
         browser.start()
-        seedListening()
+        services.topSharing?.start()
+        lookWhenShown()
         indexPlaylists()
+        scope.launch(Dispatchers.IO) { updateNetwork.tidy() }
+        updates.start()
     }
 
-    /**
-     * On the first day the top list starts from the account's history: each time the listener is signed in and nothing
-     * has been counted yet, it is fetched once in the background. A failure waits for the next sign-in or launch.
-     */
-    private fun seedListening() {
-        val listening = services.listening
+    /** One trace line a song: how long the listener waited from choosing it to its first sound. */
+    private fun traceFirstSounds() {
         scope.launch {
-            services.session.state.map { it.isSignedIn }.distinctUntilChanged().filter { it }.collect {
-                if (listening.listens.isNotEmpty()) return@collect
-                val history = try {
-                    api.history()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    return@collect
+            var waiting: UUID? = null
+            var since = 0L
+            player.state.map { it.currentEntryId to it.status }.distinctUntilChanged().collect { (entry, status) ->
+                when (status) {
+                    PlaybackStatus.Loading -> if (entry != waiting) {
+                        waiting = entry
+                        since = SystemClock.elapsedRealtime()
+                    }
+                    PlaybackStatus.Playing -> {
+                        if (entry != null && entry == waiting) {
+                            BoomTrace.note("first sound of ${player.current?.videoId} after ${SystemClock.elapsedRealtime() - since} ms")
+                        }
+                        waiting = null
+                    }
+                    PlaybackStatus.Buffering -> Unit
+                    else -> waiting = null
                 }
-                listening.seed(history.shelves.flatMap { it.items }.mapNotNull { it.asSong })
             }
         }
+    }
+
+    /** The other devices may have played something while the app was away. */
+    private fun lookWhenShown() {
+        (context.applicationContext as Application).registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                services.topSharing?.lookSoon()
+            }
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
     }
 
     /**

@@ -1,5 +1,7 @@
 package io.github.boomboom.ui
 
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import io.github.boomboom.logic.AppServices
 import io.github.boomboom.logic.AudioCacheBackend
 import io.github.boomboom.logic.BackendState
@@ -18,6 +20,7 @@ import io.github.boomboom.logic.SessionProfile
 import io.github.boomboom.logic.SessionStore
 import io.github.boomboom.logic.SimulatedEngine
 import io.github.boomboom.models.Account
+import io.github.boomboom.models.LibrarySection
 import io.github.boomboom.models.MusicAPI
 import io.github.boomboom.models.Song
 import io.github.boomboom.ui.design.DownloadCollector
@@ -80,6 +83,17 @@ abstract class PlacesTest : ScreenTest() {
                 album.artists.joinToString(", ") { it.name }, album.artwork,
             ),
         )
+    }
+
+    /** From the Library's first page to one of its lists. */
+    fun openSection(section: LibrarySection) {
+        compose.onNodeWithTag("library." + section.rawValue).performClick()
+        compose.waitForIdle()
+    }
+
+    fun goBack() {
+        compose.runOnUiThread { controller.router!!.back() }
+        compose.waitForIdle()
     }
 
     companion object {

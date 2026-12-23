@@ -34,7 +34,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.boomboom.logic.DownloadCollection
 import io.github.boomboom.logic.DownloadItem
-import io.github.boomboom.logic.ListeningStore
 import io.github.boomboom.ui.browse.LocalShellRouter
 import io.github.boomboom.ui.browse.PageFrame
 import io.github.boomboom.ui.browse.collections.freedBytes
@@ -61,7 +60,8 @@ import io.github.boomboom.ui.design.songsText
 @Composable
 fun DownloadedCollectionScreen(id: String) {
     // The top list is not a real playlist: it has its own screen, and nothing here may ask a server for it.
-    if (id == ListeningStore.TOP_COLLECTION_ID) TopSongsScreen() else DownloadedPage(id)
+    val listening by LocalAppServices.current.listening.state.collectAsState()
+    if (id == listening.topCollectionId) TopSongsScreen() else DownloadedPage(id)
 }
 
 @Composable
@@ -95,7 +95,7 @@ private fun DownloadedPage(id: String) {
                         onShuffle = { services.player.play(playable, startAt = playable.indices.randomOrNull() ?: 0, source = source, shuffled = true) },
                     )
                 }
-                items(songs, key = { "song:" + it.id }) { item ->
+                items(songs, key = { "song:" + it.id }, contentType = { "song" }) { item ->
                     SwipeToRemove(enabled = true, onRemove = { services.listening.removeDownloads(setOf(item.id)) }, modifier = Modifier.animateItem(fadeInSpec = null)) {
                         DownloadSongRow(
                             item,

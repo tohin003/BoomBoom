@@ -95,3 +95,6 @@ fun TestScope.wait(millis: Long) {
 }
 
 fun songs(count: Int): List<Song> = (0 until count).map { Song(videoId = "v$it", title = "Track $it", duration = 100.0) }
+
+/** A video id made of [name]: 11 characters. */
+fun vid(name: String): String = name.padEnd(11, '-')

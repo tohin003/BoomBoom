@@ -91,10 +91,16 @@ fun NowPlayingOverlay(
 
     // Leaving for a page: down first, then the app opens it.
     val playerNavigator = remember(navigator, model) {
-        navigator.copy(open = { endpoint ->
-            model.dismiss()
-            navigator.open(endpoint)
-        })
+        navigator.copy(
+            open = { endpoint ->
+                model.dismiss()
+                navigator.open(endpoint)
+            },
+            openItem = { item ->
+                model.dismiss()
+                navigator.openItem(item)
+            },
+        )
     }
     BoomTheme {
         CompositionLocalProvider(

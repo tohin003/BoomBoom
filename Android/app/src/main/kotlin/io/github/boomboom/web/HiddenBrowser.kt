@@ -25,11 +25,14 @@ import android.webkit.WebViewClient
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
+import androidx.webkit.ScriptHandler
 import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import io.github.boomboom.capture.StreamBroker
+import io.github.boomboom.capture.safeFileName
 import io.github.boomboom.innertube.InnerTubeSession
 import io.github.boomboom.logic.BackendState
 import io.github.boomboom.logic.KeyValueStore
@@ -147,7 +150,18 @@ class HiddenBrowser(
     /** The active profile's page values. */
     private var page: PageSession
     private val adRules = AdRules.load(context)
-    private val script: String
+
+    /** What the page only shows: nobody sees it, and it costs the listener data and the page its time. */
+    private val tabRules = AdRules.load(context, "tab-rules.json")
+
+    /** Whether [tabRules] are applied, and whether the page builds its own shelves. Only [setTestSwitches] changes them. */
+    @Volatile
+    var appliesTabRules = true
+        private set
+    var showsShelves = false
+        private set
+    private val tap: String
+    private var tapHandler: ScriptHandler? = null
     private var hasStarted = false
     private var mainFrameFailed = false
 
@@ -212,10 +226,10 @@ class HiddenBrowser(
     private val bridgeMessages = AtomicLong()
 
     init {
-        val tap = context.assets.open("boom-tap.js").bufferedReader().use { it.readText() }
         // The script looks for the iPhone's message handler; here the same name leads to this object.
-        script = "window.webkit = window.webkit || {}; window.webkit.messageHandlers = { boom: { postMessage: " +
-            "function (m) { BoomNative.postMessage(JSON.stringify(m)); } } };\n" + tap
+        tap = "window.webkit = window.webkit || {}; window.webkit.messageHandlers = { boom: { postMessage: " +
+            "function (m) { BoomNative.postMessage(JSON.stringify(m)); } } };\n" +
+            context.assets.open("boom-tap.js").bufferedReader().use { it.readText() }
 
         val ids = mutableListOf(DEFAULT_PROFILE)
         if (supportsProfiles) {
@@ -258,9 +272,23 @@ class HiddenBrowser(
     }
 
     override fun reload() {
-        expectedPage = pageKey(HOME)
         move(TabPhase.Loading)
-        webView.loadUrl(HOME)
+        loadStartPage()
+    }
+
+    private fun loadStartPage() {
+        val url = startPage(isSignedIn, storage.getString(StreamBroker.LAST_SONG_KEY))
+        expectedPage = pageKey(url)
+        webView.loadUrl(url)
+    }
+
+    /** For measuring in debug builds: what the tab leaves out, on or off, from a fresh page on. */
+    fun setTestSwitches(tabRules: Boolean, shelves: Boolean) {
+        appliesTabRules = tabRules
+        showsShelves = shelves
+        BoomTrace.note("tab rules ${if (tabRules) "on" else "off"}, the page's shelves ${if (shelves) "on" else "off"}")
+        addTap(webView)
+        reload()
     }
 
     /** Opens a page of the site in the tab (a song's own page, when the player is not there yet). */
@@ -408,7 +436,7 @@ class HiddenBrowser(
             bridgeBytes.get() / 1e6, bridgeNanos.get() / 1e6)
 
     /** Ad and tracking requests refused since launch. */
-    val refusedRequests: Long get() = adRules.refused
+    val refusedRequests: Long get() = adRules.refused + tabRules.refused
 
     // MARK: The session
 
@@ -520,10 +548,7 @@ class HiddenBrowser(
         // A profile whose Google session ended while it was active holds nothing worth keeping.
         if (previous != DEFAULT_PROFILE && !isSignedIn(previous)) forget(previous)
         move(TabPhase.Loading, always = true)
-        if (hasStarted) {
-            expectedPage = pageKey(HOME)
-            webView.loadUrl(HOME)
-        }
+        if (hasStarted) loadStartPage()
         refreshCookies()
     }
 
@@ -726,14 +751,23 @@ class HiddenBrowser(
         } else {
             view.addJavascriptInterface(LegacyBridge(view), BRIDGE_NAME)
         }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(view, script, setOf(ORIGIN))
-        } else {
-            BoomTrace.note("this WebView cannot run a script at document start: capture will not work")
-        }
+        tapHandler = null
+        addTap(view)
         view.onResume()
         view.resumeTimers()
         return view
+    }
+
+    /** Puts the page script into every page the WebView loads from now on, in place of the one put there before. */
+    private fun addTap(view: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            BoomTrace.note("this WebView cannot run a script at document start: capture will not work")
+            return
+        }
+        tapHandler?.remove()
+        // In the same script, so it is set before any of the page's own runs.
+        val script = "$tap\nif (window.__boom) { window.__boom.setShelves($showsShelves); }\n"
+        tapHandler = WebViewCompat.addDocumentStartJavaScript(view, script, setOf(ORIGIN))
     }
 
     /**
@@ -791,10 +825,7 @@ class HiddenBrowser(
         view.destroy()
         webView = makeWebView(activeProfileId)
         move(TabPhase.Loading, always = true)
-        if (hasStarted) {
-            expectedPage = pageKey(HOME)
-            webView.loadUrl(HOME)
-        }
+        if (hasStarted) loadStartPage()
     }
 
     private inner class Client : WebViewClient() {
@@ -836,8 +867,14 @@ class HiddenBrowser(
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url.toString()
-            return if (adRules.refuses(url)) adRules.refusal() else null
+            if (adRules.refuses(url)) return adRules.refusal()
+            if (appliesTabRules && tabRules.refuses(url, isStyleSheet(request))) return tabRules.refusal()
+            return null
         }
+
+        private fun isStyleSheet(request: WebResourceRequest): Boolean =
+            request.url.path?.endsWith(".css") == true ||
+                request.requestHeaders.any { (name, value) -> name.equals("Accept", ignoreCase = true) && value.startsWith("text/css") }
     }
 
     /** For a WebView without message listeners: the same name, called the same way (`BoomNative.postMessage`). */
@@ -851,6 +888,16 @@ class HiddenBrowser(
     companion object {
         const val HOME = "https://music.youtube.com/"
         const val ORIGIN = "https://music.youtube.com"
+
+        /**
+         * The page a load starts on. The site's home page has no player for a signed-in account, and a song would
+         * wait for a second page: such an account starts on the page of the song played last, the one `StreamBroker`
+         * opens for a player anyway (nothing plays there by itself: the script refuses that while no song is asked for).
+         */
+        internal fun startPage(isSignedIn: Boolean, lastSong: String?): String {
+            val id = safeFileName(lastSong ?: "")
+            return if (isSignedIn && id.isNotEmpty()) "${HOME}watch?v=$id" else HOME
+        }
 
         /** How many Google accounts the app keeps at once, each in its own profile. */
         const val MAXIMUM_PROFILES = 3

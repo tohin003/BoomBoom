@@ -1,7 +1,21 @@
 package io.github.boomboom.engine
 
+/** One point of the parametric equaliser: `BoomPoint` in `Packages/BoomEngine/Sources/CBoomAudio/include/BoomSound.h`. */
+data class SoundPoint(
+    /** The same number for the same point from one [SoundParams] to the next: its changes then glide. */
+    val id: Long,
+    val kind: Kind,
+    val enabled: Boolean,
+    val frequencyHz: Double,
+    val gainDb: Double,
+    val q: Double,
+) {
+    /** In the order of the C enum. */
+    enum class Kind { BELL, LOW_SHELF, HIGH_SHELF, LOW_CUT, HIGH_CUT, NOTCH }
+}
+
 /**
- * What the sound should be: `BoomSoundParams` in `Packages/BoomEngine/Sources/CBoomAudio/include/BoomDSP.h`, field for
+ * What the sound should be: `BoomSound` in `Packages/BoomEngine/Sources/CBoomAudio/include/BoomSound.h`, field for
  * field. The defaults are the iPhone app's: off, and everything at its neutral place.
  */
 data class SoundParams(
@@ -33,9 +47,16 @@ data class SoundParams(
     val crossfeed: Float = 0f,
     /** 0 (off) or 1 (on): for headphones, the two sides heard as two loudspeakers in front. */
     val spatial: Float = 0f,
+    /** True: [points] shape the sound in the place of [bandGainDb]. */
+    val parametric: Boolean = false,
+    /** At most [POINTS]. */
+    val points: List<SoundPoint> = emptyList(),
+    /** Full Sound: the song measured, and its loudest moments shaped so that the rest can be louder. */
+    val fullSound: Boolean = false,
 ) {
     init {
         require(bandGainDb.size == BANDS) { "there are $BANDS bands" }
+        require(points.size <= POINTS) { "there are at most $POINTS points" }
     }
 
     /** The flat form the native side reads (see `core/API.md`). */
@@ -43,10 +64,19 @@ data class SoundParams(
         if (enabled) 1f else 0f, *bandGainDb.toFloatArray(),
         preampDb, headroomDb, bassDb, trebleDb, boostDb, if (limiter) 1f else 0f,
         balance, width, deepBass, air, crossfeed, spatial,
+        if (parametric) 1f else 0f, if (fullSound) 1f else 0f,
     )
+
+    internal fun pointsToArray(): LongArray = points.flatMap {
+        listOf(
+            it.id, it.kind.ordinal.toLong(), if (it.enabled) 1L else 0L,
+            it.frequencyHz.toRawBits(), it.gainDb.toRawBits(), it.q.toRawBits(),
+        )
+    }.toLongArray()
 
     companion object {
         const val BANDS = 10
+        const val POINTS = 16
     }
 }
 
@@ -60,6 +90,9 @@ data class SoundLevels(
     val rmsRight: Float,
     /** The most the limiter turned the level down since the last reading, in decibels. */
     val gainReductionDb: Float,
+    /** Loudness in LUFS of the song as it comes and as it leaves. Null until enough was heard to tell. */
+    val loudnessBefore: Float?,
+    val loudnessAfter: Float?,
 )
 
 /** The sound processor's arithmetic, without an engine: the curves the equaliser screen draws. */
@@ -70,11 +103,11 @@ object Sound {
     /** The bands' centre frequencies in hertz. */
     val bandFrequencies: List<Double> by lazy { BoomCore.soundBandFrequencies().toList() }
 
-    /** The gain in decibels the bands, bass and treble of [params] give at each frequency. */
+    /** The gain in decibels the bands (or points), bass and treble of [params] give at each frequency. */
     fun response(params: SoundParams, frequencies: DoubleArray, sampleRate: Double = SAMPLE_RATE): DoubleArray =
-        BoomCore.soundResponse(params.toArray(), frequencies, sampleRate)
+        BoomCore.soundResponse(params.toArray(), params.pointsToArray(), frequencies, sampleRate)
 
     /** The largest gain of that curve between 20 Hz and 20 kHz, in decibels; never below 0. */
     fun peakResponse(params: SoundParams, sampleRate: Double = SAMPLE_RATE): Double =
-        BoomCore.soundPeakResponse(params.toArray(), sampleRate)
+        BoomCore.soundPeakResponse(params.toArray(), params.pointsToArray(), sampleRate)
 }

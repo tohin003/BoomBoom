@@ -877,7 +877,7 @@ class StreamBroker(
 
     companion object {
         private const val SONGS_KEPT_IN_MEMORY = 9
-        private const val LAST_SONG_KEY = "capture.lastVideoId"
+        internal const val LAST_SONG_KEY = "capture.lastVideoId"
         private const val BEST_BITRATE_KEY = "capture.bestBitrate"
 
         private fun now(): Long = SystemClock.elapsedRealtime()

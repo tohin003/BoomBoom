@@ -29,6 +29,8 @@ data class BoomNavigator(
      * whoever gave them the app, through the phone's share sheet. For Settings' "Report a problem".
      */
     val reportProblem: () -> Unit = {},
+    /** Shows the page behind a tapped card, which has the card's cover and title while it loads. Songs have none. */
+    val openItem: (MusicItem) -> Unit = { item -> item.endpoint()?.let(open) },
 )
 
 /** The app's stores and data source. Every screen reads it; the frame provides it. */

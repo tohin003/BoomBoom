@@ -52,16 +52,17 @@ import androidx.compose.ui.unit.sp
 import io.github.boomboom.logic.EqualizerStore
 import io.github.boomboom.logic.LevelMeter
 import io.github.boomboom.ui.design.BoomColor
+import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
 
 /** Where frequencies and decibels land on the graph. The curve's scale is ±12 dB; the spectrum's is −90…0 dB. */
-internal class GraphScale(private val width: Float, private val height: Float, private val padding: Float) {
+internal class GraphScale(private val width: Float, private val height: Float, private val padding: Float, val range: Double = RANGE) {
     fun x(frequency: Double): Float = (ln(frequency / MIN_FREQUENCY) / ln(MAX_FREQUENCY / MIN_FREQUENCY)).toFloat() * width
 
     fun y(decibels: Double): Float {
-        val clamped = decibels.coerceIn(-RANGE - 0.8, RANGE + 0.8)
-        return height / 2 - (clamped / RANGE).toFloat() * (height / 2 - padding)
+        val clamped = decibels.coerceIn(-range - 0.8, range + 0.8)
+        return height / 2 - (clamped / range).toFloat() * (height / 2 - padding)
     }
 
     /** The spectrum fills the whole height: its floor at the bottom, full scale at the top. */
@@ -92,7 +93,6 @@ internal class GraphScale(private val width: Float, private val height: Float, p
             30.0, 40.0, 60.0, 70.0, 80.0, 90.0, 300.0, 400.0, 600.0, 700.0, 800.0, 900.0, 3000.0, 4000.0, 6000.0, 7000.0,
             8000.0, 9000.0, 20_000.0,
         )
-        val decibelMarks = listOf(12.0 to "+12", 6.0 to "+6", 0.0 to "0", -6.0 to "−6", -12.0 to "−12")
     }
 }
 
@@ -148,6 +148,8 @@ internal fun SoundGraph(
     glides: Boolean,
     meter: LevelMeter,
     activeBand: Int?,
+    range: Double = GraphScale.RANGE,
+    over: @Composable () -> Unit = {},
 ) {
     val measurer = rememberTextMeasurer()
     val shownCurve = rememberGlide(curve, glides)
@@ -170,19 +172,20 @@ internal fun SoundGraph(
                 Modifier
                     .width(ScaleWidth)
                     .fillMaxSize(),
-            ) { drawDecibelScale(measurer) { GraphScale(size.width, size.height, 10.dp.toPx()).y(it) } }
+            ) { drawDecibelScale(measurer, range) { GraphScale(size.width, size.height, 10.dp.toPx(), range).y(it) } }
             Box(
                 Modifier
                     .weight(1f)
                     .fillMaxSize()
                     .clip(RoundedCornerShape(6.dp)),
             ) {
-                Canvas(Modifier.fillMaxSize()) { drawGrid() }
+                Canvas(Modifier.fillMaxSize()) { drawGrid(range) }
                 SpectrumLayer(meter)
                 Canvas(Modifier.fillMaxSize()) {
-                    drawCurve(shownCurve(), shownPoints(), isLive = isEnabled && !isComparing, activeBand = activeBand)
+                    drawCurve(shownCurve(), shownPoints(), isLive = isEnabled && !isComparing, activeBand = activeBand, range = range)
                 }
                 GraphBadge(isEnabled, isComparing, Modifier.align(Alignment.TopEnd))
+                over()
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -232,8 +235,10 @@ private fun GraphBadge(isEnabled: Boolean, isComparing: Boolean, modifier: Modif
 }
 
 /** The dB labels, right-aligned, at the heights [y] gives. */
-internal fun DrawScope.drawDecibelScale(measurer: TextMeasurer, y: (Double) -> Float) {
-    for ((decibels, label) in GraphScale.decibelMarks) {
+internal fun DrawScope.drawDecibelScale(measurer: TextMeasurer, range: Double = GraphScale.RANGE, y: (Double) -> Float) {
+    for (step in 2 downTo -2) {
+        val decibels = range * step / 2
+        val label = (if (step > 0) "+" else if (step < 0) "−" else "") + abs(decibels).toInt()
         drawLabel(
             measurer, label, Offset(size.width - 5.dp.toPx(), y(decibels)),
             if (decibels == 0.0) BoomColor.textSecondary else BoomColor.textTertiary, anchor = 1f,
@@ -257,8 +262,8 @@ internal fun DrawScope.drawLabel(
     )
 }
 
-private fun DrawScope.drawGrid() {
-    val scale = GraphScale(size.width, size.height, 10.dp.toPx())
+private fun DrawScope.drawGrid(range: Double) {
+    val scale = GraphScale(size.width, size.height, 10.dp.toPx(), range)
     drawRect(Color.White.copy(alpha = 0.035f))
     for (frequency in GraphScale.minorFrequencies) {
         val x = scale.x(frequency)
@@ -268,7 +273,7 @@ private fun DrawScope.drawGrid() {
         val x = scale.x(frequency)
         drawLine(Color.White.copy(alpha = 0.08f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
     }
-    for (decibels in listOf(-12.0, -6.0, 6.0, 12.0)) {
+    for (decibels in listOf(-range, -range / 2, range / 2, range)) {
         val y = scale.y(decibels)
         drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
     }
@@ -311,9 +316,9 @@ private fun SpectrumLayer(meter: LevelMeter) {
     }
 }
 
-private fun DrawScope.drawCurve(curve: List<Double>, points: List<Double>, isLive: Boolean, activeBand: Int?) {
+private fun DrawScope.drawCurve(curve: List<Double>, points: List<Double>, isLive: Boolean, activeBand: Int?, range: Double) {
     if (curve.size != GraphScale.frequencies.size) return
-    val scale = GraphScale(size.width, size.height, 10.dp.toPx())
+    val scale = GraphScale(size.width, size.height, 10.dp.toPx(), range)
     val tint = if (isLive) BoomColor.accent else Color.White.copy(alpha = 0.4f)
     val line = Path()
     GraphScale.frequencies.forEachIndexed { index, frequency ->
@@ -331,7 +336,7 @@ private fun DrawScope.drawCurve(curve: List<Double>, points: List<Double>, isLiv
         fill,
         Brush.verticalGradient(
             0f to tint.copy(alpha = 0.32f), 0.5f to tint.copy(alpha = 0.03f), 1f to tint.copy(alpha = 0.32f),
-            startY = scale.y(12.0), endY = scale.y(-12.0),
+            startY = scale.y(range), endY = scale.y(-range),
         ),
     )
     if (isLive) {

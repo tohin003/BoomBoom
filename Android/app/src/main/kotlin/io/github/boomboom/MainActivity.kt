@@ -10,11 +10,13 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import io.github.boomboom.logic.PlaybackStatus
 import io.github.boomboom.runtime.BoomApplication
 import io.github.boomboom.runtime.BoomRuntime
@@ -56,6 +59,7 @@ import io.github.boomboom.ui.design.BoomTheme
 import io.github.boomboom.ui.player.MiniPlayerBar
 import io.github.boomboom.ui.player.NowPlayingOverlay
 import io.github.boomboom.ui.sound.SoundScreen
+import io.github.boomboom.ui.update.UpdateQuestion
 import io.github.boomboom.web.SignInActivity
 import kotlinx.coroutines.flow.first
 
@@ -67,6 +71,13 @@ import kotlinx.coroutines.flow.first
 class MainActivity : ComponentActivity() {
     /** Set when the listener comes in through the playback notification: the full player opens. */
     private var showsPlayer by mutableStateOf(false)
+
+    /** Whether Android lets BoomBoom hand it an app to install. Read each time the app comes to the front. */
+    private var mayInstall by mutableStateOf(false)
+
+    private val allowInstalling = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (packageManager.canRequestPackageInstalls()) install()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Dark bars with light icons whatever the phone's own theme: the app is always dark.
@@ -93,8 +104,22 @@ class MainActivity : ComponentActivity() {
                 signIn = { profile -> startActivity(SignInActivity.intent(this, profile)) },
                 askForNotifications = ::askForNotifications,
                 reportProblem = { ProblemReport.share(this) },
+                mayInstall = mayInstall,
+                install = ::install,
+                allowInstalling = ::openInstallPermission,
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val app = application as BoomApplication
+        if (app.startFailure == null) app.runtime.services.updates?.lookIfDue()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mayInstall = packageManager.canRequestPackageInstalls()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -119,6 +144,31 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < 33) return
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
+
+    /** Hands the downloaded new version to Android's installer, which asks the listener once more. */
+    private fun install() {
+        val app = application as BoomApplication
+        if (app.startFailure != null) return
+        val file = app.runtime.services.updates?.fileToInstall() ?: return
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(FileProvider.getUriForFile(this, "$packageName.reports", file), "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            )
+        } catch (noInstaller: ActivityNotFoundException) {
+            BoomTrace.note("no installer to open the new version with")
+        }
+    }
+
+    /** Android's page where the listener lets BoomBoom install apps; on the way back the installer opens. */
+    private fun openInstallPermission() {
+        try {
+            allowInstalling.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+        } catch (noPage: ActivityNotFoundException) {
+            BoomTrace.note("this phone has no page to allow installing apps")
+        }
     }
 
     private fun openWebViewInStore() {
@@ -155,6 +205,9 @@ private fun BoomRoot(
     signIn: (profile: String) -> Unit,
     askForNotifications: () -> Unit,
     reportProblem: () -> Unit,
+    mayInstall: Boolean,
+    install: () -> Unit,
+    allowInstalling: () -> Unit,
 ) {
     val services = runtime.services
     val controller = remember { BoomAppController() }
@@ -217,6 +270,9 @@ private fun BoomRoot(
             BoomTheme {
                 SoundScreen(services, onDone = { isSoundOpen = false }, modifier = Modifier.fillMaxSize())
             }
+        }
+        services.updates?.let { updates ->
+            BoomTheme { UpdateQuestion(updates, mayInstall, onInstall = install, onAllow = allowInstalling) }
         }
     }
 }

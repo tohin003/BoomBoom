@@ -12,6 +12,7 @@ plugins {
 android {
     namespace = "io.github.boomboom.ui"
     compileSdk = 36
+    buildToolsVersion = "36.1.0"
 
     defaultConfig {
         minSdk = 26

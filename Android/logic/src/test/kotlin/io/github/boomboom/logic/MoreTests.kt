@@ -123,7 +123,8 @@ class MoreTests {
         assertTrue(profile.balance == 0.5f && profile.width == 1.5f && profile.deepBass == 0.3f)
         assertTrue(profile.headroom > 2.5f && profile.headroom < 4.5f, "headroom ${profile.headroom}")
         assertFalse(profile.isTransparent)
-        assertTrue(SoundSettings(isEnabled = true).profile(KotlinSoundMath).isTransparent)
+        assertTrue(profile.isFullSound)
+        assertTrue(SoundSettings(isEnabled = true, isFullSoundEnabled = false).profile(KotlinSoundMath).isTransparent)
         assertTrue(SoundProfile().isTransparent)
     }
 }

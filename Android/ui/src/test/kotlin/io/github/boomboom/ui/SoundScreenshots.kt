@@ -2,7 +2,10 @@ package io.github.boomboom.ui
 
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import io.github.boomboom.logic.AppServices
+import io.github.boomboom.logic.SoundOutput
 import io.github.boomboom.ui.preview.PreviewMusicAPI
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,6 +82,21 @@ class SoundScreenshots : PlayerTest() {
         shot("sound_off")
     }
 
+    private fun separation(name: String, output: SoundOutput) {
+        val services = shaped()
+        services.equalizer.outputChanged(output)
+        showSound(services)
+        meter()
+        scrollSoundTo("sound.separation")
+        shot(name)
+    }
+
+    @Test
+    fun separationOnTheSpeaker() = separation("sound_separation", SoundOutput(SoundOutput.OWN_SPEAKER, "Phone"))
+
+    @Test
+    fun separationResting() = separation("sound_separation_resting", SoundOutput("headphones", "Headphones"))
+
     @Test
     fun originalHeld() {
         val services = shaped()
@@ -135,6 +153,58 @@ class SoundScreenshots : PlayerTest() {
         meter()
         scrollSoundTo("sound.section.stereo")
         shot("sound_spatial_no_head_tracking")
+    }
+
+    private fun inPoints(): AppServices {
+        val services = shaped()
+        services.equalizer.setMode(io.github.boomboom.logic.EqualizerMode.PARAMETRIC)
+        return services
+    }
+
+    private fun points(name: String) {
+        showSound(inPoints())
+        meter()
+        shot(name)
+        compose.onNodeWithTag("sound.point.1").performClick()
+        compose.waitForIdle()
+        scrollSoundTo("sound.pointControls")
+        shot(name + "_chosen")
+    }
+
+    @Test
+    fun pointsMode() = points("sound_points")
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun pointsNarrow() = points("sound_points_320")
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun narrow() {
+        showSound(shaped())
+        meter()
+        shot("sound_320")
+    }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 1.5f)
+    fun pointsLargeFont() = points("sound_points_font_1.5")
+
+    @Test
+    fun presetsAndFullSound() {
+        showSound(inPoints())
+        meter()
+        scrollSoundTo("sound.section.presets")
+        shot("sound_presets")
+    }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 1.5f)
+    fun amplifierLargeFont() {
+        showSound(shaped())
+        meter()
+        scrollSoundTo("sound.section.amplifier")
+        shot("sound_amplifier_font_1.5")
     }
 
     @Test

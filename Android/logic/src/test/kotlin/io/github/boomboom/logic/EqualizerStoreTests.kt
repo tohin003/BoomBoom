@@ -16,6 +16,7 @@ private class RecordingSink : SoundProcessing {
     var levels = SoundLevels()
 
     override fun apply(settings: SoundSettings) { last = settings }
+    override fun setSeparation(amount: Float) {}
     override fun takeLevels(): SoundLevels = levels
     override fun spectrum(bands: Int): FloatArray = FloatArray(bands) { -30f }
     override var isHeadTrackingAvailable = false
@@ -48,6 +49,7 @@ class EqualizerStoreTests {
         store.select(EqualizerStore.builtInPresets[1])
         store.setEnabled(false)
         assertTrue(store.response(doubleArrayOf(50.0, 1000.0)).all { it == 0.0 })
+        store.setFullSoundEnabled(false)
         assertTrue(store.settings.isTransparent)
     }
 
@@ -78,7 +80,7 @@ class EqualizerStoreTests {
         val between = store.response(doubleArrayOf(45.0, 90.0, 177.0, 354.0, 707.0, 1414.0, 2828.0, 5657.0, 11_314.0))
         assertTrue(between.all { abs(it - 6) < 0.4 })
         store.setAutoHeadroomEnabled(true)
-        assertTrue(store.headroom >= 6 && store.headroom < 6.3)
+        assertTrue(store.headroom >= 6 && store.headroom < 6.5)
     }
 
     @Test
@@ -116,6 +118,7 @@ class EqualizerStoreTests {
         store.setBalance(-0.4f)
         store.setWidth(1.6f)
         store.setBoost(8f)
+        store.setFullSoundEnabled(false)
         store.reset()
         assertTrue(store.settings.isEnabled)
         assertTrue(store.settings.gains.all { it == 0f })

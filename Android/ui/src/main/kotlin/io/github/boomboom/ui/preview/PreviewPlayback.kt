@@ -32,6 +32,8 @@ class PreviewSoundSink(
         this.settings = settings
     }
 
+    override fun setSeparation(amount: Float) {}
+
     /** Decibels the processing adds before the limiter. */
     private val gain: Float
         get() {

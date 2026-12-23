@@ -42,8 +42,12 @@ round icon at the top right, then **Sign in**, and sign in with your Google acco
 
 ## Updating and removing
 
-- **A new version** arrives as a new BoomBoom.apk. Install it the same way, over the old one: your settings,
-  downloads and sign-in stay.
+- **From version 1.2 on, BoomBoom tells you itself** when there is a newer one: tap **Download**, and when it is there,
+  **Install**. The first time, Android asks you to allow BoomBoom to install apps: switch it on and go back. The music
+  plays on until Android puts the new version in place. "Later" keeps quiet for a day; **Settings > Check for updates**
+  looks at once.
+- **From 1.0 or 1.1**, or if you like it better by hand: get the new BoomBoom.apk from the page above and install it the
+  same way, over the old one. Your settings, downloads and sign-in stay.
 - **To remove it**, press and hold the BoomBoom icon and choose **Uninstall**. Everything it kept goes with it.
 
 ## Good to know

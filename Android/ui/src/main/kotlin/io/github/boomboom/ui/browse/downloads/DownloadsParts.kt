@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -59,8 +58,6 @@ import io.github.boomboom.logic.DownloadCollection
 import io.github.boomboom.logic.DownloadItem
 import io.github.boomboom.logic.DownloadStore
 import io.github.boomboom.models.MusicItem
-import io.github.boomboom.ui.browse.BrowseRoute
-import io.github.boomboom.ui.browse.LocalShellRouter
 import io.github.boomboom.ui.browse.collections.CollectionDownloadLook
 import io.github.boomboom.ui.browse.library.DownloadedCollectionCover
 import io.github.boomboom.ui.design.ArtworkView
@@ -337,48 +334,6 @@ fun DownloadCollectionRow(collection: DownloadCollection, mode: DownloadRowMode)
         if (mode is DownloadRowMode.Normal) {
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = BoomColor.textTertiary, modifier = Modifier.size(22.dp))
         }
-    }
-}
-
-/** The row at the top of the Library tab that opens Downloads. Shown signed in or not, and with no connection. */
-@Composable
-fun DownloadsEntryRow(modifier: Modifier = Modifier) {
-    val services = LocalAppServices.current
-    val router = LocalShellRouter.current
-    val state by services.downloads.state.collectAsState()
-    val count = state.downloaded.size
-    val subtitle = if (count == 0 && state.pendingCount == 0) {
-        "Songs that play without a connection"
-    } else {
-        listOfNotNull(
-            "${songsText(count)} · ${DownloadSize.text(state.totalBytes)}",
-            if (state.pendingCount > 0) "${state.pendingCount} to come" else null,
-        ).joinToString(" · ")
-    }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = BoomMetrics.rowCover + 8.dp)
-            .clickable(role = Role.Button, onClickLabel = "Open") { router.push(BrowseRoute.Downloads) }
-            .semantics(mergeDescendants = true) {}
-            .testTag("library.downloads")
-            .padding(horizontal = BoomMetrics.margin),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(BoomMetrics.rowSpacing),
-    ) {
-        Box(
-            Modifier
-                .size(BoomMetrics.rowCover)
-                .background(BoomColor.surfaceRaised, RoundedCornerShape(BoomMetrics.coverRadius)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Filled.DownloadForOffline, null, tint = BoomColor.accent, modifier = Modifier.size(28.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Downloads", style = BoomFont.itemTitle, color = BoomColor.textPrimary)
-            Text(subtitle, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = BoomColor.textTertiary, modifier = Modifier.size(22.dp))
     }
 }
 

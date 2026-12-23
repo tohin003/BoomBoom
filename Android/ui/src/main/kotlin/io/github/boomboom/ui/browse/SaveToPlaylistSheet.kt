@@ -71,6 +71,7 @@ fun SaveToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
     var isNaming by remember { mutableStateOf(false) }
     var isBusy by remember { mutableStateOf(false) }
     val held by services.playlists.state.collectAsState()
+    val listening by services.listening.state.collectAsState()
     val ids = remember(songs) { songs.map { it.videoId }.distinct() }
     val close: () -> Unit = { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } }
 
@@ -120,13 +121,15 @@ fun SaveToPlaylistSheet(songs: List<Song>, onDismiss: () -> Unit) {
                     Text(shown.message, style = BoomFont.itemSubtitle, color = BoomColor.textSecondary, modifier = Modifier.padding(BoomMetrics.margin))
                 }
                 is LoadState.Loaded -> {
-                    if (shown.value.isEmpty()) item {
+                    // The one that carries My Top 100 between the devices is not a place to save songs to.
+                    val playlists = shown.value.filter { it.id !in listening.sharedPlaylists }
+                    if (playlists.isEmpty()) item {
                         Text(
                             "No playlists yet. Make one above.", style = BoomFont.itemSubtitle,
                             color = BoomColor.textSecondary, modifier = Modifier.padding(BoomMetrics.margin),
                         )
                     }
-                    items(shown.value, key = { it.id }) { playlist ->
+                    items(playlists, key = { it.id }) { playlist ->
                         Row(
                             Modifier
                                 .fillMaxWidth()

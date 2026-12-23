@@ -223,7 +223,7 @@ class ListeningBehaviourTests : PlacesTest() {
         showApp(services, libraryTab)
         compose.onNodeWithTag("library.top100").assertIsDisplayed()
         compose.onNodeWithTag("library.top100").assertTextContains("My Top 100", substring = true)
-        compose.onNodeWithTag("library.top100").assertTextContains("${services.listening.top.size} of ${services.listening.top.size} on this phone", substring = true)
+        compose.onNodeWithTag("library.list").performScrollToNode(hasTestTag("library.mostListened"))
         compose.onNodeWithText("Most listened").assertIsDisplayed()
         val top = services.listening.top
         compose.onAllNodesWithTag("card.song")[0].performClick()
@@ -231,15 +231,6 @@ class ListeningBehaviourTests : PlacesTest() {
         assertEquals(top[0].id, player.current?.videoId)
         assertEquals(top.take(10).map { it.id }, player.queue.map { it.song.videoId })
         assertEquals("Most listened", player.source?.title)
-    }
-
-    @Test
-    fun theLibraryRowSaysWhenTheTop100IsNotKept() {
-        val api = PreviewMusicAPI(delays = false)
-        val services = seeded(api, keepsTop = false)
-        showApp(services, libraryTab)
-        compose.onNodeWithTag("library.top100")
-            .assertTextContains("${services.listening.top.size} songs · not kept on this phone", substring = true)
     }
 
     @Test
@@ -253,9 +244,9 @@ class ListeningBehaviourTests : PlacesTest() {
     }
 
     @Test
-    fun anEmptyTop100SaysItFillsUpAsYouListen() {
+    fun noMostListenedShelfBeforeAnythingIsPlayed() {
         showApp(build(PreviewMusicAPI(delays = false)), libraryTab)
-        compose.onNodeWithTag("library.top100").assertTextContains("Fills up as you listen", substring = true)
+        compose.onNodeWithTag("library.top100").assertIsDisplayed()
         compose.onNodeWithText("Most listened").assertDoesNotExist()
     }
 

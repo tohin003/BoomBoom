@@ -1,5 +1,8 @@
 package io.github.boomboom.ui.sound
 
+import kotlin.math.roundToInt
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
@@ -150,6 +153,7 @@ internal fun SoundPresets(
     favoriteIds: List<String>,
     selectedId: String?,
     equalizer: EqualizerStore,
+    onSelect: (EqualizerPreset) -> Unit,
     open: (Naming) -> Unit,
 ) {
     val haptics = rememberSoundHaptics()
@@ -216,7 +220,7 @@ internal fun SoundPresets(
                         modifier = Modifier.animateItem(),
                         onClick = {
                             haptics.tick()
-                            equalizer.select(preset)
+                            onSelect(preset)
                         },
                         onLongClick = { menuFor = preset.id },
                     )
@@ -319,7 +323,7 @@ internal fun PresetNamingPrompt(naming: Naming, presets: List<EqualizerPreset>, 
             Text(if (naming == Naming.New) "Save as preset" else "Rename preset", style = BoomFont.messageTitle, color = BoomColor.textPrimary)
             if (naming == Naming.New) {
                 Text(
-                    "Keeps the whole sound as it is now: the ten bands, tone, amplifier, enhance and stereo.",
+                    "Keeps the whole sound as it is now: the curve, tone, amplifier, enhance and stereo.",
                     style = BoomFont.itemSubtitle, color = BoomColor.textSecondary,
                 )
             }
@@ -426,7 +430,6 @@ internal fun SoundAmplifierSection(
     isEnabled: Boolean,
     isLimiterOn: Boolean,
     isAutoHeadroomOn: Boolean,
-    isNormalising: Boolean,
     equalizer: EqualizerStore,
 ) {
     SoundSection("Amplifier") {
@@ -459,19 +462,16 @@ internal fun SoundAmplifierSection(
                             "dB", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = BoomColor.textSecondary,
                             modifier = Modifier.padding(bottom = 5.dp),
                         )
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            SoundControl.percent(boost), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
-                            color = BoomColor.textSecondary, maxLines = 1, modifier = Modifier.padding(bottom = 5.dp),
-                        )
                     }
                     SoundSlider(SoundControl.BOOST, boost, isEnabled, equalizer, showsHeader = false)
                 }
                 LimiterMeter(equalizer.meter, isLimiterOn, isEnabled, Modifier.padding(vertical = 12.dp))
             }
+            LoudnessReading(equalizer.meter)
             Text(
-                "Louder than full volume. Clip protection holds every peak under −0.3 dBFS, so quiet recordings gain " +
-                    "nearly the whole boost and ones already mastered loud gain less.",
+                "Boost goes beyond full volume; quiet recordings gain nearly all of it, loud ones less. With clip protection " +
+                    "on, peaks are turned down just in time, the smoothest; off, they are rounded off softly, which keeps " +
+                    "more punch.",
                 style = BoomFont.caption, color = BoomColor.textSecondary,
                 modifier = Modifier.padding(bottom = 12.dp),
             )
@@ -492,11 +492,6 @@ internal fun SoundAmplifierSection(
                 "sound.autoHeadroom", isAutoHeadroomOn,
                 badge = if (isAutoHeadroomOn && headroom > 0) "−%.1f dB".format(java.util.Locale.ROOT, headroom) else null,
             ) { equalizer.setAutoHeadroomEnabled(it) }
-            CardDivider()
-            SoundSwitch(
-                "Normalise loudness", "Plays every song at a similar level. Works even with the equaliser off.",
-                "sound.normalise", isNormalising,
-            ) { equalizer.setLoudnessNormalizationEnabled(it) }
         }
         ClipWarning(equalizer.meter, isLimiterOn = isLimiterOn || !isEnabled)
     }
@@ -653,14 +648,82 @@ internal fun SoundStereoSection(
 
 // Output
 
+/** What the output in use is called, whether it keeps a sound of its own, and the levels going to it. */
 @Composable
-internal fun SoundOutputSection(meter: io.github.boomboom.logic.LevelMeter) {
+internal fun SoundOutputSection(
+    meter: io.github.boomboom.logic.LevelMeter,
+    outputName: String?,
+    keepsSoundPerOutput: Boolean,
+    isNormalising: Boolean,
+    equalizer: EqualizerStore,
+) {
     SoundSection("Output", trailing = { Text("RMS · peak · dBFS", style = BoomFont.caption, color = BoomColor.textTertiary) }) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(BoomColor.surface, RoundedCornerShape(BoomMetrics.cardRadius + 6.dp))
-                .padding(14.dp),
-        ) { SoundOutputMeters(meter) }
+        SoundCard {
+            if (outputName != null) {
+                Text(
+                    "Playing on $outputName", style = BoomFont.itemTitle, color = BoomColor.textPrimary,
+                    modifier = Modifier.padding(top = 12.dp).testTag("sound.output.name"),
+                )
+            }
+            SoundSwitch(
+                "Keep a sound for each output",
+                "The speaker and every pair of headphones get a sound of their own, which comes back with them.",
+                "sound.perOutput", keepsSoundPerOutput,
+            ) { equalizer.setKeepsSoundPerOutput(it) }
+            CardDivider()
+            SoundSwitch(
+                "Normalise loudness", "Plays every song at a similar level, also while the equaliser is off.",
+                "sound.normalise", isNormalising,
+            ) { equalizer.setLoudnessNormalizationEnabled(it) }
+            CardDivider()
+            Box(Modifier.padding(vertical = 14.dp)) { SoundOutputMeters(meter) }
+        }
     }
+}
+
+// Full Sound
+
+@Composable
+internal fun SoundFullSection(isOn: Boolean, equalizer: EqualizerStore) {
+    SoundCard {
+        SoundSwitch(
+            "Full sound", "Louder, with a fuller voice, and never distorted. It works with the equaliser off, too.",
+            "sound.full", isOn,
+        ) { equalizer.setFullSoundEnabled(it) }
+    }
+}
+
+@Composable
+internal fun SoundSeparationSection(isOn: Boolean, isResting: Boolean, equalizer: EqualizerStore) {
+    SoundCard {
+        SoundSwitch(
+            "Speaker separation",
+            if (isResting) "Rests while headphones or other speakers play."
+            else "Keeps left and right apart on this phone's own speakers. Hold it sideways.",
+            "sound.separation", isOn,
+        ) { equalizer.setSeparationEnabled(it) }
+    }
+}
+
+// Amplifier's measure
+
+internal fun loudnessText(gain: Float?): String {
+    if (gain == null) return "Loudness is measured while music plays"
+    val tenths = (gain * 10).roundToInt() / 10f
+    return when {
+        tenths == 0f -> "The amplifier adds nothing"
+        tenths > 0 -> "The amplifier adds %.1f dB".format(java.util.Locale.ROOT, tenths)
+        else -> "%.1f dB taken off to stay clean".format(java.util.Locale.ROOT, -tenths)
+    }
+}
+
+/** What the amplifier gives right now, from the loudness going in and coming out. */
+@Composable
+private fun LoudnessReading(meter: io.github.boomboom.logic.LevelMeter) {
+    val levels = meter.state.collectAsState()
+    val text by remember { derivedStateOf { loudnessText(levels.value.loudness?.gain) } }
+    Text(
+        text, style = BoomFont.itemTitle, color = BoomColor.textPrimary,
+        modifier = Modifier.padding(bottom = 6.dp).testTag("sound.loudness"),
+    )
 }

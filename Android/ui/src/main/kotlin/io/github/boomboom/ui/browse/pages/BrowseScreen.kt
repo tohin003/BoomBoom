@@ -62,7 +62,7 @@ fun BrowseScreen(source: BrowsePageModel.Source) {
                         }
                         is BrowsePageModel.Shelves.Shown -> {
                             if (shelves.list.content.isEmpty()) item(key = "empty") { MessageView("Nothing here yet") }
-                            items(shelves.list.content, key = { "shelf:" + it.id }) { shelf ->
+                            items(shelves.list.content, key = { "shelf:" + it.id }, contentType = { it.layout }) { shelf ->
                                 ShelfView(shelf, Modifier.padding(top = BoomMetrics.shelfSpacing))
                             }
                             if (shelves.list.more != MoreState.End) {

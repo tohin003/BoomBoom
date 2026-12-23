@@ -26,10 +26,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.boomboom.logic.DownloadCollection
+import io.github.boomboom.models.AlbumItem
 import io.github.boomboom.models.AlbumPage
 import io.github.boomboom.models.BrowseEndpoint
 import io.github.boomboom.models.MusicItem
+import io.github.boomboom.ui.browse.LoadState
 import io.github.boomboom.ui.browse.LoadStateView
+import io.github.boomboom.ui.browse.LocalBackStackEntry
 import io.github.boomboom.ui.browse.PageFrame
 import io.github.boomboom.ui.browse.RefreshBox
 import io.github.boomboom.ui.browse.rememberPageListState
@@ -44,6 +47,7 @@ import io.github.boomboom.ui.design.ItemActions
 import io.github.boomboom.ui.design.LoadingStyle
 import io.github.boomboom.ui.design.LocalAppScope
 import io.github.boomboom.ui.design.LocalAppServices
+import io.github.boomboom.ui.design.LocalBoomNavigator
 import io.github.boomboom.ui.design.PlayContext
 import io.github.boomboom.ui.design.RowLeading
 import io.github.boomboom.ui.design.ShelfView
@@ -60,12 +64,16 @@ fun AlbumScreen(id: String) {
     val isTitleShown by list.scrolledPast(CollectionTitleThreshold)
     LaunchedEffect(Unit) { model.loadIfNeeded() }
     val page = model.state.valueOrNull
+    val card = (LocalBackStackEntry.current.card as? MusicItem.OfAlbum)?.album?.takeIf { model.state == LoadState.Loading }
 
     PageFrame(
         page?.album?.title ?: "", isTitleShown,
-        backdrop = page?.let { { CollectionBackdrop(it.album.artwork, list) } },
+        backdrop = (page?.album ?: card)?.let { { CollectionBackdrop(it.artwork, list) } },
     ) {
-        LoadStateView(model.state, retry = { model.retry() }, style = LoadingStyle.COLLECTION) { loaded ->
+        LoadStateView(
+            model.state, retry = { model.retry() }, style = LoadingStyle.COLLECTION,
+            arrival = card?.let { { CollectionArrival(it.artwork, it.title, it.isExplicit) { AlbumLines(it) } } },
+        ) { loaded ->
             RefreshBox({ model.refresh() }) {
                 LazyColumn(
                     Modifier
@@ -76,7 +84,7 @@ fun AlbumScreen(id: String) {
                 ) {
                     item(key = "header") { AlbumHeader(loaded, model) }
                     val context = PlayContext.InList(loaded.tracks, ItemActions.source(loaded.album))
-                    itemsIndexed(loaded.tracks, key = { index, _ -> "track:$index" }) { index, track ->
+                    itemsIndexed(loaded.tracks, key = { index, _ -> "track:$index" }, contentType = { _, _ -> "song" }) { index, track ->
                         SongRow(track, leading = RowLeading.TrackNumber(index + 1), context = context)
                     }
                     loaded.statsText?.let { stats ->
@@ -90,7 +98,7 @@ fun AlbumScreen(id: String) {
                             )
                         }
                     }
-                    items(loaded.shelves, key = { "shelf:" + it.id }) { shelf ->
+                    items(loaded.shelves, key = { "shelf:" + it.id }, contentType = { it.layout }) { shelf ->
                         ShelfView(shelf, Modifier.padding(top = BoomMetrics.shelfSpacing))
                     }
                 }
@@ -109,29 +117,7 @@ private fun AlbumHeader(page: AlbumPage, model: AlbumModel) {
     val source = ItemActions.source(album)
     CollectionHeader(
         album.artwork, album.title, isExplicit = album.isExplicit, description = page.description,
-        lines = {
-            album.artists.firstOrNull()?.let { artist ->
-                val artistId = artist.id
-                Text(
-                    album.artists.joinToString(", ") { it.name },
-                    style = BoomFont.itemSubtitle.copy(fontWeight = FontWeight.SemiBold), color = BoomColor.textPrimary,
-                    modifier = Modifier
-                        .heightIn(min = 32.dp)
-                        .then(
-                            if (artistId != null) {
-                                Modifier.clickable(role = Role.Button, onClickLabel = "Open the artist") {
-                                    navigator.open(BrowseEndpoint(artistId, pageType = BrowseEndpoint.PageType.ARTIST))
-                                }
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .testTag("album.artist"),
-                )
-            }
-            Text(listOf(album.typeText ?: "Album", album.year ?: "").filter { it.isNotEmpty() }.joinToString(" • "))
-        },
+        lines = { AlbumLines(album) },
         actions = {
             val download = CollectionDownloadSource(
                 DownloadCollection.Kind.ALBUM, DownloadCollector.entry(page), page.tracks, continuation = null,
@@ -161,4 +147,31 @@ private fun AlbumHeader(page: AlbumPage, model: AlbumModel) {
             }
         },
     )
+}
+
+/** Who made an album, and what and when it is. */
+@Composable
+private fun AlbumLines(album: AlbumItem) {
+    val navigator = LocalBoomNavigator.current
+    album.artists.firstOrNull()?.let { artist ->
+        val artistId = artist.id
+        Text(
+            album.artists.joinToString(", ") { it.name },
+            style = BoomFont.itemSubtitle.copy(fontWeight = FontWeight.SemiBold), color = BoomColor.textPrimary,
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .then(
+                    if (artistId != null) {
+                        Modifier.clickable(role = Role.Button, onClickLabel = "Open the artist") {
+                            navigator.open(BrowseEndpoint(artistId, pageType = BrowseEndpoint.PageType.ARTIST))
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("album.artist"),
+        )
+    }
+    Text(listOf(album.typeText ?: "Album", album.year ?: "").filter { it.isNotEmpty() }.joinToString(" • "))
 }

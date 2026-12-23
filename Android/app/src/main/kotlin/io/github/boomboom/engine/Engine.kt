@@ -127,18 +127,22 @@ object Engine {
     // Sound
 
     /** Sets the whole sound at once; it glides in over a few hundredths of a second. */
-    fun applySound(params: SoundParams) = BoomCore.soundApply(params.toArray())
+    fun applySound(params: SoundParams) = BoomCore.soundApply(params.toArray(), params.pointsToArray())
 
     /** For spatial sound with head tracking: radians the head is turned to the right of the loudspeakers. */
     fun setHeadTurn(radians: Float) = BoomCore.soundSetHeadTurn(radians)
 
+    fun setSeparation(amount: Float, degrees: Float) = BoomCore.soundSetSeparation(amount, degrees)
+
     /** The output levels since the last call (after the limiter). One reader at a time. */
-    fun takeLevels(): SoundLevels = BoomCore.soundTakeLevels().let { SoundLevels(it[0], it[1], it[2], it[3], it[4]) }
+    fun takeLevels(): SoundLevels = BoomCore.soundTakeLevels().let {
+        SoundLevels(it[0], it[1], it[2], it[3], it[4], it[5].takeUnless(Float::isNaN), it[6].takeUnless(Float::isNaN))
+    }
 
     /** The output's spectrum over the last moment: [bands] values, log-spaced from [lowHz] to [highHz], in dB. */
     fun spectrum(bands: Int, lowHz: Double = 20.0, highHz: Double = 20_000.0): FloatArray =
         BoomCore.soundSpectrum(bands, lowHz, highHz)
 
-    /** Frames the sound processor holds a sample for (the limiter's look-ahead, 5 ms). */
+    /** Frames the sound processor holds a sample for (the limiter's look-ahead and Full Sound's, 13.5 ms). */
     val processingLatency: Int get() = BoomCore.soundLatency()
 }

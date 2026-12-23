@@ -1,6 +1,9 @@
 package io.github.boomboom.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
@@ -21,6 +24,8 @@ import io.github.boomboom.logic.SleepTimer
 import io.github.boomboom.models.BrowseEndpoint
 import io.github.boomboom.models.LikeStatus
 import io.github.boomboom.models.Song
+import io.github.boomboom.ui.design.CoverBackdrop
+import io.github.boomboom.ui.design.PreviewArt
 import io.github.boomboom.ui.design.boomTime
 import io.github.boomboom.ui.player.activeLine
 import io.github.boomboom.ui.preview.PreviewMusicAPI
@@ -71,10 +76,10 @@ class PlayerBehaviourTests : PlayerTest() {
     private lateinit var services: AppServices
     private val player get() = services.player
 
-    private fun start(startAt: Int = 2, wrap: ((SimulatedEngine) -> PlaybackEngine)? = null) {
+    private fun start(startAt: Int = 2, songs: List<Song> = album, wrap: ((SimulatedEngine) -> PlaybackEngine)? = null) {
         services = if (wrap != null) playerServices(api, wrap) else playerServices(api)
         showPlayerApp(services)
-        playList(services, album, startAt)
+        playList(services, songs, startAt)
     }
 
     /** Every song the player made current, in order, from now on. */
@@ -285,6 +290,44 @@ class PlayerBehaviourTests : PlayerTest() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
         assertFalse(isExpanded.value)
+    }
+
+    @Test
+    fun thePageTakesTheColourOfEachSongsCover() {
+        fun cover(color: String) = PreviewArt.artwork("plain-$color", 96 to 96, 400 to 400)
+        fun edge(): Color {
+            compose.waitForIdle()
+            return compose.runOnIdle {
+                val view = compose.activity.window.decorView
+                val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(picture))
+                Color(picture.getPixel(4, 300))
+            }
+        }
+        val red = cover("d01010")
+        val blue = cover("1030d0")
+        start(startAt = 0, songs = listOf(album[0].copy(artwork = red), album[1].copy(artwork = blue)))
+        expand()
+        compose.waitUntil(5_000) { CoverBackdrop.ready(red) != null }
+        edge().let { assertTrue("$it", it.red > 1.5f * it.blue) }
+        compose.runOnIdle { player.next() }
+        advance(400)
+        compose.waitUntil(5_000) { CoverBackdrop.ready(blue) != null }
+        edge().let { assertTrue("$it", it.blue > 1.5f * it.red) }
+    }
+
+    @Test
+    fun upNextOpensAtTheNextSong() {
+        start(startAt = 20, songs = List(5) { album }.flatten())
+        expand()
+        compose.onNodeWithTag("player.tab.upNext").performClick()
+        compose.waitForIdle()
+        val list = compose.onNodeWithTag("queue.list").fetchSemanticsNode().positionInRoot.y
+        val next = compose.onAllNodesWithTag("queue.row").fetchSemanticsNodes().first()
+        assertEquals("the first row is a song to come", list, next.positionInRoot.y, 1f)
+        compose.onNodeWithTag("queue.row.current").assertDoesNotExist()
+        compose.onAllNodesWithTag("queue.row")[0].performClick()
+        assertEquals("and it is the next one", 21, player.currentIndex)
     }
 
     @Test

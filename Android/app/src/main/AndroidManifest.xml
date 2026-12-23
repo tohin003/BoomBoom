@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- A new version of the app itself, when the listener asks for it: Android's installer asks them again. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Nothing of the listener's leaves the phone in a backup: the sign-in lives in the browser's own store. -->
     <application
@@ -43,7 +45,8 @@
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- Hands the problem report (a text file in the cache) to the app the listener shares it with. -->
+        <!-- Hands the problem report (a text file in the cache) to the app the listener shares it with, and a new
+             version of the app to Android's installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.reports"

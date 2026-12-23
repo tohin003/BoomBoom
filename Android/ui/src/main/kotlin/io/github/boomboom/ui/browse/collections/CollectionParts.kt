@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,6 +53,8 @@ import io.github.boomboom.ui.design.CircleIconButton
 import io.github.boomboom.ui.design.ExpandableText
 import io.github.boomboom.ui.design.ExplicitBadge
 import io.github.boomboom.ui.design.ItemMenuSheet
+import io.github.boomboom.ui.design.LoadingStyle
+import io.github.boomboom.ui.design.LoadingView
 
 /**
  * The soft copy of a cover behind an album's or playlist's header (and its bar), fading into the background and sliding
@@ -127,6 +131,15 @@ fun CollectionHeader(
         val hasDescription = !description.isNullOrEmpty()
         if (hasDescription) ExpandableText(description!!, Modifier.padding(top = 12.dp), collapsedLines = 2)
         Box(Modifier.padding(top = if (hasDescription) 4.dp else 18.dp)) { actions() }
+    }
+}
+
+/** An album or playlist while it loads: the tapped card's cover and [lines], in the places they keep, and grey rows. */
+@Composable
+fun CollectionArrival(artwork: Artwork, title: String, isExplicit: Boolean = false, lines: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().clipToBounds()) {
+        CollectionHeader(artwork, title, isExplicit, lines = lines, actions = {})
+        LoadingView(LoadingStyle.TRACKS)
     }
 }
 

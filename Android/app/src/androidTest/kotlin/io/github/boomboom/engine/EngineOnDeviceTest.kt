@@ -4,6 +4,9 @@ import android.os.Bundle
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.boomboom.logic.KotlinSoundMath
+import io.github.boomboom.logic.SoundSettings
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -132,12 +135,20 @@ class EngineOnDeviceTest {
     @Test
     fun theCurvesNeedNoEngine() {
         val params = SoundParams(enabled = true, bandGainDb = List(10) { if (it == 4) 12f else 0f })
-        val curve = Sound.response(params, doubleArrayOf(500.0, 440.0))
-        note("curve", "500 Hz ${curve[0]} dB, 440 Hz ${curve[1]} dB, peak ${Sound.peakResponse(params)} dB")
-        assertEquals(12.0, curve[0], 0.01)
-        assertEquals(10.568, curve[1], 0.01)
+        val frequencies = doubleArrayOf(60.0, 440.0, 500.0, 3_000.0)
+        val curve = Sound.response(params, frequencies)
+        note("curve", "${curve.toList()} dB, peak ${Sound.peakResponse(params)} dB")
+        assertEquals(12.0, curve[2], 0.01)
+        val settings = SoundSettings(isEnabled = true, gains = params.bandGainDb)
+        assertArrayEquals(KotlinSoundMath.response(settings, frequencies), curve, 0.001)
+
+        val point = SoundPoint(7L, SoundPoint.Kind.BELL, enabled = true, frequencyHz = 3_000.0, gainDb = -6.0, q = 2.0)
+        val points = Sound.response(params.copy(parametric = true, points = listOf(point)), frequencies)
+        note("points", "${points.toList()} dB")
+        assertEquals(-6.0, points[3], 0.01)
+        assertTrue("the bands are still heard", abs(points[2]) < 0.2)
         assertEquals(listOf(32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0), Sound.bandFrequencies)
-        assertEquals(247, Engine.processingLatency)
+        assertEquals(1008, Engine.processingLatency)
     }
 
     private fun band(hertz: Double) = (48 * kotlin.math.ln(hertz / 20) / kotlin.math.ln(1000.0)).toInt()

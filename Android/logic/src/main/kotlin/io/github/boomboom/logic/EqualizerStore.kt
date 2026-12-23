@@ -10,6 +10,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import java.util.UUID
 import kotlin.math.log10
 
@@ -36,6 +38,15 @@ data class MeterState(
      * decibels (-90...0). Each bar rises at once and falls back steadily.
      */
     val spectrum: List<Float> = List(LevelMeter.SPECTRUM_BANDS) { LevelMeter.SPECTRUM_FLOOR },
+    /** What the sound settings do to the loudness of this song. Null until there was enough of it to measure. */
+    val loudness: SoundLoudness? = null,
+)
+
+/** What came of a text file with an equaliser setting: the preset it became, and what the listener should know. */
+data class EqualizerImport(
+    val preset: EqualizerPreset,
+    /** What was left out or changed; null when all of the file was used. */
+    val note: String?,
 )
 
 /**
@@ -56,6 +67,7 @@ class LevelMeter {
     val gainReduction: Float get() = _state.value.gainReduction
     val isClipping: Boolean get() = _state.value.isClipping
     val spectrum: List<Float> get() = _state.value.spectrum
+    val loudness: SoundLoudness? get() = _state.value.loudness
 
     internal var holdUntilLeft = Long.MIN_VALUE
     internal var holdUntilRight = Long.MIN_VALUE
@@ -92,6 +104,12 @@ data class EqualizerState(
     val isComparing: Boolean = false,
     /** True when the headphones in use can steer the spatial stage with the head's movement. */
     val isHeadTrackingAvailable: Boolean = false,
+    /** Each output (the phone, headphones, a loudspeaker) has a sound of its own, which comes back with it. */
+    val keepsSoundPerOutput: Boolean = false,
+    /** What the sound comes out of right now, as far as it is known. */
+    val output: SoundOutput? = null,
+    /** Speaker separation on the device's own loudspeaker. */
+    val isSeparationEnabled: Boolean = true,
 ) {
     /** The starred presets in the order of [presets]. */
     val favoritePresets: List<EqualizerPreset>
@@ -118,6 +136,9 @@ class EqualizerStore(
     sink: SoundProcessing? = null,
 ) {
     private var sink: SoundProcessing? = sink
+    /** The separation the sink was last told. */
+    private var separationTold: Float? = null
+    private val outputSounds = OutputSounds(storage)
     private val _state = MutableStateFlow(load())
     val state: StateFlow<EqualizerState> = _state.asStateFlow()
     val meter = LevelMeter()
@@ -131,6 +152,9 @@ class EqualizerStore(
     val favoritePresetIds: List<String> get() = _state.value.favoritePresetIds
     val isComparing: Boolean get() = _state.value.isComparing
     val isHeadTrackingAvailable: Boolean get() = _state.value.isHeadTrackingAvailable
+    val keepsSoundPerOutput: Boolean get() = _state.value.keepsSoundPerOutput
+    val output: SoundOutput? get() = _state.value.output
+    val isSeparationEnabled: Boolean get() = _state.value.isSeparationEnabled
     val favoritePresets: List<EqualizerPreset> get() = _state.value.favoritePresets
 
     /** Decibels the level is lowered when auto headroom is on (see [SoundSettings.headroom]). */
@@ -149,11 +173,13 @@ class EqualizerStore(
         const val SELECTED_PRESET = "sound.selectedPreset"
         const val FAVORITE_PRESETS = "sound.favoritePresets"
         const val SETTINGS_VERSION = "sound.settingsVersion"
+        const val KEEPS_PER_OUTPUT = "sound.keepsPerOutput"
+        const val SEPARATION = "sound.separation"
     }
 
     /** What was remembered, brought into line with what this version expects. */
     private fun load(): EqualizerState {
-        var loaded = storage.getString(Keys.SETTINGS)?.let { decodeOrNull(SoundSettings.serializer(), it) } ?: SoundSettings()
+        var loaded = storage.getString(Keys.SETTINGS)?.let(::jsonObjectOrNull)?.let(::decodeSettings) ?: SoundSettings()
         if (loaded.gains.size != bands.size) loaded = loaded.copy(gains = SoundSettings.FLAT_GAINS)
         // Version 2: auto headroom is no longer on from the start. Settings from before had it on only because it was
         // the default then, so they are brought in line once.
@@ -162,28 +188,37 @@ class EqualizerStore(
             storage.putString(Keys.SETTINGS, BoomJson.encodeToString(SoundSettings.serializer(), loaded))
             storage.putInt(Keys.SETTINGS_VERSION, 2)
         }
-        val custom = storage.getString(Keys.CUSTOM_PRESETS)
-            ?.let { decodeOrNull(ListSerializer(EqualizerPreset.serializer()), it) } ?: emptyList()
+        loaded = loaded.withPointsUpToDate()
+        // One by one, so that a preset that cannot be read does not take the others with it.
+        val saved = storage.getString(Keys.CUSTOM_PRESETS)?.let { decodeOrNull(JsonElement.serializer(), it) }
+        val custom = (saved as? JsonArray)?.mapNotNull(::decodePreset) ?: emptyList()
         val all = builtInPresets + custom.filter { it.gains.size == bands.size }
         val known = all.map { it.id }.toSet()
         val favourites = storage.getString(Keys.FAVORITE_PRESETS)
             ?.let { decodeOrNull(ListSerializer(String.serializer()), it) } ?: emptyList()
+        val fitting = all.filter { it.matches(loaded) }.map { it.id }
+        val selected = storage.getString(Keys.SELECTED_PRESET)
         return EqualizerState(
             settings = loaded,
             presets = all,
-            selectedPresetId = storage.getString(Keys.SELECTED_PRESET),
+            selectedPresetId = if (selected in fitting) selected else fitting.lastOrNull(),
             favoritePresetIds = favourites.filter { it in known },
+            keepsSoundPerOutput = storage.getBoolean(Keys.KEEPS_PER_OUTPUT) ?: false,
+            isSeparationEnabled = storage.getBoolean(Keys.SEPARATION) ?: true,
         )
     }
 
     init {
         this.sink?.apply(settings)
+        tellSeparation()
     }
 
     /** Connects the audio engine once it exists and sends it the remembered profile. */
     fun attach(sink: SoundProcessing) {
         this.sink = sink
         sink.apply(settings)
+        separationTold = null
+        tellSeparation()
     }
 
     // MARK: Changing the sound
@@ -198,7 +233,49 @@ class EqualizerStore(
         change {
             val gains = it.gains.toMutableList()
             gains[band] = clamp(decibels, GAIN_RANGE)
-            it.copy(gains = gains, isEnabled = true)
+            it.copy(gains = gains, mode = EqualizerMode.GRAPHIC, isEnabled = true)
+        }
+    }
+
+    // MARK: Points
+
+    /**
+     * Chooses between the ten sliders and the points. Each keeps its own values. On the way to Parametric the points
+     * start as what the sliders sound like, unless the listener made points of their own.
+     */
+    fun setMode(mode: EqualizerMode) {
+        change { it.copy(mode = mode).withPointsUpToDate() }
+        recognizePreset()
+    }
+
+    /** Gives the points up for those that sound like the ten sliders. */
+    fun startAgainFromBands() {
+        change { it.withPointsFromBands().copy(mode = EqualizerMode.PARAMETRIC, isEnabled = true) }
+        recognizePreset()
+    }
+
+    /** Adds a point and returns it. Null when there are [EqualizerPoint.LIMIT] already, or one with its id. */
+    fun addPoint(point: EqualizerPoint = EqualizerPoint()): EqualizerPoint? {
+        if (settings.points.size >= EqualizerPoint.LIMIT || settings.points.any { it.id == point.id }) return null
+        changePoints { it + point }
+        return point
+    }
+
+    /** Changes the point with the same id. Nothing happens when there is none. */
+    fun setPoint(point: EqualizerPoint) {
+        changePoints { points -> points.map { if (it.id == point.id) point else it } }
+    }
+
+    fun removePoint(id: UUID) {
+        changePoints { points -> points.filter { it.id != id } }
+    }
+
+    /** Points changed by hand are the listener's own, and heard at once. */
+    private fun changePoints(change: (List<EqualizerPoint>) -> List<EqualizerPoint>) {
+        change {
+            val points = change(it.points)
+            if (points == it.points) it
+            else it.copy(points = points, pointsFrom = null, mode = EqualizerMode.PARAMETRIC, isEnabled = true)
         }
     }
 
@@ -215,8 +292,8 @@ class EqualizerStore(
     }
 
     /**
-     * The amplifier: 0 is full volume as recorded, +12 dB is four times the level (held under full scale by the
-     * limiter, so music already mastered loud gains less than quiet music does).
+     * The amplifier: 0 is full volume as recorded, +12 dB is four times the level (kept under full scale, so music
+     * already mastered loud gains less than quiet music does).
      */
     fun setBoost(decibels: Float) {
         change { it.copy(boost = clamp(decibels, BOOST_RANGE)) }
@@ -267,6 +344,11 @@ class EqualizerStore(
         change { it.copy(isLimiterEnabled = isEnabled) }
     }
 
+    /** Full Sound: more body and punch. Works with the master switch off as well. */
+    fun setFullSoundEnabled(isEnabled: Boolean) {
+        change { it.copy(isFullSoundEnabled = isEnabled) }
+    }
+
     fun setAutoHeadroomEnabled(isEnabled: Boolean) {
         change { it.copy(isAutoHeadroomEnabled = isEnabled) }
     }
@@ -283,50 +365,149 @@ class EqualizerStore(
         if (isComparing == this.isComparing) return
         update { copy(isComparing = isComparing) }
         sink?.apply(heard)
+        tellSeparation()
+    }
+
+    // MARK: Speaker separation
+
+    /** For this device, not part of the sound: presets, the sound of each output and reset leave it alone. */
+    fun setSeparationEnabled(isEnabled: Boolean) {
+        if (isEnabled == isSeparationEnabled) return
+        update { copy(isSeparationEnabled = isEnabled) }
+        storage.putBoolean(Keys.SEPARATION, isEnabled)
+        tellSeparation()
+    }
+
+    /** Only the device's own loudspeaker is separated; headphones and everything unknown get the sound as it is. */
+    private fun tellSeparation() {
+        val sink = sink ?: return
+        val isWanted = isSeparationEnabled && output?.id == SoundOutput.OWN_SPEAKER && !isComparing
+        val amount = if (isWanted) 1f else 0f
+        if (amount == separationTold) return
+        separationTold = amount
+        sink.setSeparation(amount)
     }
 
     /**
      * Applies a preset and turns the equaliser on. A built-in preset sets the ten bands; one of the listener's own
-     * sets everything it was saved with (amplifier, tone, enhancers, stereo).
+     * sets everything it was saved with (amplifier, tone, enhancers, stereo). In Parametric a preset of bands is heard
+     * and shown as the points worked out from them.
      */
     fun select(preset: EqualizerPreset) {
         if (preset.gains.size != bands.size) return
         setSelected(preset.id)
         change {
-            val banded = it.copy(gains = preset.gains.map { gain -> clamp(gain, GAIN_RANGE) })
-            (preset.sound?.applyTo(banded) ?: banded).copy(isEnabled = true)
+            val shaped = when (preset.mode) {
+                EqualizerMode.GRAPHIC -> {
+                    val banded = it.copy(gains = preset.gains.map { gain -> clamp(gain, GAIN_RANGE) })
+                    if (it.mode == EqualizerMode.PARAMETRIC) banded.withPointsFromBands() else banded
+                }
+                EqualizerMode.PARAMETRIC ->
+                    it.copy(mode = EqualizerMode.PARAMETRIC, points = preset.points, pointsFrom = null)
+            }
+            (preset.sound?.applyTo(shaped) ?: shaped).copy(isEnabled = true)
         }
     }
 
     /**
-     * Saves the whole sound as it stands (bands, amplifier, tone, enhancers, stereo) as a preset of the listener's own
+     * Saves the whole sound as it stands (bands or points, amplifier, tone, enhancers, stereo) as a preset of the listener's own
      * and selects it.
      */
     fun saveCurrentAsPreset(name: String): EqualizerPreset {
-        val preset = EqualizerPreset(
-            id = "custom-${UUID.randomUUID().toString().uppercase()}",
-            name = presetName(name),
-            gains = settings.gains,
-            isBuiltIn = false,
-            sound = EqualizerPreset.Sound.of(settings),
-        )
-        update { copy(presets = presets + preset) }
-        saveCustomPresets()
+        val preset = addPreset(presetName(name), settings)
         setSelected(preset.id)
+        keepSoundForOutput()
         return preset
     }
+
+    private fun addPreset(name: String, settings: SoundSettings): EqualizerPreset {
+        val id = "custom-${UUID.randomUUID().toString().uppercase()}"
+        val preset = EqualizerPreset(id = id, name = name, gains = emptyList(), isBuiltIn = false).holding(settings)
+        update { copy(presets = presets + preset) }
+        saveCustomPresets()
+        return preset
+    }
+
+    private fun EqualizerPreset.holding(settings: SoundSettings): EqualizerPreset = copy(
+        gains = settings.gains,
+        mode = if (settings.hasOwnPoints) EqualizerMode.PARAMETRIC else EqualizerMode.GRAPHIC,
+        points = if (settings.hasOwnPoints) settings.points else emptyList(),
+        sound = EqualizerPreset.Sound.of(settings),
+    )
 
     /** Replaces what one of the listener's own presets holds with the sound as it stands now, and selects it. */
     fun overwritePreset(id: String) {
         if (presets.none { it.id == id && !it.isBuiltIn }) return
         val now = settings
         update {
-            copy(presets = presets.map {
-                if (it.id == id) it.copy(gains = now.gains, sound = EqualizerPreset.Sound.of(now)) else it
-            })
+            copy(presets = presets.map { if (it.id == id) it.holding(now) else it })
         }
         saveCustomPresets()
         setSelected(id)
+        keepSoundForOutput()
+    }
+
+    // MARK: Text files
+
+    /**
+     * Makes a preset of an equaliser text ([EqualizerText]) and selects it. Everything else of the sound stays as it
+     * is, except for the preamp, which belongs to the correction.
+     *
+     * @throws EqualizerText.Failure with words for the listener. Nothing was changed then.
+     */
+    fun importPreset(data: ByteArray, fileName: String? = null): EqualizerImport {
+        val correction = EqualizerText.read(data)
+        val sound = settings.copy(
+            mode = EqualizerMode.PARAMETRIC,
+            points = correction.points,
+            pointsFrom = null,
+            preamp = clamp(correction.preamp, GAIN_RANGE),
+        )
+        val name = fileName.orEmpty().substringAfterLast('/').let { it.substringBeforeLast('.', it) }.trim()
+        val preset = addPreset(name.ifEmpty { "Imported" }, sound)
+        select(preset)
+        return EqualizerImport(preset, correction.note(isPreampClamped = sound.preamp != correction.preamp))
+    }
+
+    /** The preamp and the points as other equalisers read them. */
+    val pointsAsText: String get() = EqualizerText.write(settings.preamp, settings.points)
+
+    // MARK: A sound for each output
+
+    /** Turned on, the output in use keeps the sound as it is. Turned off, the sound stays and follows the listener. */
+    fun setKeepsSoundPerOutput(keeps: Boolean) {
+        if (keeps == keepsSoundPerOutput) return
+        update { copy(keepsSoundPerOutput = keeps) }
+        storage.putBoolean(Keys.KEEPS_PER_OUTPUT, keeps)
+        keepSoundForOutput()
+    }
+
+    /**
+     * Tell the store when the sound comes out of something else. With a sound for each output, the one that output was
+     * last heard with comes back; an output heard for the first time goes on with the sound as it is.
+     */
+    fun outputChanged(output: SoundOutput?) {
+        if (output == this.output) return
+        keepSoundForOutput()
+        update { copy(output = output) }
+        val kept = output?.takeIf { keepsSoundPerOutput }?.let { outputSounds.sound(it.id) }
+        if (kept != null) {
+            setSelected(kept.presetID?.takeIf { id -> presets.any { it.id == id } })
+            change {
+                kept.settings.copy(
+                    isLoudnessNormalizationEnabled = it.isLoudnessNormalizationEnabled,
+                    isFullSoundEnabled = it.isFullSoundEnabled,
+                ).withPointsUpToDate()
+            }
+            recognizePreset()
+        }
+        keepSoundForOutput()
+        tellSeparation()
+    }
+
+    private fun keepSoundForOutput() {
+        val output = output ?: return
+        if (keepsSoundPerOutput) outputSounds.keep(settings, selectedPresetId, output.id)
     }
 
     // MARK: Favourites
@@ -361,11 +542,19 @@ class EqualizerStore(
         if (selectedPresetId == id) setSelected(null)
     }
 
-    /** Everything back to flat, centred and unamplified. The master switch and loudness normalising stay as they are. */
+    /**
+     * Everything back to flat, centred and unamplified. The master switch, Full Sound, loudness normalising and the
+     * choice between sliders and points stay as they are.
+     */
     fun reset() {
         setSelected(builtInPresets.first().id)
         change {
-            SoundSettings(isEnabled = it.isEnabled, isLoudnessNormalizationEnabled = it.isLoudnessNormalizationEnabled)
+            SoundSettings(
+                isEnabled = it.isEnabled,
+                mode = it.mode,
+                isLoudnessNormalizationEnabled = it.isLoudnessNormalizationEnabled,
+                isFullSoundEnabled = it.isFullSoundEnabled,
+            ).withPointsUpToDate()
         }
     }
 
@@ -373,7 +562,10 @@ class EqualizerStore(
     private fun change(change: (SoundSettings) -> SoundSettings) {
         val current = settings
         val next = change(current)
-        if (next == current) return
+        if (next == current) {
+            setComparing(false)
+            return
+        }
         update { copy(settings = next, isComparing = false) }
         // A preset stays selected only while the settings are still what it sets.
         selectedPresetId?.let { id ->
@@ -381,7 +573,17 @@ class EqualizerStore(
             if (preset != null && !preset.matches(next)) setSelected(null)
         }
         storage.putString(Keys.SETTINGS, BoomJson.encodeToString(SoundSettings.serializer(), next))
+        keepSoundForOutput()
         sink?.apply(heard)
+        tellSeparation()
+    }
+
+    /** Selects the preset the settings have come to match, when none is selected. */
+    private fun recognizePreset() {
+        if (selectedPresetId != null) return
+        val fitting = presets.lastOrNull { it.matches(settings) } ?: return
+        setSelected(fitting.id)
+        keepSoundForOutput()
     }
 
     private fun setSelected(id: String?) {
@@ -389,9 +591,9 @@ class EqualizerStore(
         if (id != null) storage.putString(Keys.SELECTED_PRESET, id) else storage.remove(Keys.SELECTED_PRESET)
     }
 
-    /** What the engine is told: the settings, or (while comparing) the same with the master switch off. */
+    /** What the engine is told: the settings, or (while comparing) the same with everything switched off. */
     private val heard: SoundSettings
-        get() = if (isComparing) settings.copy(isEnabled = false) else settings
+        get() = if (isComparing) settings.copy(isEnabled = false, isFullSoundEnabled = false) else settings
 
     private fun saveCustomPresets() {
         val custom = presets.filter { !it.isBuiltIn }
@@ -408,7 +610,7 @@ class EqualizerStore(
 
     /**
      * The combined gain in decibels at each frequency: what the curve on the equaliser screen draws. Includes the
-     * bands, bass and treble; not the preamp, boost or headroom (those shift the whole curve).
+     * bands or points, bass and treble; not the preamp, boost or headroom (those shift the whole curve).
      */
     fun response(frequencies: DoubleArray): DoubleArray = settings.response(frequencies, math)
 
@@ -471,6 +673,7 @@ class EqualizerStore(
                 holdRight = holdRight,
                 gainReduction = maxOf(levels.gainReduction, it.gainReduction - 12 * elapsed, 0f),
                 isClipping = now < meter.clipUntil,
+                loudness = levels.loudness,
             )
         }
 

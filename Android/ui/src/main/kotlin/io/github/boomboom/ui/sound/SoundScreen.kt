@@ -1,5 +1,10 @@
 package io.github.boomboom.ui.sound
 
+import androidx.compose.ui.platform.LocalConfiguration
+import java.util.UUID
+import io.github.boomboom.logic.EqualizerPreset
+import io.github.boomboom.logic.EqualizerMode
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -40,7 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.boomboom.logic.AppServices
 import io.github.boomboom.logic.EqualizerStore
+import io.github.boomboom.logic.SoundOutput
 import io.github.boomboom.logic.SoundSettings
 import io.github.boomboom.ui.design.BoomColor
 import io.github.boomboom.ui.design.BoomFont
@@ -99,11 +104,14 @@ fun SoundScreen(
     var activeBand by remember { mutableStateOf<Int?>(null) }
     var isConfirmingReset by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf<Naming>(Naming.Closed) }
+    var chosenPoint by remember { mutableStateOf<UUID?>(null) }
+    var replacing by remember { mutableStateOf<EqualizerPreset?>(null) }
 
     BackHandler(onBack = onDone)
-    DisposableEffect(equalizer) {
+    // The spectrum is read only while the screen is in front.
+    LifecycleResumeEffect(equalizer) {
         equalizer.startMetering()
-        onDispose {
+        onPauseOrDispose {
             equalizer.setComparing(false)
             equalizer.stopMetering()
         }
@@ -118,7 +126,8 @@ fun SoundScreen(
                     .testTag("sound"),
             ) {
                 SoundHeader(
-                    isEnabled = settings.isEnabled, isComparing = state.isComparing, equalizer = equalizer, onDone = onDone,
+                    isEnabled = settings.isEnabled, isFullSound = settings.isFullSoundEnabled, isComparing = state.isComparing,
+                    equalizer = equalizer, onDone = onDone,
                     onReset = { if (hasChanges(settings)) isConfirmingReset = true else equalizer.reset() },
                 )
                 Column(
@@ -139,21 +148,56 @@ fun SoundScreen(
                         val curve = remember(settings) {
                             if (isLive) equalizer.response(GraphScale.frequencies).toList() else flatCurve
                         }
+                        val isPoints = settings.mode == EqualizerMode.PARAMETRIC
                         val points = remember(settings) {
-                            if (isLive) equalizer.response(GraphScale.bandFrequencies).toList() else flatPoints
+                            when {
+                                isPoints -> emptyList()
+                                isLive -> equalizer.response(GraphScale.bandFrequencies).toList()
+                                else -> flatPoints
+                            }
                         }
+                        val wanted = graphRange(curve, if (isPoints) settings.points else emptyList())
+                        var heldRange by remember { mutableStateOf<Double?>(null) }
+                        val range = heldRange ?: wanted
+                        ModeSwitch(settings.mode) { equalizer.setMode(it) }
                         SoundGraph(
                             curve = curve, points = points, isEnabled = isLive, isComparing = state.isComparing,
-                            glides = activeBand == null, meter = equalizer.meter, activeBand = activeBand,
-                        )
-                        SoundFaders(settings.gains, settings.isEnabled, equalizer, activeBand) { activeBand = it }
+                            glides = activeBand == null && heldRange == null, meter = equalizer.meter,
+                            activeBand = activeBand, range = range,
+                        ) {
+                            if (isPoints) {
+                                PointLayer(settings.points, chosenPoint, range, equalizer, { chosenPoint = it }) {
+                                    heldRange = if (it) range else null
+                                }
+                            }
+                        }
+                        if (isPoints) {
+                            PointControls(settings.points, chosenPoint, settings.hasOwnPoints, equalizer) { chosenPoint = it }
+                        } else {
+                            SoundFaders(settings.gains, settings.isEnabled, equalizer, activeBand) { activeBand = it }
+                        }
                     }
-                    SoundPresets(state.presets, state.favoritePresetIds, state.selectedPresetId, equalizer) { naming = it }
+                    Column {
+                        SoundPresets(
+                            state.presets, state.favoritePresetIds, state.selectedPresetId, equalizer,
+                            onSelect = { preset ->
+                                // Nothing else brings back a sound that was never saved.
+                                if (state.selectedPresetId == null && hasChanges(settings)) replacing = preset else equalizer.select(preset)
+                            },
+                        ) { naming = it }
+                        SoundImport(equalizer, settings.points.isNotEmpty())
+                    }
+                    SoundFullSection(settings.isFullSoundEnabled, equalizer)
+                    SoundSeparationSection(
+                        isOn = state.isSeparationEnabled,
+                        isResting = state.output != null && state.output?.id != SoundOutput.OWN_SPEAKER,
+                        equalizer = equalizer,
+                    )
                     SoundToneSection(settings.bass, settings.treble, settings.isEnabled, equalizer)
                     SoundAmplifierSection(
                         boost = settings.boost, preamp = settings.preamp, headroom = equalizer.headroom,
                         isEnabled = settings.isEnabled, isLimiterOn = settings.isLimiterEnabled,
-                        isAutoHeadroomOn = settings.isAutoHeadroomEnabled, isNormalising = settings.isLoudnessNormalizationEnabled,
+                        isAutoHeadroomOn = settings.isAutoHeadroomEnabled,
                         equalizer = equalizer,
                     )
                     SoundEnhanceSection(settings.deepBass, settings.air, settings.isEnabled, equalizer)
@@ -163,10 +207,21 @@ fun SoundScreen(
                         isHeadTrackingAvailable = state.isHeadTrackingAvailable, isEnabled = settings.isEnabled,
                         equalizer = equalizer,
                     )
-                    SoundOutputSection(equalizer.meter)
+                    SoundOutputSection(
+                        equalizer.meter, state.output?.name, state.keepsSoundPerOutput, settings.isLoudnessNormalizationEnabled,
+                        equalizer,
+                    )
                 }
             }
             PresetNamingPrompt(naming, state.presets, equalizer) { naming = Naming.Closed }
+        }
+        replacing?.let { preset ->
+            ReplaceSoundDialog(
+                preset.name,
+                onSave = { replacing = null; naming = Naming.New },
+                onReplace = { replacing = null; equalizer.select(preset) },
+                onDismiss = { replacing = null },
+            )
         }
         if (isConfirmingReset) {
             AlertDialog(
@@ -204,13 +259,16 @@ private val flatCurve = List(GraphScale.frequencies.size) { 0.0 }
 private val flatPoints = List(EqualizerStore.bands.size) { 0.0 }
 
 /** True when Reset would undo something worth asking about. */
-internal fun hasChanges(settings: SoundSettings): Boolean =
-    settings != SoundSettings(isEnabled = settings.isEnabled, isLoudnessNormalizationEnabled = settings.isLoudnessNormalizationEnabled)
+internal fun hasChanges(settings: SoundSettings): Boolean = settings.hasOwnPoints || settings != SoundSettings(
+    isEnabled = settings.isEnabled, mode = settings.mode, points = settings.points, pointsFrom = settings.pointsFrom,
+    isLoudnessNormalizationEnabled = settings.isLoudnessNormalizationEnabled, isFullSoundEnabled = settings.isFullSoundEnabled,
+)
 
 /** Done, the title and Reset; under them the master switch and the press-and-hold "Original" button. */
 @Composable
 private fun SoundHeader(
     isEnabled: Boolean,
+    isFullSound: Boolean,
     isComparing: Boolean,
     equalizer: EqualizerStore,
     onDone: () -> Unit,
@@ -246,7 +304,7 @@ private fun SoundHeader(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MasterSwitch(isEnabled, equalizer, Modifier.weight(1f))
-            OriginalButton(isComparing, isEnabled, equalizer)
+            OriginalButton(isComparing, isEnabled || isFullSound, equalizer)
         }
     }
     HorizontalDivider(thickness = 0.5.dp, color = BoomColor.separator)
@@ -286,7 +344,8 @@ private fun MasterSwitch(isOn: Boolean, equalizer: EqualizerStore, modifier: Mod
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
+        // On a 320 dp phone the word needs the room; the switch and the line under it say the same.
+        if (LocalConfiguration.current.screenWidthDp >= 360) Box(
             Modifier
                 .size(30.dp)
                 .then(if (isOn) Modifier.shadow(6.dp, CircleShape, ambientColor = BoomColor.accent, spotColor = BoomColor.accent) else Modifier)
@@ -318,7 +377,7 @@ private fun OriginalButton(isComparing: Boolean, isEnabled: Boolean, equalizer: 
     val foreground = if (isComparing) BoomColor.onAccent else BoomColor.textPrimary
     Column(
         Modifier
-            .width(132.dp)
+            .width(if (LocalConfiguration.current.screenWidthDp >= 360) 132.dp else 116.dp)
             .fillMaxHeight()
             .graphicsLayer {
                 scaleX = scale
