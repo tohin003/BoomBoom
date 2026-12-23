@@ -4,23 +4,33 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Devices::FunctionDiscovery::{
+    PKEY_Device_EnumeratorName, PKEY_Device_FriendlyName, PKEY_DeviceInterface_FriendlyName,
+};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE, EDataFlow, ERole,
-    IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, IMMNotificationClient,
-    IMMNotificationClient_Impl, MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE,
+    DEVICE_STATE_ACTIVE, DEVICE_STATE_DISABLED, DEVICE_STATE_UNPLUGGED, EDataFlow, ERole, IAudioClient,
+    IAudioRenderClient, IDeviceTopology, IMMDevice, IMMDeviceEnumerator, IMMNotificationClient,
+    IMMNotificationClient_Impl, IPart, MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor, WAVEFORMATEX, eConsole,
+    eRender,
 };
+use windows::Win32::Media::KernelStreaming::{IKsJackDescription, KSJACK_DESCRIPTION};
 use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, STGM_READ,
+    CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    CoUninitialize, STGM_READ,
+};
+use windows::Win32::System::Power::{
+    POWER_PLATFORM_ROLE_V2, PlatformRoleMobile, PlatformRoleSlate, PowerDeterminePlatformRoleEx,
 };
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, WaitForSingleObject,
 };
-use windows::core::{PCWSTR, Result, implement, w};
+use windows::core::{Interface, PCWSTR, Result, implement, w};
 
-use crate::desktop::{Device, Puller};
+use crate::desktop::{self, Device, Puller};
+use crate::own_speakers::{self, Endpoint, Jack};
 use crate::pipeline::SAMPLE_RATE;
 
 const CHANNELS: u16 = 2;
@@ -101,7 +111,7 @@ impl IMMNotificationClient_Impl for Watcher_Impl {
 }
 
 /// The way to the default device. Fields drop in order, so COM leaves last.
-pub struct Devices {
+pub struct DefaultDevice {
     enumerator: IMMDeviceEnumerator,
     watcher: IMMNotificationClient,
     changed: Arc<AtomicBool>,
@@ -109,23 +119,18 @@ pub struct Devices {
     _com: Com,
 }
 
-impl Devices {
-    pub fn new() -> Result<Devices> {
+impl DefaultDevice {
+    pub fn new() -> Result<DefaultDevice> {
         let com = Com::enter()?;
         let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
         let changed = Arc::new(AtomicBool::new(false));
         let watcher: IMMNotificationClient = Watcher { changed: changed.clone() }.into();
         unsafe { enumerator.RegisterEndpointNotificationCallback(&watcher)? };
-        Ok(Devices { enumerator, watcher, changed, _priority: AudioPriority::enter(), _com: com })
+        Ok(DefaultDevice { enumerator, watcher, changed, _priority: AudioPriority::enter(), _com: com })
     }
 
-    /// Another device became the default since `open` last asked for it.
-    pub fn changed(&self) -> bool {
-        self.changed.load(Ordering::Acquire)
-    }
-
-    /// Opens the default device. An error when there is none, or when it refuses.
-    pub fn open(&self) -> Result<Stream> {
+    /// An error when there is no device, or when it refuses.
+    fn stream(&self) -> Result<Stream> {
         // Before the question, so that a change during it is not lost.
         self.changed.store(false, Ordering::Release);
         unsafe {
@@ -161,43 +166,113 @@ impl Devices {
                 render,
                 wake,
                 device: Device {
-                    name: friendly_name(&device).unwrap_or_default(),
+                    name: text(&device, &PKEY_Device_FriendlyName).unwrap_or_default(),
                     native_rate,
                     native_channels: native_channels.into(),
                     resampled,
                     buffer_frames: frames,
+                    own_speakers: self.describe(&device).is_ok_and(|endpoint| own_speakers::are_own_speakers(&endpoint)),
                 },
             })
         }
     }
+
+    /// What `own_speakers.rs` decides on. An error when Windows leaves one of the answers out.
+    fn describe(&self, device: &IMMDevice) -> Result<Endpoint> {
+        let role = unsafe { PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2) };
+        Ok(Endpoint {
+            is_laptop: role == PlatformRoleMobile || role == PlatformRoleSlate,
+            form_factor: Some(form_factor(device)?),
+            bus: text(device, &PKEY_Device_EnumeratorName)?,
+            jacks: jacks(device)?,
+            has_headphones_apart: self.has_headphones_apart(&text(device, &PKEY_DeviceInterface_FriendlyName)?)?,
+        })
+    }
+
+    /// Whether this adapter also has headphones, plugged in or not. One that is no longer there does not count.
+    fn has_headphones_apart(&self, adapter: &str) -> Result<bool> {
+        let here = DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_DISABLED.0 | DEVICE_STATE_UNPLUGGED.0);
+        let all = unsafe { self.enumerator.EnumAudioEndpoints(eRender, here)? };
+        for index in 0..unsafe { all.GetCount()? } {
+            let other = unsafe { all.Item(index)? };
+            let is_headphones = form_factor(&other)
+                .is_ok_and(|form| [own_speakers::FORM_HEADPHONES, own_speakers::FORM_HEADSET].contains(&form));
+            if is_headphones && !adapter.is_empty() && text(&other, &PKEY_DeviceInterface_FriendlyName).is_ok_and(|name| name == adapter) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
-impl Drop for Devices {
+impl desktop::Devices for DefaultDevice {
+    fn open(&self) -> Option<Box<dyn desktop::Stream>> {
+        self.stream().ok().map(|stream| Box::new(stream) as _)
+    }
+
+    fn changed(&self) -> bool {
+        self.changed.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for DefaultDevice {
     fn drop(&mut self) {
         let _ = unsafe { self.enumerator.UnregisterEndpointNotificationCallback(&self.watcher) };
     }
 }
 
-fn friendly_name(device: &IMMDevice) -> Result<String> {
-    let value = unsafe { device.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)? };
-    Ok(value.to_string())
+fn text(device: &IMMDevice, key: &PROPERTYKEY) -> Result<String> {
+    Ok(unsafe { device.OpenPropertyStore(STGM_READ)?.GetValue(key)? }.to_string())
 }
 
-pub struct Stream {
+fn form_factor(device: &IMMDevice) -> Result<u32> {
+    u32::try_from(&unsafe { device.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_AudioEndpoint_FormFactor)? })
+}
+
+/// The pins of the adapter behind the endpoint, by way of the one connector every endpoint has.
+fn jacks(device: &IMMDevice) -> Result<Vec<Jack>> {
+    unsafe {
+        let topology: IDeviceTopology = device.Activate(CLSCTX_ALL, None)?;
+        let pin: IPart = topology.GetConnector(0)?.GetConnectedTo()?.cast()?;
+        let mut found = std::ptr::null_mut();
+        pin.Activate(CLSCTX_INPROC_SERVER.0, &IKsJackDescription::IID, Some(&mut found))?;
+        // Activate gave one count of the interface asked for.
+        let descriptions = IKsJackDescription::from_raw(found);
+        (0..descriptions.GetJackCount()?)
+            .map(|index| {
+                let mut jack = KSJACK_DESCRIPTION::default();
+                descriptions.GetJackDescription(index, &mut jack)?;
+                Ok(Jack {
+                    connection: jack.ConnectionType.0,
+                    general_location: jack.GenLocation.0,
+                    port: jack.PortConnection.0,
+                    is_connected: jack.IsConnected.as_bool(),
+                })
+            })
+            .collect()
+    }
+}
+
+struct Stream {
     client: IAudioClient,
     render: IAudioRenderClient,
     wake: Event,
-    pub device: Device,
+    device: Device,
 }
 
-impl Stream {
-    /// Plays until `stop` says so or the device is lost; whoever calls opens the next one either way.
-    pub fn play(&self, puller: &mut Puller, stop: impl Fn() -> bool) {
+impl desktop::Stream for Stream {
+    fn device(&self) -> Device {
+        self.device.clone()
+    }
+
+    fn play(&self, puller: &mut Puller, stop: &dyn Fn() -> bool) {
         let _ = self.play_until(puller, stop);
         let _ = unsafe { self.client.Stop() };
     }
+}
 
-    fn play_until(&self, puller: &mut Puller, stop: impl Fn() -> bool) -> Result<()> {
+impl Stream {
+    fn play_until(&self, puller: &mut Puller, stop: &dyn Fn() -> bool) -> Result<()> {
         self.fill(puller, self.device.buffer_frames)?;
         unsafe { self.client.Start()? };
         let mut quiet = 0;

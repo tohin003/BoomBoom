@@ -48,7 +48,7 @@ public readonly record struct SoundLevels(float PeakLeft, float PeakRight, float
 public readonly record struct SoundLoudness(float Before, float After) { float Gain => After - Before; }
 public interface ISoundProcessing {
     void Apply(SoundProfile profile);  SoundLevels TakeLevels();
-    void SetSeparation(float amount) { }   // 0 (off)..1, the computer's own loudspeakers; empty until the engine slice fills it
+    void SetSeparation(float amount) { }   // 0 (off)..1, for the computer's own loudspeakers
     SoundLoudness? Loudness { get; }   // null until 3 s were heard with the sound on, and in silence
     float[] Spectrum(int bands);       // 20 Hz..20 kHz, logarithmic, dB, 0 = a full-scale sine
 }
@@ -71,6 +71,7 @@ public sealed record OutputInfo(bool Running, bool HasDevice, string? DeviceName
     bool Resampled, int Channels, int BufferFrames, long Underruns, long Frames, long SoundingFrames, long Reopens,
     bool IsOwnSpeaker = false);
 //   HasDevice false: there is no output device; the engine keeps time in silence and takes one as soon as it appears.
+//   IsOwnSpeaker: certainly a laptop's own loudspeakers; anything Windows leaves open is false (own_speakers.rs).
 public interface INativeEngine : ISoundMath {
     ITrack CreateTrack();  ITrack? LoadTrack(string path);  IDemuxer? CreateDemuxer(string mimeType);
     bool StartOutput();  void StopOutput();
@@ -80,7 +81,7 @@ public interface INativeEngine : ISoundMath {
     void SetItemGain(long item, float gain);  void SetLevel(float gain);
     double Position { get; }  OutputInfo OutputInfo { get; }
     IReadOnlyList<PipelineEvent> PollEvents(int timeoutMilliseconds);   // one background thread, waits for the first
-    void SetSeparation(float amount, float degrees) { }   // empty until the engine slice fills it
+    void SetSeparation(float amount, float degrees) { }   // 0 (off)..1, 8..30; heard only while OutputInfo.IsOwnSpeaker
     void ApplySound(SoundProfile profile);  SoundLevels TakeLevels();  SoundLoudness? Loudness { get; }  float[] Spectrum(int bands);
 }
 
@@ -118,5 +119,7 @@ Kotlin alone: `player.State.Value.Current`, `player.Clock.State`, `player.Play(s
 `player.TogglePlayPause()`, `equalizer.SetGain(decibels, band)`, `session.State`. New here:
 
 - `EqualizerStore` follows Swift: `Mode`, `Points`, `IsFullSoundEnabled`, `Meter.State.Value.Loudness`, working out points from the bands.
+- `EqualizerStore.IsSeparationEnabled`, `SetSeparationEnabled(on)`: speaker separation, on from the start, for this PC and no part of a preset.
+  `IsOnOwnSpeakers` false while `Output` is not null: it rests. `OutputChanged(name, isOwnSpeaker)`. `SpeakerDegrees(screenWidth)`: the angle.
 - `UpdateStore` (`State`: `Idle | Checking | Available(Release) | UpToDate | Failed`, `CheckAsync(byHand)`, `Later()`), by the launch contract.
 - `PlayerStore.Volume` (0..1, saved).

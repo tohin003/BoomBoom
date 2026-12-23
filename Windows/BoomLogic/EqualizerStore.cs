@@ -12,7 +12,9 @@ public sealed record EqualizerState(
     IReadOnlyList<string> FavoritePresetIds,
     bool IsComparing,
     bool KeepsSoundPerOutput,
-    string? Output)
+    string? Output,
+    bool IsOnOwnSpeakers = false,
+    bool IsSeparationEnabled = true)
 {
     public IReadOnlyList<EqualizerPreset> Presets { get; init => field = ValueList.Of(value); } = ValueList.Of(Presets);
     public IReadOnlyList<string> FavoritePresetIds { get; init => field = ValueList.Of(value); } = ValueList.Of(FavoritePresetIds);
@@ -119,7 +121,7 @@ public sealed class EqualizerStore
 
     private const string SettingsKey = "sound.settings", PresetsKey = "sound.customPresets", SelectedKey = "sound.selectedPreset",
         FavoritesKey = "sound.favoritePresets", VersionKey = "sound.settingsVersion", PerOutputKey = "sound.keepsPerOutput",
-        OutputsKey = "sound.outputs";
+        OutputsKey = "sound.outputs", SeparationKey = "sound.separation";
 
     public static IReadOnlyList<EqualizerBand> Bands { get; } =
         [.. new[] { "32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K" }
@@ -129,6 +131,8 @@ public sealed class EqualizerStore
     private readonly ISoundMath math;
     private readonly TimeProvider time;
     private ISoundProcessing? sink;
+    /// <summary>The separation the engine was last told.</summary>
+    private float? separationTold;
     private PeriodicTimer? timer;
     private int meterClients;
 
@@ -158,7 +162,8 @@ public sealed class EqualizerStore
         var favorites = (Load(FavoritesKey, SoundJson.Default.ListString) ?? []).Where(id => presets.Any(p => p.Id == id));
 
         State = new(new EqualizerState(
-            settings, presets, selected, [.. favorites], false, storage.GetBoolean(PerOutputKey) ?? false, null));
+            settings, presets, selected, [.. favorites], false, storage.GetBoolean(PerOutputKey) ?? false, null,
+            IsSeparationEnabled: storage.GetBoolean(SeparationKey) ?? true));
     }
 
     public Observable<EqualizerState> State { get; }
@@ -172,6 +177,9 @@ public sealed class EqualizerStore
     public bool IsComparing => State.Value.IsComparing;
     public bool KeepsSoundPerOutput => State.Value.KeepsSoundPerOutput;
     public string? Output => State.Value.Output;
+    /// <summary>The sound goes to the computer's own loudspeakers, as far as that is certain.</summary>
+    public bool IsOnOwnSpeakers => State.Value.IsOnOwnSpeakers;
+    public bool IsSeparationEnabled => State.Value.IsSeparationEnabled;
     public float Headroom => Settings.Headroom(math);
     public SoundProfile Profile => Settings.Profile(math);
     public bool IsTransparent => Settings.IsTransparent(math);
@@ -187,6 +195,8 @@ public sealed class EqualizerStore
     {
         sink = processing;
         processing.Apply(Heard);
+        separationTold = null;
+        TellSeparation();
     }
 
     public void SetEnabled(bool isEnabled) => Change(s => s with { IsEnabled = isEnabled });
@@ -230,7 +240,37 @@ public sealed class EqualizerStore
         if (isComparing == IsComparing) return;
         State.Value = State.Value with { IsComparing = isComparing };
         sink?.Apply(Heard);
+        TellSeparation();
     }
+
+    // Speaker separation
+
+    /// <summary>For this computer, not part of the sound: presets, the sound of each output and Reset leave it alone.</summary>
+    public void SetSeparationEnabled(bool isEnabled)
+    {
+        if (isEnabled == IsSeparationEnabled) return;
+        State.Value = State.Value with { IsSeparationEnabled = isEnabled };
+        storage.Set(SeparationKey, isEnabled);
+        TellSeparation();
+    }
+
+    /// <summary>Only the computer's own loudspeakers are separated; headphones and everything unknown get the sound as it is.</summary>
+    private void TellSeparation()
+    {
+        if (sink is null) return;
+        var amount = IsSeparationEnabled && IsOnOwnSpeakers && !IsComparing ? 1f : 0f;
+        if (amount == separationTold) return;
+        separationTold = amount;
+        sink.SetSeparation(amount);
+    }
+
+    /// <summary>
+    /// How far to each side a laptop's loudspeakers stand, from the width of its own screen in millimetres: they lie beside the
+    /// keyboard, about 12 mm in from its edges, 56 cm away (as <c>OwnSpeakers.swift</c> has it). 14 when the width is not known or
+    /// is not a laptop's.
+    /// </summary>
+    public static float SpeakerDegrees(double? screenWidth) =>
+        screenWidth is > 200 and < 400 ? (float)(Math.Atan((screenWidth.Value / 2 - 12) / 560) * 180 / Math.PI) : 14;
 
     // Points
 
@@ -421,7 +461,14 @@ public sealed class EqualizerStore
     /// The sound now goes to the device of this name (null: to none). With a sound per output, the one kept for it
     /// comes back; a device met for the first time carries on with what was playing. The name is never for a log.
     /// </summary>
-    public void OutputChanged(string? deviceName)
+    public void OutputChanged(string? deviceName, bool isOwnSpeaker = false)
+    {
+        State.Value = State.Value with { IsOnOwnSpeakers = isOwnSpeaker };
+        BringBackSoundOf(deviceName);
+        TellSeparation();
+    }
+
+    private void BringBackSoundOf(string? deviceName)
     {
         if (deviceName == Output) return;
         KeepSoundForOutput();
@@ -509,6 +556,7 @@ public sealed class EqualizerStore
         Save(SettingsKey, next, SoundJson.Default.SoundSettings);
         KeepSoundForOutput();
         sink?.Apply(Heard);
+        TellSeparation();
     }
 
     /// <summary>Every value within its range, whatever a screen or a file gave.</summary>

@@ -18,13 +18,12 @@ use std::time::Duration;
 
 use crate::demux::{AudioDemuxer, Codec, DemuxError, DemuxEventRef};
 use crate::desktop::{Outlet, desktop};
-use crate::ffi::Levels;
-use crate::full_sound::{self, Point, Sound};
+use crate::ffi::{self, Levels, Point, Sound};
 use crate::pipeline::{FailReason, PipelineEvent, PipelineItem, SAMPLE_RATE};
 use crate::track::TrackBuffer;
 
 /// Goes up with every change to a function or a struct here; the app refuses a library with another number.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 /// `boom_engine_poll_events` wants room for this many, the most the engine keeps, so that none is lost.
 pub const MOST_EVENTS: usize = 512;
 const NAME_BYTES: usize = 256;
@@ -66,6 +65,8 @@ pub struct COutputInfo {
     pub running: i32,
     pub has_device: i32,
     pub resampled: i32,
+    /// The device is certainly the computer's own loudspeakers.
+    pub own_speakers: i32,
     pub name_length: i32,
     pub name: [u8; NAME_BYTES],
 }
@@ -432,6 +433,7 @@ pub unsafe extern "C" fn boom_engine_output_info(info: *mut COutputInfo) -> bool
             running: running.into(),
             has_device: has_device.into(),
             resampled: device.resampled.into(),
+            own_speakers: device.own_speakers.into(),
             name_length: length as i32,
             name,
         };
@@ -475,6 +477,20 @@ pub unsafe extern "C" fn boom_engine_apply_sound(sound: *const Sound) -> bool {
     }
 }
 
+/// Keeps left and right apart, 0 (off) ... 1, for loudspeakers this many degrees to each side of the listener (8 to 30).
+/// Heard only while the sound goes to the computer's own loudspeakers, whatever is asked for here. What is no number
+/// changes nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn boom_engine_set_separation(amount: f32, degrees: f32) -> bool {
+    guard(false, || {
+        let fits = amount.is_finite() && degrees.is_finite();
+        if fits {
+            desktop().set_separation(amount, degrees);
+        }
+        fits
+    })
+}
+
 /// The loudest since the last call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn boom_engine_take_levels(levels: *mut Levels) -> bool {
@@ -491,7 +507,7 @@ pub unsafe extern "C" fn boom_engine_loudness(before: *mut f32, after: *mut f32)
     let (Some(before), Some(after)) = (unsafe { before.as_mut() }, unsafe { after.as_mut() }) else { return false };
     guard(false, || match desktop().dsp.loudness() {
         Some(heard) => {
-            (*before, *after) = heard;
+            (*before, *after) = (heard.before, heard.after);
             true
         }
         None => false,
@@ -503,7 +519,7 @@ pub unsafe extern "C" fn boom_engine_loudness(before: *mut f32, after: *mut f32)
 pub unsafe extern "C" fn boom_engine_spectrum(decibels: *mut f32, bands: i32) -> bool {
     guard(false, || match unsafe { slice_mut(decibels, bands) } {
         Some(out) if !out.is_empty() => {
-            desktop().dsp.spectrum(out, 20.0, 20_000.0);
+            out.copy_from_slice(&desktop().dsp.spectrum(out.len(), 20.0, 20_000.0));
             true
         }
         _ => false,
@@ -521,7 +537,7 @@ pub unsafe extern "C" fn boom_curve_response(
     unsafe {
         with(sound, false, |sound| match (slice(frequencies, count), slice_mut(decibels, count)) {
             (Some(frequencies), Some(decibels)) => {
-                full_sound::response(sound, SAMPLE_RATE, frequencies, decibels);
+                decibels.copy_from_slice(&ffi::response(sound, SAMPLE_RATE, frequencies));
                 true
             }
             _ => false,
@@ -532,5 +548,5 @@ pub unsafe extern "C" fn boom_curve_response(
 /// The highest point of the curve, in decibels.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn boom_curve_peak(sound: *const Sound) -> f64 {
-    unsafe { with(sound, 0.0, |sound| full_sound::peak_response(sound, SAMPLE_RATE)) }
+    unsafe { with(sound, 0.0, |sound| ffi::peak_response(sound, SAMPLE_RATE)) }
 }

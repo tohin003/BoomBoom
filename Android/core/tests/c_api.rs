@@ -12,8 +12,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use boomcore::c_api::*;
-use boomcore::ffi::Levels;
-use boomcore::full_sound::{Point, Sound};
+use boomcore::ffi::{Levels, Point, Sound, boom_dsp_process};
+use boomcore::full_sound::FullDsp;
 use boomcore::track::TrackBuffer;
 use common::fixture;
 
@@ -200,6 +200,7 @@ fn a_tone_plays_at_real_time_and_survives_stop_and_start() {
     let first = output();
     assert_eq!((first.running, first.sample_rate), (1, 48_000));
     assert!(first.sounding_frames > 48_000);
+    assert!(first.has_device == 1 || first.own_speakers == 0);
     eprintln!(
         "device: {}, {} Hz, {} channels, converted: {}, buffer {} frames, underruns {}, reopens {}",
         first.has_device, first.native_rate, first.channels, first.resampled, first.buffer_frames, first.underruns,
@@ -269,6 +270,84 @@ fn free_points_shape_what_is_heard_as_their_curve_says() {
     unsafe { boom_engine_apply_sound(&Sound::default()) };
     boom_engine_stop();
     boom_engine_stop_output();
+}
+
+/// Six seconds of the signals `sound.rs` makes: noise from its generator and low and high tones, louder by the second, not
+/// the same on both sides.
+fn reference_input() -> (Vec<f32>, Vec<f32>) {
+    let mut state = 1u64;
+    let mut noise = || {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 40) as f64 / (1u64 << 24) as f64 * 2.0 - 1.0
+    };
+    (0..6 * 48_000)
+        .map(|n| {
+            let tone = |hertz: f64| (std::f64::consts::TAU * hertz * n as f64 / 48_000.0).sin();
+            let level = 0.15 * (1 + n / 48_000) as f64;
+            let left = 0.5 * tone(60.0) + 0.3 * tone(440.0) + 0.2 * noise();
+            let right = 0.5 * tone(60.0) + 0.3 * tone(3150.0) + 0.2 * noise();
+            ((level * left) as f32, (level * right) as f32)
+        })
+        .unzip()
+}
+
+/// The sound with everything on that it can have at once, in the numbers of `tests/reference_sound.txt`: a line of peaks,
+/// one of levels for each second, then samples, the left side first in each pair.
+fn reference_numbers() -> Vec<Vec<f64>> {
+    let mut sound = Sound { mode: 1, point_count: 3, full: true, ..Sound::default() };
+    sound.params.enabled = true;
+    (sound.params.boost_db, sound.params.bass_db, sound.params.treble_db) = (6.0, 3.0, 2.0);
+    (sound.params.deep_bass, sound.params.air, sound.params.width) = (0.4, 0.3, 1.2);
+    let point = |id, kind, frequency, gain_db, q| Point { id, kind, enabled: true, frequency, gain_db, q };
+    sound.points[0] = point(1, 0, 440.0, 4.0, 1.4);
+    sound.points[1] = point(2, 1, 120.0, -3.0, 0.7);
+    sound.points[2] = point(3, 2, 7000.0, 3.0, 0.7);
+
+    let dsp = FullDsp::new(48_000.0);
+    dsp.set_sound(&sound);
+    dsp.set_separation(1.0, 14.0);
+    let (mut left, mut right) = reference_input();
+    for (l, r) in left.chunks_mut(480).zip(right.chunks_mut(480)) {
+        unsafe { boom_dsp_process(dsp.raw(), l.as_mut_ptr(), r.as_mut_ptr(), 480, false) };
+    }
+    let peak = |side: &[f32]| side.iter().fold(0f64, |most, sample| most.max(f64::from(sample.abs())));
+    let mut lines = vec![vec![peak(&left), peak(&right)]];
+    lines.extend(left.chunks(48_000).zip(right.chunks(48_000)).map(|(l, r)| vec![common::rms(l), common::rms(r)]));
+    lines.extend((0..200).map(|n| 1_439 * (n + 1)).map(|at| vec![f64::from(left[at]), f64::from(right[at])]));
+    lines
+}
+
+/// The file was made on a Mac, by the C that the Mac app plays with. After a change of the sound that is meant, make it again
+/// there: `BOOM_WRITE_REFERENCE=1 cargo test --release --features c-api --test c_api the_sound_is`.
+#[test]
+fn the_sound_is_the_macs() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference_sound.txt");
+    let numbers = reference_numbers();
+    if std::env::var_os("BOOM_WRITE_REFERENCE").is_some() {
+        let lines = numbers.iter().map(|pair| format!("{:.7} {:.7}\n", pair[0], pair[1]));
+        std::fs::write(path, lines.collect::<String>()).unwrap();
+        return;
+    }
+    let file = std::fs::read_to_string(path).unwrap();
+    let wanted: Vec<Vec<f64>> =
+        file.lines().map(|line| line.split_whitespace().map(|number| number.parse().unwrap()).collect()).collect();
+    assert_eq!(wanted.len(), numbers.len());
+    let mut furthest = 0f64;
+    for (line, (wanted, heard)) in wanted.iter().zip(&numbers).enumerate() {
+        for (wanted, heard) in wanted.iter().zip(heard) {
+            furthest = furthest.max((wanted - heard).abs());
+            assert!((wanted - heard).abs() < 1e-4, "line {}: {heard:.7} instead of {wanted:.7}", line + 1);
+        }
+    }
+    println!("furthest from the Mac: {furthest:.1e}");
+}
+
+#[test]
+fn separation_takes_numbers_only() {
+    assert!(boom_engine_set_separation(1.0, 14.0));
+    assert!(!boom_engine_set_separation(f32::NAN, 14.0));
+    assert!(!boom_engine_set_separation(1.0, f32::INFINITY));
+    assert!(boom_engine_set_separation(0.0, 14.0));
 }
 
 /// By hand, on a PC with sound: `cargo test --release --test c_api -- --ignored --nocapture`. Take the headphones

@@ -30,7 +30,7 @@ internal static unsafe partial class NativeMethods
 {
     // Not "boomcore": Windows would take it for BoomCore.dll, the app's own library beside it.
     private const string Library = "boomengine";
-    private const uint Version = 1;
+    private const uint Version = 2;
     internal const int MostEvents = 512;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -61,6 +61,7 @@ internal static unsafe partial class NativeMethods
         public int Running;
         public int HasDevice;
         public int Resampled;
+        public int OwnSpeakers;
         public int NameLength;
         public fixed byte Name[256];
     }
@@ -259,6 +260,10 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Library, EntryPoint = "boom_engine_apply_sound")]
     [return: MarshalAs(UnmanagedType.U1)]
     internal static partial bool ApplySound(SoundData* sound);
+
+    [LibraryImport(Library, EntryPoint = "boom_engine_set_separation")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool SetSeparation(float amount, float degrees);
 
     [LibraryImport(Library, EntryPoint = "boom_engine_take_levels")]
     [return: MarshalAs(UnmanagedType.U1)]

@@ -46,6 +46,7 @@ public sealed class LiveEngine : IPlaybackEngine, ISoundProcessing, IDownloadBac
 
     /// <summary>How far to each side a laptop's own loudspeakers stand, seen from the listener, when it is not known.</summary>
     private const float UnknownLaptopDegrees = 14;
+    private float separation;
 
     private readonly StreamBroker broker;
     private readonly INativeEngine native;
@@ -501,7 +502,10 @@ public sealed class LiveEngine : IPlaybackEngine, ISoundProcessing, IDownloadBac
 
     public void Apply(SoundProfile profile) => native.ApplySound(profile);
 
-    public void SetSeparation(float amount) => native.SetSeparation(amount, UnknownLaptopDegrees);
+    public void SetSeparation(float amount) => native.SetSeparation(separation = amount, SpeakerDegrees);
+
+    /// <summary>The angle of the computer's own loudspeakers, once the size of its screen is known.</summary>
+    public float SpeakerDegrees { get; set => native.SetSeparation(separation, field = value); } = UnknownLaptopDegrees;
 
     public SoundLevels TakeLevels() => native.TakeLevels();
 

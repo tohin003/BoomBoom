@@ -58,7 +58,8 @@ public sealed unsafe class NativeEngine : INativeEngine
             var name = data.NameLength > 0 ? Encoding.UTF8.GetString(data.Name, data.NameLength) : null;
             return new OutputInfo(
                 data.Running != 0, data.HasDevice != 0, name, data.SampleRate, data.NativeRate, data.Resampled != 0,
-                data.Channels, data.BufferFrames, data.Underruns, data.Frames, data.SoundingFrames, data.Reopens);
+                data.Channels, data.BufferFrames, data.Underruns, data.Frames, data.SoundingFrames, data.Reopens,
+                data.OwnSpeakers != 0);
         }
     }
 
@@ -89,6 +90,9 @@ public sealed unsafe class NativeEngine : INativeEngine
         var sound = DataOf(profile);
         NativeMethods.ApplySound(&sound);
     }
+
+    /// <summary>Heard only while the output says <c>IsOwnSpeaker</c>, whatever is asked for here.</summary>
+    public void SetSeparation(float amount, float degrees) => NativeMethods.SetSeparation(amount, degrees);
 
     public SoundLevels TakeLevels()
     {

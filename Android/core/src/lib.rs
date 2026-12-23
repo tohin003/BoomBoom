@@ -17,6 +17,8 @@ pub mod full_sound;
 #[cfg(not(windows))]
 pub mod jni_api;
 pub mod output;
+#[cfg(any(windows, feature = "c-api"))]
+pub mod own_speakers;
 pub mod pipeline;
 pub mod track;
 #[cfg(windows)]
