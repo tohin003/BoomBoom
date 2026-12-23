@@ -51,7 +51,14 @@ public static class Theme
     private static Brush? Find(ResourceDictionary dictionary, string key, string theme)
     {
         if (dictionary.ThemeDictionaries.TryGetValue(theme, out var themed)
-            && themed is ResourceDictionary colours && colours.TryGetValue(key, out var found) && found is Brush brush) return brush;
+            && themed is ResourceDictionary colours)
+        {
+            // WinUI's brushes take their colour by {StaticResource}, which answers with the app's theme and not with the
+            // dictionary's: a dark window on a light Windows got light cards. The colours themselves are plain values.
+            if (theme != "HighContrast" && key.EndsWith("Brush", StringComparison.Ordinal)
+                && colours.TryGetValue(key[..^5], out var plain) && plain is Windows.UI.Color colour) return new SolidColorBrush(colour);
+            if (colours.TryGetValue(key, out var found) && found is Brush brush) return brush;
+        }
         for (var i = dictionary.MergedDictionaries.Count - 1; i >= 0; i--)
             if (Find(dictionary.MergedDictionaries[i], key, theme) is { } inner) return inner;
         return null;

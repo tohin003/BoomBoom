@@ -50,13 +50,13 @@ public sealed partial class ShelfView : StackPanel
 
     private FrameworkElement Heading(Shelf shelf)
     {
-        var line = new Grid { ColumnSpacing = 12, Padding = new Thickness(Theme.Margin, 0, Theme.Margin, 0) };
+        var line = new Grid { Padding = new Thickness(Theme.Margin, 0, Theme.Margin, 0) };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition());
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (shelf.HeaderArtwork is { IsEmpty: false } artwork)
         {
-            var cover = new Cover();
+            var cover = new Cover { Margin = new Thickness(0, 0, 12, 0) };
             cover.Show(artwork, 40, 20, isRound: true);
             line.Children.Add(cover);
         }
