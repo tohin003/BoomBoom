@@ -234,6 +234,7 @@ jobs:
           foreach ($window in $found) { $windows += "  class '$($window.Current.ClassName)' at $($window.Current.BoundingRectangle)" }
           $windows | Set-Content song/windows.txt
           $windows
+          if ($found.Count -ne 1) { Write-Output "::error::A screen reader finds $($found.Count) windows, not 1"; exit 1 }
 
           [void]$app.CloseMainWindow()
           if (-not $app.WaitForExit(10000)) { Write-Output '::error::The app did not end when its window was closed'; $app.Kill(); $app.WaitForExit() }

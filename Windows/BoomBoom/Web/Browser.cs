@@ -83,8 +83,8 @@ internal enum Hiding
 /// <summary>The window an unseen page lives in: no button in the taskbar, no place in Alt+Tab, never in front.</summary>
 internal sealed partial class HostWindow : IDisposable
 {
-    /// <summary>The one the hidden tab uses.</summary>
-    public const Hiding ForTab = Hiding.OffScreen;
+    /// <summary>The one the hidden tab uses: a screen reader finds the others.</summary>
+    public const Hiding ForTab = Hiding.MessageOnly;
 
     // As on Android: a page laid out at nothing by nothing may not make a player.
     public const int Width = 183;

@@ -66,13 +66,15 @@ internal static class FrameProbe
         {
             controller.IsVisible = gate.IsOpen;
             var loaded = new TaskCompletionSource();
-            controller.CoreWebView2.NavigationCompleted += (_, _) => loaded.TrySetResult();
-            controller.CoreWebView2.Navigate(Page);
+            // Held to the end, as in the hidden tab.
+            var web = controller.CoreWebView2;
+            web.NavigationCompleted += (_, _) => loaded.TrySetResult();
+            web.Navigate(Page);
             await loaded.Task.WaitAsync(TimeSpan.FromSeconds(8));
-            var busy = await CountAsync(controller.CoreWebView2);
+            var busy = await CountAsync(web);
             gate.HasWork = false;
             await Task.Delay(ShortSettle + TimeSpan.FromMilliseconds(500));
-            return (busy, await CountAsync(controller.CoreWebView2));
+            return (busy, await CountAsync(web));
         }
         finally
         {
