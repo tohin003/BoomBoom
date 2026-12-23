@@ -20,6 +20,24 @@ audioadapter-buffers = "5.2.0"
 # The Java Native Interface.
 jni = "0.22.4"
 
+[target.'cfg(windows)'.dependencies]
+# WASAPI and COM (`src/wasapi.rs`).
+windows = { version = "0.62.2", features = [
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+# Named by the code `#[implement]` writes.
+windows-core = "0.62.2"
+
+[features]
+# The Windows app's C interface (`src/c_api.rs`) on another system, for its tests.
+c-api = []
+
 [build-dependencies]
 # Compiles the shared C (ring, renderer, sound processor) from Packages/BoomEngine/Sources/CBoomAudio.
 cc = "1.11.2"

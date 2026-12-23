@@ -19,6 +19,9 @@ public sealed class Observable<T>(T value)
     }
 
     public event Action<T>? Changed;
+
+    /// <summary>False while nobody listens, so that a value nobody shows need not be kept up to the moment.</summary>
+    internal bool HasObservers => Changed is not null;
 }
 
 /// <summary>The one unit the stores use for moments in time.</summary>
