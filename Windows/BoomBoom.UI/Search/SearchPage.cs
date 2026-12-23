@@ -69,10 +69,12 @@ public sealed partial class SearchPage : BoomPage
             var line = new Grid { Margin = new Thickness(Theme.Margin - 8, 0, Theme.Margin - 8, 0) };
             line.ColumnDefinitions.Add(new ColumnDefinition());
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var text = Ui.Body(words).Trimmed();
+            text.VerticalAlignment = VerticalAlignment.Center;
             var inside = new StackPanel
             {
                 Orientation = Orientation.Horizontal, Spacing = 14,
-                Children = { Ui.Glyph(Glyphs.History), Ui.Body(words).Trimmed() },
+                Children = { Ui.Glyph(Glyphs.History), text },
             };
             var again = new Button
             {

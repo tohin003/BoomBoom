@@ -1,3 +1,4 @@
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace BoomBoom.UI.Design;
@@ -23,6 +24,16 @@ public sealed partial class ChipBar : UserControl
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             IsTabStop = false,
         };
+    }
+
+    // A plain UserControl is not in UI Automation's tree: a screen reader hears the chips as one group.
+    protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+    private sealed partial class Peer(ChipBar bar) : FrameworkElementAutomationPeer(bar)
+    {
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Group;
+        protected override bool IsControlElementCore() => true;
+        protected override bool IsContentElementCore() => true;
     }
 
     public void Show(IReadOnlyList<string> titles, int? selected)
