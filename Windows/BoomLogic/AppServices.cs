@@ -47,10 +47,10 @@ public sealed class AppServices
     /// "finish" at once, in memory, and no update is ever found.
     /// </summary>
     public static AppServices Preview(IMusicApi api, Account? account = null, IReadOnlyList<Account>? otherAccounts = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null, IDownloadBackend? downloadBackend = null)
     {
         var storage = new InMemoryKeyValueStore();
-        var downloads = new DownloadStore(null, storage, time: time);
+        var downloads = new DownloadStore(downloadBackend, storage, time: time);
         return new AppServices(api,
             new PlayerStore(api, new SimulatedEngine(time), storage, time),
             new EqualizerStore(storage, new ManagedSoundMath(), time),

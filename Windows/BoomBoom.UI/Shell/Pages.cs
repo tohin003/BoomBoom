@@ -1,6 +1,6 @@
 namespace BoomBoom.UI;
 
-/// Which page belongs to which route. Whoever writes a page puts it in here in place of `PageToCome`.
+/// Which page belongs to which route.
 public static class Pages
 {
     public static BoomPage Make(Route route, UiContext context) => route switch
@@ -11,8 +11,11 @@ public static class Pages
         Route.Moods => new MoodsPage(context),
         Route.Search search => new SearchPage(context, search),
         Route.Library library => new LibraryPageView(context, library),
-        Route.Downloads => new PageToCome(context, route),
-        Route.DownloadedCollection => new PageToCome(context, route),
+        Route.Downloads => new DownloadsPageView(context, route),
+        // The top list is not a real playlist: it has its own page.
+        Route.DownloadedCollection it when it.Id == context.Services.Listening.State.Value.TopCollectionId =>
+            new TopSongsPageView(context, route),
+        Route.DownloadedCollection it => new DownloadedCollectionPageView(context, it),
         Route.TopSongs => new TopSongsPageView(context, route),
         Route.History => new HistoryPageView(context, route),
         Route.Album album => new AlbumPageView(context, album),
@@ -20,7 +23,7 @@ public static class Pages
         Route.Playlist playlist => new PlaylistPageView(context, playlist),
         Route.Browse browse => new ShelvesPage(context, route, new BrowseSource.Endpoint(browse.Endpoint)),
         Route.Equalizer => new EqualizerPage(context),
-        Route.Settings => new PageToCome(context, route),
+        Route.Settings => new SettingsPageView(context, route),
         _ => throw new ArgumentOutOfRangeException(nameof(route)),
     };
 
@@ -51,18 +54,4 @@ public static class Pages
         Route.Equalizer => "Equaliser",
         _ => "Settings",
     };
-}
-
-/// Stands for a page that nobody has written yet.
-public sealed partial class PageToCome : BoomPage
-{
-    public PageToCome(UiContext context, Route route) : base(context, route)
-    {
-        Content = new StackPanel
-        {
-            Padding = new Thickness(Theme.Margin),
-            Spacing = 8,
-            Children = { Ui.Title(Pages.Title(route)).Id($"{route.Name}.Title"), Ui.Secondary("This page is being made") },
-        };
-    }
 }

@@ -24,12 +24,13 @@ public sealed partial class ShellWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
         root.Children.Add(titleBar);
-        root.RequestedTheme = options.Theme switch
+        ElementTheme? asked = options.Theme switch
         {
             "light" => ElementTheme.Light,
             "dark" => ElementTheme.Dark,
-            _ => ElementTheme.Default,
+            _ => null,
         };
+        root.RequestedTheme = asked ?? ElementTheme.Default;
         // Mica needs Windows 11; on Windows 10 the window gets the plain colour of its theme.
         if (MicaController.IsSupported()) SystemBackdrop = new MicaBackdrop();
         else root.Themed(Panel.BackgroundProperty, "SolidBackgroundFillColorBaseBrush");
@@ -39,6 +40,9 @@ public sealed partial class ShellWindow : Window
         else
         {
             inside = view = new ShellView(services, shell, Route.Parse(options.Page) ?? new Route.Home());
+            if (asked is { } theme) view.Context.Theme.Value = theme;
+            root.RequestedTheme = view.Context.Theme.Value;
+            view.Context.Theme.Changed += chosen => root.RequestedTheme = chosen;
             titleBar.IsPaneToggleButtonVisible = true;
             titleBar.PaneToggleRequested += (_, _) => view.TogglePane();
             titleBar.IsBackButtonVisible = true;

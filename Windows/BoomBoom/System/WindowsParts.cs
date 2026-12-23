@@ -69,6 +69,9 @@ internal sealed partial class WindowsParts : IDisposable
         Trace.Write($"parts: hook={hook is not null} media={mediaKeys is not null} taskbar={taskbar is not null} tray={tray?.IsShown == true}");
     }
 
+    /// <summary>Whether there is an icon to bring a hidden window back by.</summary>
+    public bool HasTray => tray?.IsShown == true;
+
     /// <summary>Ends the app, whatever plays.</summary>
     public void Quit()
     {
@@ -94,8 +97,9 @@ internal sealed partial class WindowsParts : IDisposable
         switch (message)
         {
             // Without the icon the listener could not get the window back, so there closing ends the app.
-            case CloseAsked when !isQuitting && tray?.IsShown == true:
-                Hide();
+            case CloseAsked when !isQuitting && HasTray:
+                if (BoomBoom.Logic.Pages.SettingsLogic.Close(storage) == BoomBoom.Logic.Pages.CloseChoice.Quit) ui.TryEnqueue(Quit);
+                else Hide();
                 return true;
             case CloseAsked:
                 Guarded("the window's place", place.Save);

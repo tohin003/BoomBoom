@@ -16,6 +16,8 @@ public sealed partial record AppOptions
     public bool IsSignedOut { get; init; }
     /// With the preview: a new account, with nothing in its library and nothing played.
     public bool IsEmpty { get; init; }
+    /// With the preview: a newer version is there, so that the question about it shows.
+    public bool IsUpdate { get; init; }
     /// A page's name, for some with ":" and an id: "home", "albums", "album:MPREb_velour" (`Route.Parse`).
     public string? Page { get; init; }
     /// "light" or "dark"; null follows Windows.
@@ -49,6 +51,7 @@ public sealed partial record AppOptions
                 case "--slow": options = options with { IsSlow = true }; break;
                 case "--signed-out": options = options with { IsSignedOut = true }; break;
                 case "--empty": options = options with { IsEmpty = true }; break;
+                case "--update": options = options with { IsUpdate = true }; break;
                 case "--page": options = options with { Page = Next() }; break;
                 case "--theme": options = options with { Theme = Next() is "light" or "dark" ? words[i] : null }; break;
                 case "--size": options = options with { Size = ParseSize(Next()) }; break;

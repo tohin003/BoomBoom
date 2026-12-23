@@ -84,6 +84,8 @@ public sealed partial class ShellView : Grid, INavigator
         Children.Add(sidebar.View);
         SizeChanged += (_, _) => PlacePanel();
 
+        UpdatePrompt.Watch(this, context);
+
         var again = new Button { Content = "Try again" }.Id("Shell.TryAgain");
         again.Click += (_, _) => services.Session.RetryBackend();
         trouble.ActionButton = again;

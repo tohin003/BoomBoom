@@ -70,6 +70,25 @@ public partial class App : Application, ISystemShell
 
     public void OpenDataFolder() => Open(options.DataFolder);
 
+    public void ShowLog()
+    {
+        if (Trace.Written is not { } log) return;
+        try
+        {
+            using var _ = System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{log}\"");
+        }
+        catch (Exception error)
+        {
+            Trace.Fault("showing the log", error);
+        }
+    }
+
+    public string Version => Environment.ProcessPath is { } exe && System.Diagnostics.FileVersionInfo.GetVersionInfo(exe) is var file
+        ? $"{file.FileMajorPart}.{file.FileMinorPart} ({file.FilePrivatePart})" : "–";
+
+    // The preview has no icon by the clock; it shows the setting all the same, for its pictures.
+    public bool CanStayByTheClock => options.IsPreview || parts?.HasTray == true;
+
     /// Closing the window only hides it while the icon by the clock is there.
     public void Quit()
     {
@@ -101,8 +120,20 @@ public partial class App : Application, ISystemShell
     {
         var api = new PreviewMusicApi(failsBrowsing: options.Fails, signedIn: !options.IsSignedOut, isEmpty: options.IsEmpty,
             delayOverride: options.IsSlow ? (_, _) => TimeSpan.FromHours(1) : null);
-        var services = AppServices.Preview(api, options.IsSignedOut ? null : PreviewMusicApi.Account);
-        if (!options.IsEmpty) PreviewListening.Seed(services, api.Catalog);
+        var downloads = new PreviewDownloads();
+        var services = AppServices.Preview(api, options.IsSignedOut ? null : PreviewMusicApi.Account, downloadBackend: downloads);
+        if (!options.IsEmpty)
+        {
+            PreviewListening.Seed(services, api.Catalog);
+            downloads.Seed(services, api.Catalog);
+        }
+        if (options.IsUpdate && services.Updates is { } updates)
+        {
+            var release = new Release("1.1", 2, "2026-12-23", "https://getboomboom.vercel.app/BoomBoom.exe", new string('0', 64), 1,
+                "https://getboomboom.vercel.app", ["Louder without torn voices.", "My Top 100 is the same on all your devices."]);
+            updates.State.Value = new UpdateState.Available(release);
+            updates.Prompt.Value = release;
+        }
         SoundPreview.Start(services.Equalizer);
         return services;
     }

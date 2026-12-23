@@ -60,5 +60,15 @@
   { "name": "equalizer", "page": "equalizer", "measure": true, "ids": ["Page.equalizer", "sound.master", "sound.presets", "sound.graph", "sound.band.0"] },
   { "name": "equalizer-points", "click": "chip.1", "ids": ["sound.point.add", "sound.point.1"] },
   { "name": "equalizer-meters", "page": "equalizer", "scroll": "sound.List", "ids": ["sound.separation", "sound.loudness", "sound.output"] },
-  { "name": "equalizer-small", "page": "equalizer --size 900x600", "ids": ["sound.graph", "sound.band.9"] }
+  { "name": "equalizer-small", "page": "equalizer --size 900x600", "ids": ["sound.graph", "sound.band.9"] },
+  { "name": "downloads", "page": "downloads", "ids": ["Page.downloads", "downloads.Title", "downloads.Count", "downloads.Play", "downloads.Retry", "downloads.Sort", "downloads.List", "row.song"] },
+  { "name": "downloads-collections", "click": "chip.1", "ids": ["Page.downloads", "downloads.Collection"] },
+  { "name": "downloads-small", "page": "downloads --size 900x600", "ids": ["Page.downloads", "downloads.Title", "downloads.Retry"] },
+  { "name": "downloads-empty", "page": "downloads --empty", "ids": ["Page.downloads", "downloads.Title", "downloads.Empty"] },
+  { "name": "downloaded", "page": "downloaded:PLbb_evenings", "ids": ["Page.downloaded", "downloaded.Title", "downloaded.Play", "downloaded.Remove", "downloaded.List", "row.song"] },
+  { "name": "downloaded-small", "page": "downloaded:PLbb_evenings --size 900x600", "ids": ["Page.downloaded", "downloaded.Title"] },
+  { "name": "settings", "page": "settings", "ids": ["Page.settings", "settings.Title", "settings.Accounts", "settings.Playback", "settings.Equalizer", "settings.Loudness"] },
+  { "name": "settings-end", "click": "settings.Jump3", "ids": ["settings.App", "settings.Theme", "settings.Close", "settings.CheckUpdates", "settings.Log"] },
+  { "name": "settings-small", "page": "settings --size 900x600", "ids": ["Page.settings", "settings.Title"] },
+  { "name": "update", "page": "home --update", "ids": ["Page.home", "Dialog"] }
 ]

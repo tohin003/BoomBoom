@@ -9,6 +9,9 @@ public static class Trace
     private static readonly Lock Gate = new();
     private static string? path;
 
+    /// Where it is written, once opened.
+    public static string? Written => path;
+
     public static void Open(AppOptions options)
     {
         path = options.TraceFile ?? Path.Combine(options.DataFolder, "boomboom.log");

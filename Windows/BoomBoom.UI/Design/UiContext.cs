@@ -8,7 +8,13 @@ public interface ISystemShell
     /// The sign-in window: for the first account, or for another one.
     void ShowSignIn();
     void OpenDataFolder();
+    /// The diagnostic log, shown in its folder.
+    void ShowLog();
     void Quit();
+    /// "1.0 (12)".
+    string Version { get; }
+    /// Whether closing the window can leave BoomBoom playing, with its icon by the clock to come back by.
+    bool CanStayByTheClock { get; }
 }
 
 /// Everything a page needs. One for each window.
@@ -28,6 +34,16 @@ public sealed class UiContext(AppServices services, INavigator navigator, ISyste
 
     /// False while the window is hidden or minimised: what ticks or moves rests then.
     public Observable<bool> IsVisible { get; } = new(true);
+
+    /// The window's colours: the window follows it, the settings change it.
+    public Observable<ElementTheme> Theme { get; } = new(ElementThemeOf(SettingsLogic.Theme(services.Storage)));
+
+    public static ElementTheme ElementThemeOf(ThemeChoice choice) => choice switch
+    {
+        ThemeChoice.Light => ElementTheme.Light,
+        ThemeChoice.Dark => ElementTheme.Dark,
+        _ => ElementTheme.Default,
+    };
 }
 
 public static class FollowExtensions

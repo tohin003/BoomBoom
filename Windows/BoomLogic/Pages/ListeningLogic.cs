@@ -31,7 +31,7 @@ public sealed record TopProgress(int Downloaded, int Total, long Bytes, int Pend
     }
 
     /// <summary>"3.4 MB": thousands, as Windows' listeners read a download.</summary>
-    private static string Size(long bytes)
+    public static string Size(long bytes)
     {
         if (bytes < 1000) return bytes == 1 ? "1 byte" : $"{bytes} bytes";
         (string Unit, int Places)[] units = [("KB", 0), ("MB", 1), ("GB", 2), ("TB", 2)];

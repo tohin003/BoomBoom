@@ -12,7 +12,7 @@ namespace BoomBoom.UI;
 /// <param name="AddToMenu">Entries of the page's own, for the selected songs.</param>
 public sealed record SongTableOptions(
     bool Numbered = false, bool Ranked = false, Func<Song, string>? Fact = null, Func<QueueSource?>? Source = null,
-    Action<MenuFlyout, IReadOnlyList<Song>>? AddToMenu = null);
+    Action<MenuFlyout, IReadOnlyList<Song>>? AddToMenu = null, Func<Song, bool>? Queues = null);
 
 /// The songs of a page, under the page's own header and over its footer, which scroll with them. A ListView: only the
 /// rows that can be seen are made, and Ctrl, Shift and Ctrl+A select. Its entries are songs, and titles (days) as strings.
@@ -126,7 +126,7 @@ public sealed partial class SongTable : Grid
     }
 
     private void Play(Song song) => context.Actions.Tap(new MusicItem.OfSong(song),
-        options.Source?.Invoke() is { } source ? new PlayContext.List(() => [.. Songs], source) : null);
+        options.Source?.Invoke() is { } source ? new PlayContext.List(() => [.. Songs.Where(it => it == song || options.Queues?.Invoke(it) != false)], source) : null);
 
     private void Keys(object sender, KeyRoutedEventArgs key)
     {
