@@ -211,6 +211,10 @@ public readonly record struct SoundLoudness(float Before, float After)
 public interface ISoundProcessing
 {
     void Apply(SoundProfile profile);
+
+    /// <summary>Speaker separation, 0 (off) ... 1: keeps left and right apart on the computer's own loudspeakers.</summary>
+    void SetSeparation(float amount) { }
+
     SoundLevels TakeLevels();
 
     /// <summary>Null until 3 seconds were heard with the sound on, and in silence.</summary>
@@ -283,10 +287,11 @@ public abstract record PipelineEvent(long Item)
 
 /// <summary>
 /// The sound output now. <c>HasDevice</c> false: there is no output device; the engine keeps time in silence and takes one
-/// as soon as it appears.
+/// as soon as it appears. <c>IsOwnSpeaker</c>: the sound goes to the computer's own loudspeakers.
 /// </summary>
 public sealed record OutputInfo(bool Running, bool HasDevice, string? DeviceName, int SampleRate, int NativeRate,
-    bool Resampled, int Channels, int BufferFrames, long Underruns, long Frames, long SoundingFrames, long Reopens);
+    bool Resampled, int Channels, int BufferFrames, long Underruns, long Frames, long SoundingFrames, long Reopens,
+    bool IsOwnSpeaker = false);
 
 /// <summary>The native engine: tracks, demuxers, the pipeline, the output and the sound processor.</summary>
 public interface INativeEngine : ISoundMath
@@ -311,6 +316,10 @@ public interface INativeEngine : ISoundMath
     IReadOnlyList<PipelineEvent> PollEvents(int timeoutMilliseconds);
 
     void ApplySound(SoundProfile profile);
+
+    /// <summary>Speaker separation, 0 (off) ... 1, for loudspeakers this many degrees to each side of the listener.</summary>
+    void SetSeparation(float amount, float degrees) { }
+
     SoundLevels TakeLevels();
     SoundLoudness? Loudness { get; }
     float[] Spectrum(int bands);

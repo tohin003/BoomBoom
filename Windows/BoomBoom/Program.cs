@@ -24,7 +24,7 @@ public static partial class Program
 
         WinRT.ComWrappersSupport.InitializeComWrappers();
 
-        var first = AppInstance.FindOrRegisterForKey(InstanceKey(options.DataFolder));
+        var first = AppInstance.FindOrRegisterForKey(InstanceKey(options.IsTabCheck ? options.DataFolder + "|check" : options.DataFolder));
         if (!first.IsCurrent)
         {
             // Windows lets only the program in front hand the front to another one.

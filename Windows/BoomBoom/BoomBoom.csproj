@@ -43,5 +43,8 @@
     <Content Include="Assets/BoomBoom.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../native/boomcore.dll" Link="boomcore.dll" CopyToOutputDirectory="PreserveNewest"
              Condition="Exists('../native/boomcore.dll')" />
+    <!-- The hidden tab's script and rules: the same files as in the iPhone, Mac and Android apps. -->
+    <EmbeddedResource Include="../../Packages/BoomEngine/Sources/BoomPlayer/Resources/*.js;../../Packages/BoomEngine/Sources/BoomPlayer/Resources/*.json"
+                      LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

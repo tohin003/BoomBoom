@@ -178,28 +178,79 @@ jobs:
     env:
       SONG: ${{ inputs.song || 'dQw4w9WgXcQ' }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Is there a --play yet?
-        id: option
-        run: |
-          $there = [bool](Select-String -Path Windows/BoomBoom.UI/AppOptions.cs -SimpleMatch '"--play"')
-          if (-not $there) { Write-Output "::notice::Skipped: the app has no --play option yet" }
-          "there=$("$there".ToLower())" >> $env:GITHUB_OUTPUT
       - uses: actions/download-artifact@v8
-        if: steps.option.outputs.there == 'true'
         with:
           name: BoomBoom-Setup
           path: setup
-      - name: Play a song
-        if: steps.option.outputs.there == 'true'
+      - name: Install
         run: |
           New-Item -ItemType Directory -Force song | Out-Null
           Start-Process setup/BoomBoom-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
-          $app = Start-Process "$env:LOCALAPPDATA\Programs\BoomBoom\BoomBoom.exe" -PassThru -ArgumentList '--play', $env:SONG, '--trace', "`"$PWD\song\trace.txt`""
-          if ($app.WaitForExit(90000)) { Write-Output "::error::The app ended with code $($app.ExitCode)"; exit 1 }
-          Stop-Process $app
+      - name: Does an unseen page get its frames?
+        shell: powershell
+        run: |
+          $exe = "$env:LOCALAPPDATA\Programs\BoomBoom\BoomBoom.exe"
+          $app = Start-Process $exe -PassThru -ArgumentList "--tab-check --data `"$env:RUNNER_TEMP\check`" --trace `"$PWD\song\tab-check.txt`""
+          # Keeps the exit code readable after the app ended.
+          [void]$app.Handle
+          $ended = $app.WaitForExit(65000)
+          if (-not $ended) { $app.Kill() }
+          Get-Content song/tab-check.txt
+          if (-not $ended) { Write-Output '::error::The check did not end by itself'; exit 1 }
+          if ($app.ExitCode) { Write-Output "::error::The check ended with code $($app.ExitCode)"; exit 1 }
+      - name: Play a song
+        if: ${{ !cancelled() }}
+        # Windows PowerShell, not pwsh: UI Automation is part of the .NET it runs on.
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $exe = "$env:LOCALAPPDATA\Programs\BoomBoom\BoomBoom.exe"
+          $trace = "$PWD\song\trace.txt"
+          $app = Start-Process $exe -PassThru -ArgumentList "--play $env:SONG --silent --data `"$env:RUNNER_TEMP\play`" --trace `"$trace`""
+          [void]$app.Handle
+          $until = (Get-Date).AddSeconds(100)
+          $sounds = $false
+          $reached = 0.0
+          while ((Get-Date) -lt $until -and -not $app.HasExited) {
+            Start-Sleep -Seconds 1
+            $line = Get-Content $trace -ErrorAction SilentlyContinue | Where-Object { $_ -like '* play: *' } | Select-Object -Last 1
+            if ($line -match 'phase=Playing position=([0-9.]+)') {
+              $reached = [Math]::Max($reached, [double]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture))
+              if (-not $sounds) { $sounds = $true; $until = (Get-Date).AddSeconds(40) }
+            }
+          }
+          if ($app.HasExited) { Write-Output "::error::The app ended with code $($app.ExitCode)"; exit 1 }
+
+          # Only the app's own window may be found by a screen reader, or taken for the app's window by Windows.
+          $mine = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
+          $found = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $mine)
+          $app.Refresh()
+          $windows = @("windows a screen reader finds: $($found.Count); the app's main window: '$($app.MainWindowTitle)'")
+          foreach ($window in $found) { $windows += "  class '$($window.Current.ClassName)' at $($window.Current.BoundingRectangle)" }
+          $windows | Set-Content song/windows.txt
+          $windows
+
+          [void]$app.CloseMainWindow()
+          if (-not $app.WaitForExit(10000)) { Write-Output '::error::The app did not end when its window was closed'; $app.Kill(); $app.WaitForExit() }
+          $answers = @(Select-String -Path $trace -SimpleMatch "player's answer:" | ForEach-Object { $_.Line })
+          if ($answers.Count) { Add-Content $env:GITHUB_STEP_SUMMARY "The service: $($answers[0])" }
+          Add-Content $env:GITHUB_STEP_SUMMARY "The song played up to $reached s"
+          if ($reached -lt 20) { Write-Output "::error::The song played only up to $reached s"; exit 1 }
+      - name: Nothing private in the trace
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $private = 'videoplayback|PISID|\bH?SID=|[?&](sig|signature|expire|key|token|pot)=|[\w.+-]+@[\w-]+\.\w'
+          $hits = @(Select-String -Path song/*.txt -Pattern $private)
+          if ($hits.Count) {
+            # Not shown: this log is as public as the file.
+            foreach ($hit in $hits) { Write-Output "::error::$($hit.Filename) line $($hit.LineNumber) looks private" }
+            Remove-Item song/*.txt
+            exit 1
+          }
+          Get-Content song/trace.txt
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.option.outputs.there == 'true' }}
+        if: ${{ !cancelled() }}
         with:
           name: song
-          path: song
+          path: song/*.txt

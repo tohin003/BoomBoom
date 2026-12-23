@@ -48,6 +48,7 @@ public readonly record struct SoundLevels(float PeakLeft, float PeakRight, float
 public readonly record struct SoundLoudness(float Before, float After) { float Gain => After - Before; }
 public interface ISoundProcessing {
     void Apply(SoundProfile profile);  SoundLevels TakeLevels();
+    void SetSeparation(float amount) { }   // 0 (off)..1, the computer's own loudspeakers; empty until the engine slice fills it
     SoundLoudness? Loudness { get; }   // null until 3 s were heard with the sound on, and in silence
     float[] Spectrum(int bands);       // 20 Hz..20 kHz, logarithmic, dB, 0 = a full-scale sine
 }
@@ -67,7 +68,8 @@ public sealed class DemuxException : Exception { enum Reason { Corrupt, MissingH
 public interface IDemuxer : IDisposable { int Feed(ReadOnlySpan<byte> bytes, ITrack track); void Reset(); }
 public abstract record PipelineEvent(long Item) { Playing; Advanced; Waiting; Ended; Failed(long Item, string Message); }
 public sealed record OutputInfo(bool Running, bool HasDevice, string? DeviceName, int SampleRate, int NativeRate,
-    bool Resampled, int Channels, int BufferFrames, long Underruns, long Frames, long SoundingFrames, long Reopens);
+    bool Resampled, int Channels, int BufferFrames, long Underruns, long Frames, long SoundingFrames, long Reopens,
+    bool IsOwnSpeaker = false);
 //   HasDevice false: there is no output device; the engine keeps time in silence and takes one as soon as it appears.
 public interface INativeEngine : ISoundMath {
     ITrack CreateTrack();  ITrack? LoadTrack(string path);  IDemuxer? CreateDemuxer(string mimeType);
@@ -78,6 +80,7 @@ public interface INativeEngine : ISoundMath {
     void SetItemGain(long item, float gain);  void SetLevel(float gain);
     double Position { get; }  OutputInfo OutputInfo { get; }
     IReadOnlyList<PipelineEvent> PollEvents(int timeoutMilliseconds);   // one background thread, waits for the first
+    void SetSeparation(float amount, float degrees) { }   // empty until the engine slice fills it
     void ApplySound(SoundProfile profile);  SoundLevels TakeLevels();  SoundLoudness? Loudness { get; }  float[] Spectrum(int bands);
 }
 
