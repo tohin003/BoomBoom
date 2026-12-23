@@ -142,7 +142,11 @@ internal sealed partial class LyricsView : UserControl
         active = line;
         // The buttons are only the timed lines, the untimed have no place to go to.
         var lit = line is { } at ? lyrics.Lines.Take(at + 1).Count(it => it.Start is not null) - 1 : -1;
-        for (var i = 0; i < buttons.Count; i++) buttons[i].Opacity = i == lit ? 1 : 0.6;
+        for (var i = 0; i < buttons.Count; i++)
+        {
+            buttons[i].Opacity = i == lit ? 1 : 0.6;
+            AutomationProperties.SetItemStatus(buttons[i], i == lit ? "Sung now" : "");
+        }
         if (lit < 0 || !follow.Allows(Environment.TickCount64)) return;
         follow = new LyricsFollow.Following();
         var y = buttons[lit].TransformToVisual(column).TransformPoint(new Point(0, 0)).Y;

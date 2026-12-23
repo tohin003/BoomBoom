@@ -570,13 +570,13 @@ Step 'lyrics, the lines move with the time' {
     $late = $scroll.Current.VerticalScrollPercent
     Seen ($late -gt $early -and $early -ge 0) "$(@(ById 'lyrics.line').Count) lines; scrolled to $([int]$early)% at 50 s and $([int]$late)% at 95 s"
 }
-Skip 'which lyrics line is lit: said by its brightness only (LyricsView.Light), so a screen reader is not told; look at the picture'
 Photograph '6-lyrics'
 Step 'lyrics, a press on a line seeks' {
     Press (Named 'Paper boats along the gutter stream' $Types::Button (Need 'lyrics.List'))
     Start-Sleep -Milliseconds 600
     $at = (Range 'player.position').Value
-    Seen ($at -ge 44 -and $at -le 52) "the line starts at 46 s; playing at $([int]$at) s"
+    $lit = @(ById 'lyrics.line' | Where-Object { $_.Current.ItemStatus -eq 'Sung now' } | ForEach-Object { $_.Current.Name }) -join ' / '
+    Seen ($at -ge 44 -and $at -le 52 -and $lit -eq 'Paper boats along the gutter stream') "the line starts at 46 s; playing at $([int]$at) s; lit: '$lit'"
 }
 Step 'related starts a song' {
     Press 'panel.tab.related'
