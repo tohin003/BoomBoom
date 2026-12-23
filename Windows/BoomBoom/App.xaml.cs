@@ -15,6 +15,7 @@ public partial class App : Application
     private readonly AppOptions options;
     private ShellWindow? window;
     private Machinery? machinery;
+    private WindowsParts? parts;
     private SignInWindow? signIn;
 
     public App(AppOptions options)
@@ -34,6 +35,11 @@ public partial class App : Application
         if (!options.IsPreview) machinery = StartMachinery();
         window = new ShellWindow(options, PrototypePages.All);
         window.Closed += (_, _) => End();
+        if (machinery is { } running)
+        {
+            parts = new WindowsParts(WinRT.Interop.WindowNative.GetWindowHandle(window), running.Runtime, running.Storage, options,
+                window.BringToFront, window.Close);
+        }
         window.Activate();
         Trace.Write("window shown");
     }
@@ -67,10 +73,11 @@ public partial class App : Application
             var api = new InnerTubeClient(new WebSessionProvider(tab));
             var runtime = new BoomRuntime(api, tab, tab, native, network, storage, options.DataFolder, Trace.Write, build: Build);
             if (options.IsSilent) runtime.Engine.RunLevel = 0;
-            tab.Start();
+            if (options.PlayFile is null) tab.Start();
             runtime.Start();
             _ = SetSpeakerAngleAsync(runtime);
             if (options.Play is { } song) runtime.Player.Play(new Song(song, song));
+            else if (options.PlayFile is { } file) _ = FilePlayer.PlayAsync(runtime, native, options.DataFolder, file);
             return new Machinery(storage, network, tab, runtime, options.TraceFile is null ? null : new PlayTrace(runtime, native, tab));
         }
         catch (Exception error)
@@ -91,6 +98,7 @@ public partial class App : Application
     {
         if (machinery is not { } running) return;
         machinery = null;
+        parts?.Dispose();
         signIn?.Close();
         running.PlayTrace?.Stop();
         running.Runtime.Dispose();

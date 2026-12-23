@@ -79,7 +79,7 @@ function InitializeUninstall: Boolean;
 begin
   Result := True;
   while Result and CheckForMutexes('BoomBoomIsRunning') do
-    Result := SuppressibleMsgBox('BoomBoom is open. Close it, then choose OK.', mbInformation, MB_OKCANCEL, IDCANCEL) = IDOK;
+    Result := SuppressibleMsgBox('BoomBoom is open. Quit it with its icon by the clock, then choose OK.', mbInformation, MB_OKCANCEL, IDCANCEL) = IDOK;
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);

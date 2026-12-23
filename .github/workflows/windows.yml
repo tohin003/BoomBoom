@@ -169,6 +169,29 @@ jobs:
           name: walk
           path: walk
 
+  system:
+    needs: app
+    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: BoomBoom-Setup
+          path: setup
+      - name: Install
+        run: Start-Process setup/BoomBoom-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+      - name: A tone through the real engine, and the app among Windows' own things
+        # Windows PowerShell, not pwsh: only its .NET speaks to Windows' media controls.
+        shell: powershell
+        run: ./Windows/tools/system-check.ps1 -Out system
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: system
+          path: system
+
   song:
     needs: app
     if: ${{ !cancelled() && needs.app.result == 'success' }}
@@ -236,8 +259,10 @@ jobs:
           $windows
           if ($found.Count -ne 1) { Write-Output "::error::A screen reader finds $($found.Count) windows, not 1"; exit 1 }
 
-          [void]$app.CloseMainWindow()
-          if (-not $app.WaitForExit(10000)) { Write-Output '::error::The app did not end when its window was closed'; $app.Kill(); $app.WaitForExit() }
+          # Closing the window only hides it: this is WindowsParts.QuitCommand.
+          Add-Type -Namespace Win -Name Desk -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wide, IntPtr about);'
+          [void][Win.Desk]::PostMessage($app.MainWindowHandle, 0x0111, [IntPtr]0xB04, [IntPtr]::Zero)
+          if (-not $app.WaitForExit(10000)) { Write-Output '::error::The app did not end when it was told to quit'; $app.Kill(); $app.WaitForExit() }
           $answers = @(Select-String -Path $trace -SimpleMatch "player's answer:" | ForEach-Object { $_.Line })
           if ($answers.Count) { Add-Content $env:GITHUB_STEP_SUMMARY "The service: $($answers[0])" }
           Add-Content $env:GITHUB_STEP_SUMMARY "The song played up to $reached s"

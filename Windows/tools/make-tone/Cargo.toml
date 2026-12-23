@@ -1,0 +1,13 @@
+[package]
+name = "make-tone"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Makes tone.webm, the 20 seconds that --play-file plays where no song may be used"
+
+# Not part of any workspace above it.
+[workspace]
+
+[dependencies]
+boomcore = { path = "../../../Android/core" }
+opusic-sys = "0.7.7"

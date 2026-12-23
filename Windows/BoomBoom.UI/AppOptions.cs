@@ -8,6 +8,11 @@ public sealed partial record AppOptions
 {
     /// Made-up songs, no network, no hidden tab.
     public bool IsPreview { get; init; }
+    /// With the preview: every page fails to load.
+    public bool Fails { get; init; }
+    /// With the preview: no page ever arrives.
+    public bool IsSlow { get; init; }
+    /// A page's name, for some with ":" and an id: "home", "albums", "album:MPREb_velour" (`Route.Parse`).
     public string? Page { get; init; }
     /// "light" or "dark"; null follows Windows.
     public string? Theme { get; init; }
@@ -16,6 +21,8 @@ public sealed partial record AppOptions
     public string? TraceFile { get; init; }
     /// The id of a song to play at the start, without anyone touching the screen.
     public string? Play { get; init; }
+    /// A WebM or MP4 audio file to play through the whole engine at the start, without the service.
+    public string? PlayFile { get; init; }
     /// Plays to the real output, at level 0. The listener's own volume stays as it is saved.
     public bool IsSilent { get; init; }
     /// Measures whether the hidden tab gets its frames, writes it to the trace and ends: exit code 0 when it does, else 1.
@@ -27,23 +34,29 @@ public sealed partial record AppOptions
     public static AppOptions Parse(IReadOnlyList<string> words)
     {
         var options = new AppOptions();
+        var hasFolder = false;
         for (var i = 0; i < words.Count; i++)
         {
             string? Next() => i + 1 < words.Count && !words[i + 1].StartsWith("--", StringComparison.Ordinal) ? words[++i] : null;
             switch (words[i])
             {
                 case "--preview": options = options with { IsPreview = true }; break;
+                case "--fail": options = options with { Fails = true }; break;
+                case "--slow": options = options with { IsSlow = true }; break;
                 case "--page": options = options with { Page = Next() }; break;
                 case "--theme": options = options with { Theme = Next() is "light" or "dark" ? words[i] : null }; break;
                 case "--size": options = options with { Size = ParseSize(Next()) }; break;
-                case "--data": if (Next() is { } folder) options = options with { DataFolder = Path.GetFullPath(folder) }; break;
+                case "--data": if (Next() is { } folder) (options, hasFolder) = (options with { DataFolder = Path.GetFullPath(folder) }, true); break;
                 case "--trace": if (Next() is { } file) options = options with { TraceFile = Path.GetFullPath(file) }; break;
                 case "--play": if (Next() is { } song && VideoId().IsMatch(song)) options = options with { Play = song }; break;
+                case "--play-file": if (Next() is { } audio) options = options with { PlayFile = Path.GetFullPath(audio) }; break;
                 case "--silent": options = options with { IsSilent = true }; break;
                 case "--tab-check": options = options with { IsTabCheck = true }; break;
             }
         }
-        return options;
+        // It counts as a song heard: never among the listener's own.
+        return options.PlayFile is null || hasFolder ? options
+            : options with { DataFolder = Path.Combine(Path.GetTempPath(), "BoomBoom-play-file") };
     }
 
     private static (int, int)? ParseSize(string? text)
