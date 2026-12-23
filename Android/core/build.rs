@@ -15,10 +15,7 @@ fn main() {
     for file in files {
         build.file(shared.join(file));
     }
-    // Microsoft's own compiler has neither C11 atomics nor the vector types these files use; clang-cl has both.
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        build.compiler("clang-cl").define("_USE_MATH_DEFINES", None);
-    }
+    for_windows(&mut build);
     // The sound processor's arithmetic is the same on both platforms; release builds are optimised either way.
     build.opt_level(3);
     build.file("src/layout.c");
@@ -26,7 +23,10 @@ fn main() {
 
     // The check that tests/torn_voice.rs calls. Nothing in the library does, so the linker leaves it out of the app.
     let check = shared.join("../../Tests/CTornVoice");
-    cc::Build::new().include(shared.join("include")).include(check.join("include")).file(check.join("TornVoice.c")).std("c11").opt_level(3).compile("tornvoice");
+    let mut torn = cc::Build::new();
+    torn.include(shared.join("include")).include(check.join("include")).file(check.join("TornVoice.c")).std("c11").opt_level(3);
+    for_windows(&mut torn);
+    torn.compile("tornvoice");
     println!("cargo:rerun-if-changed={}", check.display());
 
     println!("cargo:rerun-if-changed={}", shared.join("include").display());
@@ -41,5 +41,12 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
         println!("cargo:rustc-link-lib=aaudio");
         println!("cargo:rustc-link-lib=log");
+    }
+}
+
+/// Microsoft's own compiler has neither C11 atomics nor the vector types these files use; clang-cl has both.
+fn for_windows(build: &mut cc::Build) {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        build.compiler("clang-cl").define("_USE_MATH_DEFINES", None);
     }
 }
