@@ -409,6 +409,10 @@ public final class LiveEngine: PlaybackEngine, SoundProcessing, DownloadBackend 
         if normalizationChanged { applySongGains() }
     }
 
+    public func setSpeakerSeparation(_ isOn: Bool) {
+        output.setSeparation(degrees: isOn ? OwnSpeakers.degrees : nil)
+    }
+
     public var isHeadTrackingAvailable: Bool { headTracker.isAvailable }
 
     /// Turns a louder-than-reference song down by the amount YouTube Music reports. Quieter songs are left alone,

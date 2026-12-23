@@ -79,7 +79,8 @@ import WebKit
 ///   -BoomSteps <step>@<s>,...        at that moment: open:<album|artist|playlist>:<id> opens that page as a link in
 ///                                    another window does; panel:<upNext|lyrics|related|none> opens the side panel on
 ///                                    that tab or closes it; nowplaying:<on|off> opens or closes the full Now Playing;
-///                                    play plays the account's Liked Music; fullscreen takes the main window into or
+///                                    play plays the account's Liked Music; menu:<title> chooses that item of the app's
+///                                    own menu; fullscreen takes the main window into or
 ///                                    out of full screen, bringing the app forward (only while nobody uses the Mac;
 ///                                    -AppleMenuBarVisibleInFullscreen 1 keeps the menu bar shown there);
 ///                                    split:<sidebar>:<panel> moves the edges of the sidebar and the side panel to
@@ -536,6 +537,10 @@ final class MacDiagnostics {
         case ("panel", 2): app.links.panel = NowPlayingPanel(rawValue: step[1])
         case ("nowplaying", 2): app.links.isNowPlayingOpen = step[1] == "on"
         case ("play", 1): app.windowServices.player.play(WatchEndpoint(playlistId: "LM"))
+        case ("menu", 2):
+            guard let menu = NSApp.mainMenu?.items.first?.submenu, case let place = menu.indexOfItem(withTitle: step[1]), place >= 0
+            else { return "menu \(step[1]): no such item" }
+            menu.performActionForItem(at: place)
         case ("fullscreen", 1):
             NSApp.activate()
             app.mainWindow?.makeKeyAndOrderFront(nil)

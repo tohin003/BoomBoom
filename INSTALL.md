@@ -35,7 +35,7 @@ On the Mac press **⌘ Space**, type **Terminal**, press **Return**. Copy the li
 that opened, and press **Return**:
 
 ```
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/tohin003/BoomBoom/main/install.sh)"
+bash -c "$(curl -fsSL https://getboomboom.vercel.app/iphone.sh)"
 ```
 
 Keep the iPhone unlocked and connected. The installer checks steps 1 to 3 and tells you in plain words if one of
@@ -59,12 +59,13 @@ iPhone to be near it now and then (same Wi-Fi, or the cable) and unlocked at som
 
 If the menu-bar item says it could not renew, connect the iPhone by cable, unlock it, and choose **Renew Now**.
 
-If you use BoomBoom on the Mac too, its own menu bar panel can do this instead: quit the small item and turn on
-**Renew automatically** there. It works while BoomBoom is open.
+If you built the Mac app yourself with `Mac/install.sh`, its own menu bar panel can do this instead: quit the small item
+and turn on **Renew automatically** there. It works while BoomBoom is open. The Mac app from the website cannot.
 
 ## Getting a newer version
 
-Paste the same line from step 4 again. Your settings and sign-in on the iPhone stay.
+Paste the same line from step 4 again: it always fetches the newest release. Your settings and sign-in on the iPhone
+stay.
 
 ## If something does not work
 

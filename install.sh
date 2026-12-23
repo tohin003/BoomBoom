@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs BoomBoom on your iPhone from your Mac. The whole guide is in INSTALL.md.
 #
-#   bash -c "$(curl -fsSL https://raw.githubusercontent.com/tohin003/BoomBoom/main/install.sh)"
+#   bash -c "$(curl -fsSL https://getboomboom.vercel.app/iphone.sh)"
 #
 # Run the same line again any time to get the newest version. It is safe to run as often as you like.
 #
@@ -10,11 +10,14 @@
 # by itself. Nothing is sent anywhere: your Apple ID stays inside Xcode, and this script never sees your password.
 #
 #   install.sh --check    only look at what is ready and what is missing; build and install nothing
+#
+# BOOMBOOM_RELEASES=<address or file> replaces the list of releases below, for trying the script out.
 set -u
 
-REPOSITORY="tohin003/BoomBoom"
-BRANCH="main"
+RELEASES="${BOOMBOOM_RELEASES:-https://getboomboom.vercel.app/releases.json}"
 HOME_FOLDER="$HOME/BoomBoom"
+# Left in the folder this installer made, so that it never replaces the files of another one.
+MARK=".boomboom-installer"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
@@ -32,24 +35,56 @@ check_only=0
 [ "${1:-}" = "--check" ] && check_only=1
 
 # ---- 0. The app's files ------------------------------------------------------------------------------------------
-# Run from a copy of the project, this script uses that copy. Run straight from the internet, it fetches the project
-# into ~/BoomBoom first (keeping your signing settings from an earlier install) and carries on from there.
+# Run from a copy of the project, this script uses that copy. Run straight from the internet, it fetches the newest
+# release into ~/BoomBoom first (keeping your signing settings from an earlier install) and carries on from there.
+# This step has only what every Mac comes with: python3 and git arrive with Xcode, which is checked after it.
 here="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
 if [ ! -f "$here/scripts/renew.sh" ] || [ ! -d "$here/Packages" ]; then
+  # Below, everything in the folder is replaced. A folder of an earlier installer has no mark, but this script in it.
+  if [ -e "$HOME_FOLDER" ] && { [ ! -d "$HOME_FOLDER" ] || [ -e "$HOME_FOLDER/.git" ] || {
+      [ -n "$(/bin/ls -A "$HOME_FOLDER" 2>&1 | /usr/bin/grep -vx '.DS_Store')" ] && [ ! -f "$HOME_FOLDER/$MARK" ] &&
+      ! { [ -f "$HOME_FOLDER/scripts/renew.sh" ] && [ -d "$HOME_FOLDER/Packages" ] &&
+          /usr/bin/grep -qx '# Installs BoomBoom on your iPhone from your Mac.*' "$HOME_FOLDER/install.sh" 2>/dev/null; }; }; }; then
+    stop "$HOME_FOLDER is already there and was not made by this installer, so nothing in it was touched: move or rename it."
+  fi
   step "Getting BoomBoom..."
   work="$(mktemp -d)" || stop "Could not make a temporary folder." "Check that your Mac's disk is not full."
-  if ! curl -fsSL "https://github.com/$REPOSITORY/archive/refs/heads/$BRANCH.zip" -o "$work/boomboom.zip"; then
+  if [ -f "$RELEASES" ]; then
+    cp "$RELEASES" "$work/releases.json"
+  else
+    curl -fsSL --max-time 60 --max-filesize 65536 "$RELEASES" -o "$work/releases.json"
+  fi || {
     rm -rf "$work"
-    stop "Could not download BoomBoom." "Check your internet connection."
+    stop "Could not find out which BoomBoom is the newest." "Check your internet connection, or try again in a few minutes."
+  }
+  if ! address="$(/usr/bin/plutil -extract ios.url raw -expect string -o - "$work/releases.json" 2>/dev/null)"; then
+    rm -rf "$work"
+    stop "There is no BoomBoom for the iPhone to download right now." "Try again later. Nothing on your Mac or iPhone was changed."
+  fi
+  # Only this project's own archives: a changed list of releases must not be able to bring in anything else.
+  archive='^https://github[.]com/tohin003/BoomBoom/archive/refs/tags/apple-v[0-9]+([.][0-9]+)*[.]zip$'
+  if [[ ! "$address" =~ $archive ]]; then
+    rm -rf "$work"
+    stop "The address of the newest BoomBoom does not look right, so nothing was downloaded." \
+      "Try again later. If it stays like this, tell whoever gave you BoomBoom."
+  fi
+  if ! curl -fsSL "$address" -o "$work/boomboom.zip"; then
+    rm -rf "$work"
+    stop "Could not download BoomBoom." "Check your internet connection, or try again in a few minutes."
   fi
   if ! /usr/bin/unzip -q "$work/boomboom.zip" -d "$work"; then
     rm -rf "$work"
     stop "The download did not unpack." "Try again in a minute."
   fi
   unpacked="$(/usr/bin/find "$work" -mindepth 1 -maxdepth 1 -type d | /usr/bin/head -n 1)"
-  mkdir -p "$HOME_FOLDER"
+  if [ ! -f "$unpacked/scripts/renew.sh" ] || [ ! -f "$unpacked/install.sh" ] || [ ! -d "$unpacked/Packages" ]; then
+    rm -rf "$work"
+    stop "The download is not complete." "Try again in a minute."
+  fi
+  # The mark goes in first: a copy that is cut off is finished by the next run.
+  mkdir -p "$HOME_FOLDER" && touch "$HOME_FOLDER/$MARK"
   # Everything is replaced by the new version except this Mac's own signing settings and build folders.
-  /usr/bin/rsync -a --delete --exclude 'Config/Local.xcconfig' --exclude 'build/' --exclude '.build/' \
+  /usr/bin/rsync -a --delete --exclude 'Config/Local.xcconfig' --exclude 'build/' --exclude '.build/' --exclude "$MARK" \
     "$unpacked/" "$HOME_FOLDER/" || { rm -rf "$work"; stop "Could not copy BoomBoom into $HOME_FOLDER."; }
   rm -rf "$work"
   args=()

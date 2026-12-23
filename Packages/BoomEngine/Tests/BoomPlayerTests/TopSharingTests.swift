@@ -385,7 +385,7 @@ import Testing
     @Test func a08_filesOfBothVersionsAreRead() async throws {
         let (phone, _) = await pair()
         phone.store.keepOut(vid("z"))
-        let new = try JSONDecoder().decode(OldSaved.self, from: Data(contentsOf: phone.file))
+        let new = try JSONDecoder().decode(ListeningBook.self, from: Data(contentsOf: phone.file)).part
         #expect(new.listens == phone.store.listens && new.keptOut == [vid("z")])
 
         let old = OldSaved(listens: new.listens, keptOut: [vid("y")])
@@ -398,7 +398,9 @@ import Testing
     @Test func a08_aDamagedSharedPartNeverCostsTheCounts() async throws {
         let (phone, _) = await pair()
         var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: phone.file)) as? [String: Any])
-        json["shared"] = ["device": 5]
+        var part = try #require(json["part"] as? [String: Any])
+        part["shared"] = ["device": 5]
+        json["part"] = part
         try JSONSerialization.data(withJSONObject: json).write(to: phone.file)
         let before = phone.store.listens
         phone.restart()
@@ -455,69 +457,11 @@ import Testing
             #expect(service.playlists("google-2").isEmpty, "request \(number)")
             #expect(!service.writes.contains { $0.hasPrefix("google-2") })
             guard phone.backend.active == "p1" else { continue }
-            #expect(phone.sharing.status == .otherAccount)
             // Back in the first account, it goes on.
             phone.backend.switchProfile(to: "default")
             await phone.look()
             #expect(phone.list == ["a 5", "m 3"])
         }
-    }
-
-    @Test func a10_twoSignedInAccountsNeverGetEachOthersLists() async {
-        let (phone, _) = await pair()
-        let other = device("google-2")
-        other.play("o", 9)
-        await other.look()
-        phone.backend.signIn("google-2", profile: "p1")
-        service.writes = []
-        let before = phone.state
-        await phone.look(3)
-        #expect(phone.state == before && service.writes.isEmpty && phone.sharing.status == .otherAccount)
-
-        // The first account is signed out: the list moves, but not before the other account was read.
-        await phone.backend.removeProfile("default")
-        service.requests = 0
-        service.failing = (0, .network("down"))
-        await phone.look()
-        #expect(phone.state == before && service.writes.isEmpty)
-        service.failing = nil
-        await phone.look()
-        #expect(phone.list == ["o 9", "a 5", "b 3"])
-        #expect(!tracks("google-2").contains("c"))
-    }
-
-    @Test func a10_anotherAccountInTheSameProfile() async {
-        let (phone, _) = await pair()
-        await phone.backend.signOut()
-        await phone.look()
-        #expect(phone.list == ["b 7", "a 5", "c 2"])
-        phone.backend.signIn("google-3", profile: "default")
-        await phone.look()
-        #expect(phone.list == ["a 5", "b 3"])
-        #expect(tracks("google-3").sorted() == ["a", "b"])
-    }
-
-    @Test func a10_anotherAccountInTheSameProfileDuringALook() async {
-        let (phone, mac) = (device(), device())
-        phone.play("a", 5)
-        mac.play("m", 4)
-        for _ in 0..<2 {
-            await phone.look()
-            await mac.look()
-        }
-        let backend = phone.backend, sharing = phone.sharing, number = service.requests
-        service.onRequest = { asked in
-            guard asked == number else { return }
-            await backend.signOut()
-            // What the app does at every change of account; the look that hangs is still running.
-            await sharing.look()
-            await backend.signIn("google-2", profile: "default")
-        }
-        await phone.look()
-        service.onRequest = nil
-        await phone.look(3)
-        #expect(phone.list == ["a 5"])
-        #expect(!tracks("google-2").contains("m"))
     }
 
     @Test func a10_aCopiedLibraryBecomesADeviceOfItsOwn() async {
@@ -751,22 +695,22 @@ import Testing
 
 /// The text of a record, reading it back, and the merge.
 @Suite struct SharedTopTextTests {
-    private let record = TopRecord(
+    private static let record = TopRecord(
         device: "k3J9xQ2a", version: 1_766_430_000,
         songs: [.init(id: "aaaaaaaaaa1", plays: 12), .init(id: "-_aaaaaaaa2", plays: 12), .init(id: "aaaaaaaaaa3", plays: 7)],
         out: ["aaaaaaaaaa4"])
 
     @Test func aRecordIsReadBackAsItWasWritten() {
-        #expect(record.text.hasPrefix("device k3J9xQ2a 1766430000 0=aaaaaaaaaa4 12=aaaaaaaaaa1-_aaaaaaaa2 7=aaaaaaaaaa3 sum "))
-        let text = SharedTopText.write([record])
-        #expect(SharedTopText.isOurs(text) && SharedTopText.read(text) == [record])
-        #expect(SharedTopText.read(text.replacingOccurrences(of: " ", with: "\n\t ")) == [record])
+        #expect(Self.record.text.hasPrefix("device k3J9xQ2a 1766430000 0=aaaaaaaaaa4 12=aaaaaaaaaa1-_aaaaaaaa2 7=aaaaaaaaaa3 sum "))
+        let text = SharedTopText.write([Self.record])
+        #expect(SharedTopText.isOurs(text) && SharedTopText.read(text) == [Self.record])
+        #expect(SharedTopText.read(text.replacingOccurrences(of: " ", with: "\n\t ")) == [Self.record])
         #expect(!SharedTopText.isOurs("My songs") && !SharedTopText.isOurs(nil) && SharedTopText.read("").isEmpty)
-        #expect(!record.text.contains { "@#:/.<>".contains($0) })
+        #expect(!Self.record.text.contains { "@#:/.<>".contains($0) })
     }
 
     @Test func noChangedCharacterPasses() {
-        let text = record.text
+        let text = Self.record.text
         for index in text.indices where text[index] != " " {
             for new in ["x", "9", "=", " "] where new != String(text[index]) {
                 var changed = text

@@ -5,10 +5,13 @@ public struct SoundOutput: Hashable, Sendable {
     /// The system's name for it, the same every time it is connected. For the app's own preferences only: never for a log.
     public let id: String
     public let name: String
+    /// The loudspeakers built into this device: not its headphone jack, and nothing plugged in or wireless.
+    public let isOwnSpeakers: Bool
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, isOwnSpeakers: Bool = false) {
         self.id = id
         self.name = name
+        self.isOwnSpeakers = isOwnSpeakers
     }
 }
 

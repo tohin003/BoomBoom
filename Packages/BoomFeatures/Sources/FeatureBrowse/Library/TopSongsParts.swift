@@ -27,7 +27,7 @@ struct DownloadedCollectionCover: View {
     let width: CGFloat
 
     var body: some View {
-        if collection.id == ListeningStore.topCollectionID {
+        if ListeningStore.isTop(collection.id) {
             TopCover(size: width)
         } else {
             ArtworkView(collection.artwork, width: width)

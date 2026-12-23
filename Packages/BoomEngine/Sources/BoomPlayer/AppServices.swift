@@ -84,6 +84,9 @@ public final class SessionStore {
     /// How many accounts the app keeps at most.
     public private(set) var accountLimit = 1
 
+    /// Told of every change to `accounts`, at once: `ListeningStore` keeps a list for each of them.
+    @ObservationIgnored var onAccountsChange: (@MainActor ([SessionAccount]) -> Void)?
+
     @ObservationIgnored private let api: any MusicAPI
     @ObservationIgnored private let backend: (any SessionBackend)?
     @ObservationIgnored private let defaults: UserDefaults
@@ -220,6 +223,7 @@ public final class SessionStore {
         }
         accountLimit = backend.profileLimit
         canAddAccount = isSignedIn && signedIn.count < backend.profileLimit
+        onAccountsChange?(accounts)
     }
 
     private func remember(_ account: Account, for profile: String) {
@@ -326,6 +330,7 @@ public final class AppServices {
         self.downloads = downloads
         let listening = listening ?? ListeningStore(downloads: downloads, defaults: previewDefaults)
         self.listening = listening
+        listening.follow(session)
         self.playlists = playlists ?? PlaylistIndex(api: api)
         // The play can be heard inside one of the audio engine's own callbacks, and counting it can start downloads
         // on that same engine: count it on the next turn instead.

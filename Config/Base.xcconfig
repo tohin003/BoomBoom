@@ -3,4 +3,6 @@
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
 BOOM_BUNDLE_ID = io.github.boomboom.app
+// The defaults the owner chose for themselves (ListeningStore). YES only in the owner's own Local.xcconfig.
+BOOM_OWNER_DEFAULTS = NO
 #include? "Local.xcconfig"

@@ -127,7 +127,9 @@ struct TopSongsScreen: View {
     }
 
     private var footer: some View {
-        Text(TopSongsText.footer(services.topSharing?.status))
+        Text(TopSongsText.footer(
+            keeps: listening.keepsTopDownloaded, leavesOutBengali: listening.leavesOutBengali,
+            sharing: services.topSharing?.status))
             .font(BoomFont.caption)
             .foregroundStyle(BoomColor.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -143,8 +145,10 @@ struct TopSongsScreen: View {
                 get: { listening.keepsTopDownloaded }, set: { listening.keepsTopDownloaded = $0 }))
                 .accessibilityIdentifier("top100.keep")
             if services.topSharing != nil {
-                Toggle("Same list on all my devices", isOn: Binding(
-                    get: { listening.sharesTop }, set: { listening.sharesTop = $0 }))
+                Toggle(isOn: Binding(get: { listening.sharesTop }, set: { listening.sharesTop = $0 })) {
+                    Text("Same list on all my devices")
+                    Text("Makes a private playlist in your own YouTube Music account")
+                }
                     .accessibilityIdentifier("top100.share")
             }
             // The same setting as in Settings: it applies to every download.

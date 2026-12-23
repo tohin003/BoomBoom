@@ -125,6 +125,7 @@ struct SettingsScreen: View {
     private var aboutSection: some View {
         Section {
             valueRow("Version", "\(BuildInfo.version) (\(BuildInfo.build))")
+            UpdateRows()
             if let expiry {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {

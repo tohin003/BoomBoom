@@ -35,7 +35,7 @@ final class AudioCache: @unchecked Sendable {
 
     init(folder: URL? = nil) {
         let base = folder ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: "BoomTracks", directoryHint: .isDirectory)
+            .appending(path: dataFolderName("BoomTracks"), directoryHint: .isDirectory)
         self.folder = base
         try? files.createDirectory(at: base, withIntermediateDirectories: true)
     }

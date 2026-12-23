@@ -10,10 +10,8 @@ import SwiftUI
 @main
 enum Launch {
     @MainActor static func main() {
-        let id = Bundle.main.bundleIdentifier ?? ""
-        // "app" is the identifier of a copy built without one's own Config/Local.xcconfig.
-        let isTestCopy = id.hasPrefix("io.github.boomboom.") && id != "io.github.boomboom.app.mac"
-        if isTestCopy, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil { return }
+        if BuildInfo.isTestCopy(Bundle.main.bundleIdentifier ?? ""),
+           ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil { return }
         BoomBoomMacApp.main()
     }
 }
@@ -38,6 +36,7 @@ struct BoomBoomMacApp: App {
             BrowseCommands()
             CommandGroup(replacing: .appInfo) {
                 Button("About BoomBoom") { showAboutPanel() }
+                CheckForUpdatesItem(updates: delegate.model.updates)
             }
             // The app has no help book: a Help item would only say that help is not available.
             CommandGroup(replacing: .help) {}
@@ -65,6 +64,20 @@ struct BoomBoomMacApp: App {
                 .environment(services)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// Looks for a newer version and shows the answer where the version is: the About tab of Settings.
+private struct CheckForUpdatesItem: View {
+    let updates: UpdateStore
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button("Check for Updates…") {
+            BrowseSettings.chooseAbout()
+            openSettings()
+            Task { await updates.look(byHand: true) }
+        }
     }
 }
 

@@ -90,6 +90,44 @@ struct SoundFullGroup: View {
     }
 }
 
+/// Left and right kept apart on the device's own loudspeakers. It stays in sight while other outputs play, and says it rests.
+struct SoundSeparationGroup: View {
+    let isOn: Bool
+    let isOnOwnSpeakers: Bool
+    let equalizer: EqualizerStore
+
+    private var words: String {
+        guard isOnOwnSpeakers else { return "Rests while headphones or other speakers play." }
+        #if os(macOS)
+        return "Keeps left and right apart on this Mac's own speakers."
+        #else
+        return UIDevice.current.userInterfaceIdiom == .phone
+            ? "Keeps left and right apart on this phone's own speakers. Hold it sideways."
+            : "Keeps left and right apart on this iPad's own speakers. Hold it sideways."
+        #endif
+    }
+
+    var body: some View {
+        #if os(macOS)
+        GroupBox {
+            VStack(alignment: .leading, spacing: 4) {
+                separationSwitch
+                Text(words).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(6)
+        }
+        #else
+        Section { separationSwitch } footer: { Text(words) }
+        #endif
+    }
+
+    private var separationSwitch: some View {
+        SoundSwitch(title: DeviceText.title("Speaker separation"), detail: words, identifier: "sound.separation", isOn: isOn) {
+            equalizer.setSpeakerSeparationEnabled($0)
+        }
+    }
+}
+
 struct SoundAmplifierGroup: View {
     let boost: Float
     let preamp: Float

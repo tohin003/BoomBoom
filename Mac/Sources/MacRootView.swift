@@ -27,6 +27,7 @@ struct MacRootView: View {
             } sidePanel: {
                 MacPlayerPanel(panel: $links.panel)
             }
+            UpdateHolder(links: links, updates: app.model.updates)
             NowPlayingHolder(links: links)
         }
         // While the window cannot be seen, nothing in it follows the clock or animates.
@@ -70,6 +71,19 @@ private struct NowPlayingHolder: View {
 
     var body: some View {
         MacNowPlaying(isPresented: $links.isNowPlayingOpen, onCovered: links.nowPlayingArrived)
+    }
+}
+
+/// The question about a newer version waits until Now Playing is gone.
+private struct UpdateHolder: View {
+    let links: MacLinks
+    let updates: UpdateStore
+
+    var body: some View {
+        ZStack {
+            if links.nowPlaying == .none { UpdateCard(updates: updates) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 }
 
@@ -135,6 +149,7 @@ private struct SheetPresenter: ViewModifier {
         let services = app.windowServices
         content
             .environment(services)
+            .environment(model.updates)
             .environment(\.boomNavigator, navigator)
             .sheet(item: $sheet) { sheet in
                 switch sheet {

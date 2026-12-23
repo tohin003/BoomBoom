@@ -43,7 +43,12 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep, reason: "Fetches and plays music")
         renewer?.start()
+        if Diagnostics.looksForUpdates { model.updates.start() }
         diagnostics = MacDiagnostics(app: self)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model.updates.quit()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

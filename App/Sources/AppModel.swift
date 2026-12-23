@@ -1,5 +1,6 @@
 import BoomModels
 import BoomPlayer
+import FeatureBrowse
 import InnerTube
 import SwiftUI
 #if os(iOS)
@@ -13,6 +14,7 @@ import UIKit
 final class AppModel {
     let browser: HiddenBrowser
     let runtime: BoomRuntime
+    let updates = UpdateStore(source: Diagnostics.updateSource ?? .released)
     var services: AppServices { runtime.services }
 
     @ObservationIgnored private var didStart = false
@@ -28,7 +30,7 @@ final class AppModel {
         #else
         // The Mac app is not sandboxed: Application Support is shared by every app, so it keeps a folder of its own.
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "BoomBoom", directoryHint: .isDirectory)
+            .appending(path: dataFolderName("BoomBoom"), directoryHint: .isDirectory)
         #endif
         runtime = BoomRuntime(
             api: api, browser: browser, listeningURL: support.appending(path: "Listening.json"),
@@ -59,18 +61,13 @@ final class AppModel {
         #endif
     }
 
-    /// On the first day the top list starts from the account's history: each time the listener is signed in and
-    /// nothing has been counted yet, it is fetched once in the background. A failure waits for the next sign-in or launch.
+    /// On an account's first day its top list starts from its history, fetched in the background when the sharing has found
+    /// no list for it. A failure waits for the next change of either.
     private func seedListening() {
-        let services = services
+        guard let sharing = services.topSharing else { return }
+        let listening = services.listening
         Task {
-            for await signedIn in Observations({ services.session.isSignedIn }) where signedIn {
-                guard services.listening.listens.isEmpty, let history = try? await services.api.history() else { continue }
-                services.listening.seed(history.shelves.flatMap(\.items).compactMap { item in
-                    if case .song(let song) = item { song } else { nil }
-                })
-                await services.topSharing?.look()
-            }
+            for await _ in Observations({ (listening.collectionID, sharing.status) }) { await sharing.startFromHistory() }
         }
     }
 

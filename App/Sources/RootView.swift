@@ -24,6 +24,7 @@ struct RootView: View {
             MiniPlayerBar(onExpand: { router.show(.player) })
                 .matchedTransitionSource(id: ShellRouter.Cover.player, in: playerZoom)
         }
+        .overlay(alignment: .top) { UpdateCard(updates: model.updates) }
         .presentsSheets($sheet, model: model, router: router)
         .fullScreenCover(isPresented: router.isShowing(.player), onDismiss: { playerPanel = nil }) {
             CoverSheets(model: model, router: router) { PlayerScreen(panel: $playerPanel) }
@@ -36,6 +37,7 @@ struct RootView: View {
         .background(WindowReader { window in
             if PhoneDiagnostics.madeUpServices == nil { model.start(in: window) }
         })
+        .task { if Diagnostics.looksForUpdates { model.updates.start() } }
         .task {
             await PhoneDiagnostics.run(
                 services: model.shownServices, router: router, panel: $playerPanel, openEqualizer: { sheet = .equalizer })
@@ -102,6 +104,7 @@ private struct SheetPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(model.shownServices)
+            .environment(model.updates)
             .environment(\.boomNavigator, navigator)
             .sheet(item: $sheet) { sheet in
                 switch sheet {

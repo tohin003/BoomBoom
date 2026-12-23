@@ -88,7 +88,7 @@ private func makeStoreKeepingDefaults() -> (PlayerStore, UserDefaults) {
 
 /// Waits until `condition` holds, for at most half a minute: the tests must not depend on how busy the machine is.
 @MainActor
-private func eventually(_ condition: () -> Bool) async -> Bool {
+func eventually(_ condition: () -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(30)
     while Date() < deadline {
         if condition() { return true }
@@ -1111,7 +1111,9 @@ private final class ManualEngine: PlaybackEngine {
         try keep("sine-aac.frag.mp4", FragmentedMP4Demuxer(), as: aac)
         let defaults = MemoryDefaults()
         let browser = HiddenBrowser(defaults: defaults, sweepsForgottenStores: false)
-        let broker = StreamBroker(browser: browser, cache: AudioCache(folder: folder), defaults: defaults)
+        let broker = StreamBroker(
+            browser: browser, cache: AudioCache(folder: folder),
+            downloads: DownloadLibrary(folder: folder.appending(path: "downloads")), defaults: defaults)
         let engine = LiveEngine(broker: broker, system: SystemAudio(), rendersOffline: true)
         let player = PlayerStore(api: StubAPI(), engine: engine, defaults: defaults)
         player.isAutoplayEnabled = false

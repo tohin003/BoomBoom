@@ -17,8 +17,9 @@ struct DownloadedCollectionScreen: View {
     private var collection: DownloadCollection? { store.collections.first { $0.id == id } }
 
     var body: some View {
-        // The top list is not a real playlist: it has its own screen, and nothing here may ask a server for it.
-        if id == ListeningStore.topCollectionID {
+        // The top list is not a real playlist: it has its own screen, and nothing here may ask a server for it. The one of
+        // another account is shown here, from what is on the device.
+        if id == services.listening.collectionID {
             TopSongsScreen()
         } else {
             page
@@ -164,7 +165,8 @@ struct DownloadedCollectionScreen: View {
         case .playlist:
             QueueSource(
                 kind: .playlist, label: "Playlist", title: collection.title,
-                endpoint: BrowseEndpoint(browseId: collection.id, pageType: .playlist))
+                endpoint: ListeningStore.isTop(collection.id)
+                    ? nil : BrowseEndpoint(browseId: collection.id, pageType: .playlist))
         }
     }
 }

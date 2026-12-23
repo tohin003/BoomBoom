@@ -30,6 +30,11 @@ final class MadeUpService: @unchecked Sendable {
     /// What the service makes of a description that is written to it.
     var keepsText: (String) -> String = { $0 }
     var listsNewPlaylists = true
+    /// Accounts whose name cannot be fetched now, and accounts without a handle.
+    var unknownAccounts: Set<String> = []
+    var accountsWithoutHandle: Set<String> = []
+    /// Every account's history of plays before the app.
+    var history: [Song] = []
     /// Playlists that are listed but cannot be opened.
     var refusedPlaylists: Set<String> = []
     /// Every write that reached the service, "account create id" and so on.
@@ -210,9 +215,16 @@ final class DeviceAPI: MusicAPI, @unchecked Sendable {
     func watchQueueContinuation(_ token: String) async throws -> SongsContinuation { .init(songs: [], continuation: nil) }
     func lyrics(browseId: String) async throws -> Lyrics { Lyrics(lines: []) }
     func related(browseId: String) async throws -> [Shelf] { [] }
-    func account() async throws -> Account? { nil }
+    /// Not counted among the requests: the session asks for it on its own.
+    func account() async throws -> Account? {
+        guard let account = await backend.activeAccount else { return nil }
+        guard !service.unknownAccounts.contains(account) else { throw MusicAPIError.network("down") }
+        return Account(name: account, handle: service.accountsWithoutHandle.contains(account) ? nil : "@" + account)
+    }
     func likedSongs() async throws -> PlaylistPage { PlaylistPage(playlist: PlaylistItem(id: "LM", title: "Liked")) }
-    func history() async throws -> BrowsePage { BrowsePage() }
+    func history() async throws -> BrowsePage {
+        BrowsePage(shelves: [Shelf(id: "h", title: "Today", layout: .list, items: service.history.map(MusicItem.song))])
+    }
     func rate(videoId: String, _ status: LikeStatus) async throws {}
     func ratePlaylist(id: String, _ status: LikeStatus) async throws {}
     func subscribe(channelId: String, _ subscribed: Bool) async throws {}
@@ -300,7 +312,8 @@ final class Device {
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? FileManager.default.copyItem(at: other.file, to: file)
         }
-        store = ListeningStore(downloads: downloads, fileURL: file, defaults: defaults)
+        store = ListeningStore(downloads: downloads, fileURL: file, defaults: defaults, ownerDefaults: true)
+        store.follow(session)
         sharing = TopSharing(api: api, session: session, listening: store, now: { clock.now })
     }
 
@@ -308,7 +321,8 @@ final class Device {
 
     /// The app is closed and opened again.
     func restart() {
-        store = ListeningStore(downloads: downloads, fileURL: file, defaults: defaults)
+        store = ListeningStore(downloads: downloads, fileURL: file, defaults: defaults, ownerDefaults: true)
+        store.follow(session)
         let clock = clock
         sharing = TopSharing(api: DeviceAPI(service: service, backend: backend), session: session, listening: store, now: { clock.now })
     }
@@ -333,9 +347,20 @@ final class Device {
         }
     }
 
+    /// Signs in, and waits until the account's handle is known.
+    func signIn(_ account: String, profile: String = "default") async {
+        backend.signIn(account, profile: profile)
+        await session.refreshAccount()
+    }
+
+    func use(_ profile: String) async {
+        backend.switchProfile(to: profile)
+        await session.refreshAccount()
+    }
+
     /// "b 7" and so on, in the list's order.
     var list: [String] { store.top.map { "\($0.id.trimmingCharacters(in: ["-"])) \($0.plays)" } }
-    var kept: [String] { downloads.songs(of: ListeningStore.topCollectionID).map { $0.id.trimmingCharacters(in: ["-"]) } }
+    var kept: [String] { downloads.songs(of: store.collectionID).map { $0.id.trimmingCharacters(in: ["-"]) } }
     var state: State { State(list: list, kept: kept, items: Set(downloads.items.map(\.id)), listens: store.listens, keptOut: store.keptOut) }
 
     struct State: Equatable {

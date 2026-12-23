@@ -29,6 +29,11 @@ public struct BrowseSettings: View {
         self.notchRows = AnyView(notchRows())
     }
 
+    /// The tab the window shows next, or at once while it is open: the one with the version and its updates.
+    public static func chooseAbout() {
+        UserDefaults.standard.set(SettingsTab.about.rawValue, forKey: "settings.tab")
+    }
+
     public var body: some View {
         TabView(selection: $tab) {
             Tab("Accounts", systemImage: "person.crop.circle", value: SettingsTab.accounts) {
@@ -145,6 +150,7 @@ private struct AboutRows: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
         }
+        Section { UpdateRows() }
         Section {
             ShareLogRow(hasLog: hasLog)
         } footer: {
