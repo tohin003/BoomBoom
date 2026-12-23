@@ -31,7 +31,15 @@ public static partial class Program
             AllowSetForegroundWindow(first.ProcessId);
             var activation = AppInstance.GetCurrent().GetActivatedEventArgs();
             // Off this thread: waiting for the answer on a single-threaded apartment would block the call itself.
-            Task.Run(() => first.RedirectActivationToAsync(activation).AsTask()).Wait(TimeSpan.FromSeconds(10));
+            try
+            {
+                Task.Run(() => first.RedirectActivationToAsync(activation).AsTask()).Wait(TimeSpan.FromSeconds(10));
+            }
+            catch (AggregateException error)
+            {
+                // The other one was just closing.
+                Trace.Fault("handing over to the open app", error);
+            }
             return;
         }
         first.Activated += (_, _) => app?.BringToFront();

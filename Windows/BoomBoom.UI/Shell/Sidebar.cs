@@ -274,6 +274,7 @@ public sealed class Sidebar
         {
             // Two dialogs at once are refused, and so may signing out be.
             Trace.Fault("signing out", error);
+            context.Navigator.Notify("Couldn't sign out.");
         }
     }
 }

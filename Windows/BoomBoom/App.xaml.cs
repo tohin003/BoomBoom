@@ -181,6 +181,8 @@ public partial class App : Application, ISystemShell
         if (machinery is not { } running) return;
         machinery = null;
         parts?.Dispose();
+        // First what must not be lost, should the sound's driver hang below.
+        running.Storage.Flush();
         signIn?.Close();
         running.PlayTrace?.Stop();
         running.Runtime.Dispose();

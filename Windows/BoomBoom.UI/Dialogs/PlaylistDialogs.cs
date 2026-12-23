@@ -36,7 +36,7 @@ internal static class PlaylistDialogs
             try
             {
                 var privacy = form.Privacy.SelectedIndex switch { 1 => PlaylistPrivacy.Unlisted, 2 => PlaylistPrivacy.Public, _ => PlaylistPrivacy.Private };
-                made = await PlaylistEditing.Of(context.Services).CreateAsync(form.Name.Text.Trim(), form.Description.Text.Trim(), privacy,
+                made = await PlaylistEditing.Of(context.Services).CreateAsync(form.Name.Text.Trim(), form.Words, privacy,
                     [.. songs.Select(it => it.VideoId)]);
             }
             catch (Exception error)
@@ -64,7 +64,7 @@ internal static class PlaylistDialogs
         form.Name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = form.Name.Text.Trim().Length > 0;
         if (await ShowAsync(dialog) != ContentDialogResult.Primary) return;
         var name = form.Name.Text.Trim();
-        var words = form.Description.Text.Trim();
+        var words = form.Words;
         PlaylistPrivacy? privacy = form.Privacy.SelectedIndex switch
         {
             1 => PlaylistPrivacy.Private, 2 => PlaylistPrivacy.Unlisted, 3 => PlaylistPrivacy.Public, _ => null,
@@ -204,6 +204,8 @@ internal static class PlaylistDialogs
 
         public new TextBox Name { get; }
         public TextBox Description { get; }
+        /// A TextBox gives every line's end as \r; the service has \n.
+        public string Words => Description.Text.ReplaceLineEndings("\n").Trim();
         public ComboBox Privacy { get; }
 
         public void Say(string message)

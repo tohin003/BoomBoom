@@ -45,6 +45,9 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
     /// <summary>How long a search or a page waits for the browser before it goes without the sign-in.</summary>
     private static readonly TimeSpan LongestStart = TimeSpan.FromSeconds(15);
 
+    /// <summary>How long a page waits for the look at the consent cookie before it loads without it.</summary>
+    private static readonly TimeSpan LongestConsent = TimeSpan.FromSeconds(3);
+
     /// <summary>A tab whose process dies twice within this time is made again only after a pause.</summary>
     private const long SoonMilliseconds = 30_000;
 
@@ -57,6 +60,9 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
 
         /// <summary>The page load whose end is awaited; the end of any other one is of a page being left.</summary>
         public ulong? Navigation { get; set; }
+
+        /// <summary>How many pages were asked for: each first looks at the consent cookie, and only the last one then loads.</summary>
+        public int Asked { get; set; }
 
         /// <summary>The WebView once it is there, null when it could not be made or was taken down before.</summary>
         public TaskCompletionSource<CoreWebView2?> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -232,11 +238,43 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
         if (life.Stage is Stage.Open open)
         {
             life.Navigation = null;
-            Try(() => open.Web.Navigate(url));
+            _ = NavigateAsync(life, open.Web, url);
         }
         else
         {
             life.Stage = new Stage.Making(url);
+        }
+    }
+
+    private async Task NavigateAsync(Life asked, CoreWebView2 web, string url)
+    {
+        var mine = ++asked.Asked;
+        await GiveConsentCookieAsync(web);
+        if (asked == life && asked.Stage is Stage.Open && mine == asked.Asked) Try(() => web.Navigate(url));
+    }
+
+    /// <summary>
+    /// Without a consent cookie the site sends listeners in the EU to consent.youtube.com, where no song plays. A profile that
+    /// has none gets "reject all"; the listener's own answer stays. Never throws: the page loads in any case.
+    /// </summary>
+    private static async Task GiveConsentCookieAsync(CoreWebView2 web)
+    {
+        try
+        {
+            var cookies = await CookiesAsync(web).WaitAsync(LongestConsent);
+            if (cookies is not null && ConsentCookie.IsMissing(cookies))
+            {
+                var cookie = web.CookieManager.CreateCookie(ConsentCookie.Name, ConsentCookie.RejectAll, ".youtube.com", "/");
+                cookie.IsSecure = true;
+                cookie.Expires = DateTimeOffset.UtcNow.AddYears(1).ToUnixTimeSeconds();
+                web.CookieManager.AddOrUpdateCookie(cookie);
+                cookies = await CookiesAsync(web).WaitAsync(LongestConsent);
+            }
+            Trace.Write(cookies is not null && !ConsentCookie.IsMissing(cookies) ? "tab: consent cookie there" : "tab: no consent cookie");
+        }
+        catch (Exception error)
+        {
+            Trace.Fault("the consent cookie", error);
         }
     }
 
@@ -526,7 +564,7 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
             return;
         }
         // The account stays in the list when its cookies could not be deleted: it is signed in still.
-        if (!await EraseAsync(id, delete: false)) return;
+        if (!await EraseAsync(id, delete: false)) throw new InvalidOperationException("The profile's data could not be deleted.");
         if (id == ActiveProfileId)
         {
             page = page.SignedOut();
@@ -661,6 +699,7 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
             controller = await Browser.OpenAsync(window, BrowserNameOf(made.Profile));
             var web = controller.CoreWebView2;
             await PrepareAsync(made, web);
+            await GiveConsentCookieAsync(web);
             if (made == life && made.Stage is Stage.Making { Address: var address })
             {
                 made.Stage = new Stage.Open(window, controller, web);

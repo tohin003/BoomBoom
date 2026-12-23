@@ -193,5 +193,7 @@ public sealed class UpdateStore : IDisposable
 
     private static bool IsOurs(string text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps && url.IsDefaultPort
-        && url.UserInfo.Length == 0 && url.Host is "github.com" or "getboomboom.vercel.app";
+        && url.UserInfo.Length == 0
+        // Everybody has pages on GitHub.
+        && (url.Host == "getboomboom.vercel.app" || (url.Host == "github.com" && url.AbsolutePath.StartsWith("/tohin003/BoomBoom/", StringComparison.Ordinal)));
 }

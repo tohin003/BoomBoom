@@ -126,6 +126,7 @@ public sealed class UpdateStoreTests
         Answer(2, url: "https://example.com/a.exe"),
         Answer(2, url: "https://github.com.example.com/a.exe"),
         Answer(2, url: "https://github.com@example.com/a.exe"),
+        Answer(2, url: "https://github.com/somebody/BoomBoom/releases/download/windows-v1.1/BoomBoom-Setup.exe"),
         Answer(2, page: "file:///C:/a.exe"),
         Answer(2) + new string(' ', 64 * 1024),
     };

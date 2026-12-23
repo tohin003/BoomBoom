@@ -378,6 +378,8 @@ jobs:
           $answers = @(Select-String -Path $trace -SimpleMatch "player's answer:" | ForEach-Object { $_.Line })
           if ($answers.Count) { Add-Content $env:GITHUB_STEP_SUMMARY "The service: $($answers[0])" }
           Add-Content $env:GITHUB_STEP_SUMMARY "The song played up to $reached s"
+          # Without it the site sends listeners in the EU to its consent page, where no song plays.
+          if (-not (Select-String -Path $trace -SimpleMatch 'tab: consent cookie there' -Quiet)) { Write-Output '::error::The tab has no consent cookie'; exit 1 }
           if ($reached -lt 20) { Write-Output "::error::The song played only up to $reached s"; exit 1 }
       - name: Where did it crash?
         if: ${{ failure() }}

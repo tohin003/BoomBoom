@@ -26,6 +26,10 @@ internal sealed class SignInWindow : Window
     private readonly WebView2 view = new WebView2().Id("SignIn.Page");
     private readonly ProgressBar progress = new ProgressBar { IsIndeterminate = true, VerticalAlignment = VerticalAlignment.Top }.Id("SignIn.Progress");
     private readonly Grid root = new Grid().Id("SignIn.Root");
+
+    /// <summary>Held for as long as the window lives: the browser's events go through this very object, and one that nobody
+    /// holds is collected and then called.</summary>
+    private CoreWebView2? held;
     private bool didSignIn;
 
     /// <param name="profile">The profile to sign in, from <see cref="SessionStore.BeginAddingAccount"/>.</param>
@@ -56,7 +60,7 @@ internal sealed class SignInWindow : Window
         try
         {
             await view.EnsureCoreWebView2Async(await tab.Browser.EnvironmentAsync(), await tab.Browser.OptionsAsync(HiddenTab.BrowserNameOf(profile)));
-            var web = view.CoreWebView2;
+            var web = held = view.CoreWebView2;
             web.Settings.AreDevToolsEnabled = false;
             web.Settings.AreHostObjectsAllowed = false;
             web.Settings.IsWebMessageEnabled = false;
