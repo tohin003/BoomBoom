@@ -16,7 +16,7 @@ use jni::{Env, EnvUnowned};
 
 use crate::demux::{AudioDemuxer, Codec, DemuxError, DemuxEventRef};
 use crate::engine::engine;
-use crate::ffi::{self, SoundParams, BOOM_DSP_BANDS};
+use crate::ffi::{self, Point, Sound, SoundParams, BOOM_DSP_BANDS, BOOM_DSP_POINTS, BOOM_POINT_KINDS};
 use crate::pipeline::{FailReason, PipelineEvent};
 use crate::track::TrackBuffer;
 
@@ -77,22 +77,39 @@ fn read_doubles(env: &Env<'_>, array: &JDoubleArray<'_>) -> JniResult<Vec<f64>> 
     Ok(values)
 }
 
-/// `SoundParams` from the flat form Kotlin sends (see `API.md`): enabled, ten bands, preamp, headroom, bass, treble,
-/// boost, limiter, balance, width, deep bass, air, crossfeed, spatial.
-pub const SOUND_PARAMS_LENGTH: usize = 1 + BOOM_DSP_BANDS + 12;
+/// `Sound` from the flat form Kotlin sends (see `API.md`): enabled, ten bands, preamp, headroom, bass, treble, boost,
+/// limiter, balance, width, deep bass, air, crossfeed, spatial, parametric, full.
+pub const SOUND_LENGTH: usize = 1 + BOOM_DSP_BANDS + 14;
+/// And of each point: id, kind, enabled, then the bits of the doubles frequency, gain and Q.
+pub const POINT_LENGTH: usize = 6;
 
-fn read_sound_params(env: &Env<'_>, array: &JFloatArray<'_>) -> JniResult<SoundParams> {
-    let mut values = [0.0f32; SOUND_PARAMS_LENGTH];
-    if array.len(env)? != SOUND_PARAMS_LENGTH {
+fn read_sound(env: &Env<'_>, array: &JFloatArray<'_>, points: &JLongArray<'_>) -> JniResult<Sound> {
+    let mut values = [0.0f32; SOUND_LENGTH];
+    let mut flat = [0i64; BOOM_DSP_POINTS * POINT_LENGTH];
+    let length = points.len(env)?;
+    if array.len(env)? != SOUND_LENGTH || length > flat.len() || length % POINT_LENGTH != 0 {
         return Err(jni::errors::Error::JniCall(jni::errors::JniError::InvalidArguments));
     }
     array.get_region(env, 0, &mut values)?;
-    Ok(sound_params_from(&values))
+    points.get_region(env, 0, &mut flat[..length])?;
+    Ok(sound_from(&values, &flat[..length]))
 }
 
-pub fn sound_params_from(values: &[f32; SOUND_PARAMS_LENGTH]) -> SoundParams {
+pub fn sound_from(values: &[f32; SOUND_LENGTH], points: &[i64]) -> Sound {
     let at = 1 + BOOM_DSP_BANDS;
-    SoundParams {
+    let points: Vec<Point> = points
+        .chunks_exact(POINT_LENGTH)
+        .filter(|flat| (0..BOOM_POINT_KINDS as i64).contains(&flat[1]))
+        .map(|flat| Point {
+            id: flat[0] as u64,
+            kind: flat[1] as u32,
+            enabled: flat[2] != 0,
+            frequency: f64::from_bits(flat[3] as u64),
+            gain_db: f64::from_bits(flat[4] as u64),
+            q: f64::from_bits(flat[5] as u64),
+        })
+        .collect();
+    let params = SoundParams {
         enabled: values[0] != 0.0,
         band_gain_db: values[1..at].try_into().unwrap(),
         preamp_db: values[at],
@@ -107,7 +124,9 @@ pub fn sound_params_from(values: &[f32; SOUND_PARAMS_LENGTH]) -> SoundParams {
         air: values[at + 9],
         crossfeed: values[at + 10],
         spatial: values[at + 11],
-    }
+    };
+    let mode = (values[at + 12] != 0.0) as u32;
+    Sound { mode, full: values[at + 13] != 0.0, ..Sound::parametric(params, &points) }
 }
 
 // Tracks
@@ -532,10 +551,10 @@ pub extern "system" fn Java_io_github_boomboom_engine_BoomCore_enginePollEvents<
 // Sound
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_io_github_boomboom_engine_BoomCore_soundApply<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, params: JFloatArray<'l>) {
+pub extern "system" fn Java_io_github_boomboom_engine_BoomCore_soundApply<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, params: JFloatArray<'l>, points: JLongArray<'l>) {
     run(&mut env, |env| {
-        let params = read_sound_params(env, &params)?;
-        engine().apply_sound(&params);
+        let sound = read_sound(env, &params, &points)?;
+        engine().apply_sound(&sound);
         Ok(())
     })
 }
@@ -548,12 +567,22 @@ pub extern "system" fn Java_io_github_boomboom_engine_BoomCore_soundSetHeadTurn<
     })
 }
 
-/// [peak left, peak right, rms left, rms right, gain reduction in dB] since the last call.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_boomboom_engine_BoomCore_soundSetSeparation<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>, amount: jfloat, degrees: jfloat) {
+    run(&mut env, |_| {
+        engine().set_separation(amount, degrees);
+        Ok(())
+    })
+}
+
+/// [peak left, peak right, rms left, rms right, gain reduction in dB] since the last call, and the loudness [before,
+/// after] the amplifier in LUFS, no numbers while there is none to tell.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_boomboom_engine_BoomCore_soundTakeLevels<'l>(mut env: EnvUnowned<'l>, _: JClass<'l>) -> JFloatArray<'l> {
     run(&mut env, |env| {
         let l = engine().take_levels();
-        float_array(env, &[l.peak_left, l.peak_right, l.rms_left, l.rms_right, l.gain_reduction_db])
+        let (before, after) = engine().loudness().map_or((f32::NAN, f32::NAN), |l| (l.before, l.after));
+        float_array(env, &[l.peak_left, l.peak_right, l.rms_left, l.rms_right, l.gain_reduction_db, before, after])
     })
 }
 
@@ -576,13 +605,14 @@ pub extern "system" fn Java_io_github_boomboom_engine_BoomCore_soundResponse<'l>
     mut env: EnvUnowned<'l>,
     _: JClass<'l>,
     params: JFloatArray<'l>,
+    points: JLongArray<'l>,
     frequencies: JDoubleArray<'l>,
     sample_rate: jdouble,
 ) -> JDoubleArray<'l> {
     run(&mut env, |env| {
-        let params = read_sound_params(env, &params)?;
+        let sound = read_sound(env, &params, &points)?;
         let frequencies = read_doubles(env, &frequencies)?;
-        let values = ffi::response(&params, sample_rate, &frequencies);
+        let values = ffi::response(&sound, sample_rate, &frequencies);
         double_array(env, &values)
     })
 }
@@ -592,9 +622,10 @@ pub extern "system" fn Java_io_github_boomboom_engine_BoomCore_soundPeakResponse
     mut env: EnvUnowned<'l>,
     _: JClass<'l>,
     params: JFloatArray<'l>,
+    points: JLongArray<'l>,
     sample_rate: jdouble,
 ) -> jdouble {
-    run(&mut env, |env| Ok(ffi::peak_response(&read_sound_params(env, &params)?, sample_rate)))
+    run(&mut env, |env| Ok(ffi::peak_response(&read_sound(env, &params, &points)?, sample_rate)))
 }
 
 #[unsafe(no_mangle)]

@@ -3,6 +3,7 @@
 #include "BoomEqualizer.h"
 #include "BoomHRIR.h"
 #include "BoomLoudness.h"
+#include "BoomSeparation.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -33,6 +34,8 @@ static const double kCeiling = 0.9660508789898133;
 static const double kFullCeiling = 0.9506047936562816;
 /// How far ahead the limiter looks, which is also how long it takes to turn down: no peak arrives unannounced.
 static const double kLookAheadSeconds = 0.005;
+/// The full processor's looks less far: its amplifier has rounded the peaks before, over the time saved here.
+static const double kFullLookAheadSeconds = 0.00167;
 /// After a peak the level stays down this long before it starts back: long enough to span a low bass note's
 /// cycle, so a sustained bass is turned down steadily instead of being reshaped wave by wave.
 static const double kHoldSeconds = 0.012;
@@ -68,6 +71,9 @@ static const double kAirShare = 0.5;
 static const double kFeedCut = 700, kFeedShare = 0.35;
 // Spatial: where the two loudspeakers stand, in degrees either side of straight ahead (the classic stereo triangle).
 static const double kSpeakerAngle = 30;
+// Separation: from here on, as a share of the ceiling, the amplifier turns peaks down. Turned phases have made the sound
+// thinner by then, so it may get denser again by what this much more boost would allow, up to the most a listener can ask for.
+static const double kSeparationRoom = 0.45, kSeparationDenseDb = 2, kMostBoostDb = 12;
 #define SPATIAL_PAST 256               // a power of two, more than BOOM_HRIR_TAPS
 
 typedef struct { double b0, b1, b2, a1, a2; } Coef;
@@ -213,7 +219,8 @@ typedef struct {
 struct BoomDSP {
     double sampleRate;
 
-    // The stages only the full processor has (all three or none).
+    // The stages only the full processor has (all four or none).
+    BoomSeparation *separation;
     BoomEqualizer *equalizer;
     BoomAmplifier *amplifier;
     BoomLoudnessMeter *loudness;
@@ -260,6 +267,8 @@ struct BoomDSP {
     int peakWatch;
     double peakWeights[PEAK_POINTS][PEAK_TAPS];
     bool isOn, limiterEngaged;
+    double dense;                      // what the amplifier is told of kSeparationDenseDb now
+    uint32_t separatedFor;             // frames for which something the separation changed is still on its way to the limiter
     BoomAmplifierMode amplifierMode;
     bool full;
     double ceiling;
@@ -326,7 +335,7 @@ static BoomDSP *create(double sampleRate, bool isFull) {
     if (!d) return NULL;
     d->sampleRate = sampleRate;
     d->ceiling = isFull ? kFullCeiling : kCeiling;
-    d->lookAhead = (uint32_t)lround(kLookAheadSeconds * sampleRate);
+    d->lookAhead = (uint32_t)lround((isFull ? kFullLookAheadSeconds : kLookAheadSeconds) * sampleRate);
     if (d->lookAhead < 8) d->lookAhead = 8;
     d->window = d->lookAhead + (uint32_t)lround(kHoldSeconds * sampleRate);
     uint32_t delaySize = power_of_two_above(d->lookAhead + PEAK_BACK + 1);
@@ -343,10 +352,14 @@ static BoomDSP *create(double sampleRate, bool isFull) {
         return NULL;
     }
     if (isFull) {
+        d->separation = boom_separation_create(sampleRate);
         d->equalizer = boom_equalizer_create(sampleRate);
         d->amplifier = boom_amplifier_create(sampleRate, kFullCeiling);
-        if (d->amplifier) d->loudness = boom_loudness_create(sampleRate, boom_dsp_latency(d));
-        if (!d->equalizer || !d->amplifier || !d->loudness) {
+        // It listens behind the separation, whose delay is therefore none of its own.
+        if (d->separation && d->amplifier) {
+            d->loudness = boom_loudness_create(sampleRate, boom_dsp_latency(d) - boom_separation_latency(d->separation));
+        }
+        if (!d->separation || !d->equalizer || !d->amplifier || !d->loudness) {
             boom_dsp_destroy(d);
             return NULL;
         }
@@ -423,6 +436,7 @@ BoomDSP *boom_dsp_create_full(double sampleRate) { return create(sampleRate, tru
 
 void boom_dsp_destroy(BoomDSP *d) {
     if (!d) return;
+    boom_separation_destroy(d->separation);
     boom_equalizer_destroy(d->equalizer);
     boom_amplifier_destroy(d->amplifier);
     boom_loudness_destroy(d->loudness);
@@ -435,7 +449,8 @@ void boom_dsp_destroy(BoomDSP *d) {
 }
 
 uint32_t boom_dsp_latency(const BoomDSP *d) {
-    return d->lookAhead - 1 + PEAK_BACK + (d->amplifier ? boom_amplifier_latency(d->amplifier) : 0);
+    return d->lookAhead - 1 + PEAK_BACK + (d->amplifier ? boom_amplifier_latency(d->amplifier) : 0)
+        + (d->separation ? boom_separation_latency(d->separation) : 0);
 }
 
 /// Everything besides the filters, whose part in it `filtersAreFlat` tells.
@@ -663,7 +678,7 @@ static bool shape(BoomDSP *d, float *left, float *right, uint32_t frames) {
         d->pathsReady = false;
     }
     bool equalizer = d->equalizer && boom_equalizer_is_active(d->equalizer);
-    if (!filters && !equalizer && !stereo && !level && !deepBass && !air && !feed && !spatial) return false;
+    if (!d->separation && !filters && !equalizer && !stereo && !level && !deepBass && !air && !feed && !spatial) return false;
 
     double l[SUB], r[SUB];
     for (uint32_t n = 0; n < frames; n++) { l[n] = left[n]; r[n] = right[n]; }
@@ -805,6 +820,15 @@ static bool shape(BoomDSP *d, float *left, float *right, uint32_t frames) {
             r[n] += (rightEar - r[n]) * amount;
         }
     }
+    // Crossfeed and spatial are for headphones: the separation rests beside them. Raised sides need the limiter, whatever
+    // the settings say.
+    if (d->separation) {
+        bool rests = d->targetFeed != 0 || d->targetSpatial != 0;
+        double glide = d->glide * frames / SUB, room = kSeparationRoom * d->ceiling / (d->gain * fmax(d->left, fmax(d->right, 1e-3)));
+        bool changed = boom_separation_process(d->separation, l, r, frames, rests, glide, room);
+        d->dense = step_toward(d->dense, changed ? kSeparationDenseDb : 0, glide, 1e-3);
+        d->separatedFor = changed ? boom_dsp_latency(d) : d->separatedFor > frames ? d->separatedFor - frames : 0;
+    }
     if (level) {
         double from = gain0 * left0, to = d->gain * d->left;
         double step = (to - from) / frames, value = from;
@@ -835,7 +859,7 @@ static double limit(BoomDSP *d, float *left, float *right, uint32_t frames) {
         d->peakRightPast[newest] = inRight;
         d->peakAt = (newest + 1) & 15;
         double needed = 0;
-        if (d->limiterEngaged) {
+        if (d->limiterEngaged || d->separatedFor > 0) {
             if (fabsf(inLeft) > kPeakWatch || fabsf(inRight) > kPeakWatch) d->peakWatch = PEAK_TAPS + 1;
             double peak = fmax(fabsf(d->peakLeftPast[(newest - PEAK_BACK) & 15]), fabsf(d->peakRightPast[(newest - PEAK_BACK) & 15]));
             if (d->peakWatch > 0) {
@@ -994,8 +1018,9 @@ bool boom_dsp_process(BoomDSP *d, float *left, float *right, uint32_t frames, bo
         double reducedDb = 0;
         if (d->amplifier) {
             if (d->isOn) boom_loudness_before(d->loudness, l, r, count, d->boost);
+            double boost = d->boost == 1 ? 0 : 20 * log10(d->boost);
             reducedDb = boom_amplifier_process(d->amplifier, l, r, count, d->amplifierMode, d->full,
-                d->boost == 1 ? 0 : 20 * log10(d->boost));
+                boost < kMostBoostDb ? fmin(boost + d->dense, kMostBoostDb) : boost);
         }
         double gain = limit(d, l, r, count);
         if (d->amplifier && d->isOn) boom_loudness_after(d->loudness, l, r, count);
@@ -1027,6 +1052,10 @@ bool boom_dsp_process(BoomDSP *d, float *left, float *right, uint32_t frames, bo
 
 void boom_dsp_set_head_turn(BoomDSP *d, float radians) {
     atomic_store_explicit(&d->headTurn, isfinite(radians) ? radians : 0, memory_order_relaxed);
+}
+
+void boom_dsp_set_separation(BoomDSP *d, float amount, float degrees) {
+    if (d->separation) boom_separation_set(d->separation, amount, degrees);
 }
 
 void boom_dsp_take_levels(BoomDSP *d, BoomLevels *levels) {

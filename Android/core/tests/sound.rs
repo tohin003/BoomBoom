@@ -6,7 +6,7 @@ mod common;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use boomcore::ffi::{self, Dsp, SoundParams};
+use boomcore::ffi::{self, Dsp, Point, Sound, SoundParams};
 use boomcore::output::OfflineOutput;
 use boomcore::pipeline::{PipelineItem, PlaybackPipeline};
 use common::*;
@@ -54,12 +54,12 @@ fn noise(seed: u64, count: usize) -> Vec<f32> {
 fn flat_passes_every_sample_unchanged_and_only_later() {
     for params in [SoundParams::default(), on(|_| {})] {
         let dsp = Dsp::new(RATE);
-        dsp.set_params(&params);
+        dsp.set_sound(&params.into());
         let (left, right) = (noise(1, 48_000), noise(2, 48_000));
         let (out_left, out_right) = process(&dsp, &left, &right);
         let latency = dsp.latency() as usize;
-        // The limiter's look-ahead (5 ms) and the reach of its true-peak measurement.
-        assert_eq!(latency, 247);
+        // The full processor's look-ahead and the reach of its true-peak measurement.
+        assert_eq!(latency, 1008);
         assert!(out_left[..latency].iter().all(|&s| s == 0.0));
         assert_eq!(&out_left[latency..], &left[..left.len() - latency]);
         assert_eq!(&out_right[latency..], &right[..right.len() - latency]);
@@ -70,11 +70,11 @@ fn flat_passes_every_sample_unchanged_and_only_later() {
 fn the_limiter_never_lets_a_sample_past_its_ceiling() {
     let dsp = Dsp::new(RATE);
     // Loud noise and a loud low tone, boosted by 18 dB.
-    dsp.set_params(&on(|p| {
+    dsp.set_sound(&on(|p| {
         p.boost_db = 12.0;
         p.preamp_db = 6.0;
         p.band_gain_db[1] = 9.0;
-    }));
+    }).into());
     let tone = sine(60.0, 0.9, 2.0);
     let left: Vec<f32> = noise(3, tone.len()).iter().zip(&tone).map(|(n, t)| 0.5 * n + t).collect();
     let right = noise(4, tone.len());
@@ -85,17 +85,149 @@ fn the_limiter_never_lets_a_sample_past_its_ceiling() {
     assert!(dsp.take_levels().gain_reduction_db > 6.0);
 }
 
+fn bell(id: u64, frequency: f64, gain_db: f64, q: f64) -> Point {
+    Point { id, kind: 0, enabled: true, frequency, gain_db, q }
+}
+
+fn loudest(samples: &[f32]) -> f32 {
+    samples.iter().fold(0f32, |m, s| m.max(s.abs()))
+}
+
+#[test]
+fn nothing_passes_full_scale_however_hard_it_is_pushed() {
+    // The strongest preset (Deep Bass), both tone controls and every decibel of boost there is.
+    let strong = |limiter: bool, full: bool| {
+        let params = on(|p| {
+            p.band_gain_db = [9.0, 8.0, 6.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+            (p.bass_db, p.treble_db, p.boost_db, p.preamp_db) = (12.0, 12.0, 12.0, 12.0);
+            (p.deep_bass, p.air, p.width, p.limiter) = (1.0, 1.0, 1.5, limiter);
+        });
+        Sound { full, ..params.into() }
+    };
+    let count = 96_000;
+    let signals = [
+        ("noise", noise(5, count)),
+        ("50 Hz", sine(50.0, 1.0, 2.0)),
+        ("impulses", (0..count).map(|n| if n % 4801 == 0 { if n % 2 == 0 { 1.0 } else { -1.0 } } else { 0.0 }).collect()),
+        ("square", (0..count).map(|n| if n / 240 % 2 == 0 { 1.0 } else { -1.0 }).collect()),
+    ];
+    for (limiter, full) in [(true, false), (false, false), (true, true), (false, true)] {
+        for (name, signal) in &signals {
+            let dsp = Dsp::new(RATE);
+            dsp.set_sound(&strong(limiter, full));
+            let (left, right) = process(&dsp, signal, &signal.iter().map(|s| -s).collect::<Vec<_>>());
+            let peak = loudest(&left).max(loudest(&right));
+            println!("{name}, limiter {limiter}, full {full}: peak {peak:.6}");
+            assert!(peak > 0.01 && peak <= if limiter { 0.96606 } else { 1.0 }, "{name}, limiter {limiter}, full {full}: {peak}");
+        }
+    }
+}
+
+#[test]
+fn points_and_bands_together_give_what_their_curves_say() {
+    let bands = on(|p| {
+        p.limiter = false;
+        p.band_gain_db = [3.0, -2.0, 0.0, 4.0, 0.0, -6.0, 0.0, 2.0, 0.0, 5.0];
+    });
+    let quiet = on(|p| p.limiter = false);
+    let points = [
+        bell(1, 440.0, 9.0, 2.0),
+        Point { kind: 1, ..bell(2, 120.0, 6.0, 0.7) },
+        Point { kind: 2, ..bell(3, 6000.0, -5.0, 0.7) },
+        Point { kind: 3, ..bell(4, 30.0, 0.0, 0.7) },
+        Point { enabled: false, ..bell(5, 440.0, 18.0, 1.0) },
+    ];
+    for sound in [Sound::from(bands), Sound::parametric(quiet, &points)] {
+        let dsp = Dsp::new(RATE);
+        dsp.set_sound(&sound);
+        for hertz in [50.0, 120.0, 440.0, 1000.0, 7000.0, 15_000.0] {
+            let input = sine(hertz, 0.05, 1.0);
+            let (out, _) = process(&dsp, &input, &input);
+            let lift = decibels(rms(&out[24_000..]) / rms(&input[24_000..]));
+            let curve = ffi::response(&sound, RATE, &[hertz])[0];
+            println!("mode {}: {hertz} Hz {lift:+.3} dB, curve {curve:+.3} dB", sound.mode);
+            assert!((lift - curve).abs() < 0.1);
+        }
+    }
+    assert!((ffi::peak_response(&Sound::parametric(quiet, &[bell(1, 3217.0, 18.0, 10.0)]), RATE) - 18.0).abs() < 0.01);
+}
+
+#[test]
+fn a_change_while_playing_gives_no_jump() {
+    let points = |round: usize| -> Vec<Point> {
+        (0..16)
+            .filter(|n| (round * 7 + n * 5) % 3 != 0)
+            .map(|n| Point { kind: n as u32 % 6, ..bell(n as u64 + 1, 40.0 * 1.5f64.powi(n as i32), if n % 2 == 0 { -9.0 } else { 6.0 }, 1.0) })
+            .collect()
+    };
+    let dsp = Dsp::new(RATE);
+    let input = sine(110.0, 0.2, 2.5);
+    let mut out = Vec::new();
+    for (block, chunk) in input.chunks(64).enumerate() {
+        if block % 200 == 0 {
+            let round = block / 200;
+            let params = on(|p| {
+                p.band_gain_db = std::array::from_fn(|n| if n % 2 == 0 { 8.0 } else { -8.0 });
+                p.enabled = round % 4 != 3;
+            });
+            dsp.set_sound(&Sound { mode: (round % 3 != 0) as u32, full: round % 2 == 1, ..Sound::parametric(params, &points(round)) });
+        }
+        out.extend(process(&dsp, chunk, chunk).0);
+    }
+    // The steepest step of a tone at full scale of 110 Hz; a jump in the tone itself would be many times that.
+    let steepest = 2.0 * std::f32::consts::PI * 110.0 / RATE as f32 * loudest(&out);
+    let step = out.windows(2).fold(0f32, |m, pair| m.max((pair[1] - pair[0]).abs()));
+    println!("changes: largest step {step:.5}, the loudest tone's own {steepest:.5}");
+    assert!(loudest(&out) > 0.1);
+    assert!(step < 1.5 * steepest);
+}
+
+#[test]
+fn loudness_is_told_before_and_after_the_amplifier() {
+    // EBU Tech 3341: a 1 kHz tone at -23 dBFS on both sides is -23 LUFS.
+    let input = sine(1000.0, 10f64.powf(-23.0 / 20.0), 3.2);
+    let dsp = Dsp::new(RATE);
+    dsp.set_sound(&on(|p| p.boost_db = 6.0).into());
+    process(&dsp, &input[..96_000], &input[..96_000]);
+    assert_eq!(dsp.loudness(), None);
+    process(&dsp, &input[96_000..], &input[96_000..]);
+    let loudness = dsp.loudness().expect("three seconds were heard");
+    assert!((loudness.before + 23.0).abs() < 0.1 && (loudness.after + 17.0).abs() < 0.1);
+    dsp.set_sound(&Sound::default());
+    process(&dsp, &input, &input);
+    assert_eq!(dsp.loudness(), None);
+}
+
+#[test]
+fn values_out_of_range_and_no_numbers_never_reach_the_sound() {
+    let mut params = on(|p| (p.boost_db, p.preamp_db, p.width) = (f32::INFINITY, f32::NAN, 1e30));
+    params.band_gain_db = [f32::NAN, 1e9, f32::NEG_INFINITY, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let points: Vec<Point> = (0..40)
+        .map(|n| Point { kind: n as u32 % 6, ..bell(n % 3, [f64::NAN, -1.0, 1e12, 0.0][n as usize % 4], [f64::INFINITY, 1e9, f64::NAN][n as usize % 3], [0.0, f64::NAN, -4.0][n as usize % 3]) })
+        .collect();
+    let mut input = noise(6, 24_000);
+    input[5000] = f32::NAN;
+    input[7000] = f32::INFINITY;
+    for sound in [Sound::from(params), Sound::parametric(params, &points), Sound { mode: 1, point_count: u32::MAX, ..params.into() }] {
+        let dsp = Dsp::new(RATE);
+        dsp.set_sound(&sound);
+        let (left, right) = process(&dsp, &input, &input);
+        assert!(left.iter().chain(&right).all(|s| s.is_finite() && s.abs() <= 1.0));
+        assert!(ffi::response(&sound, RATE, &[20.0, 1000.0, 20_000.0]).iter().all(|v| v.is_finite()));
+    }
+}
+
 #[test]
 fn a_band_gives_what_the_response_curve_says() {
     let params = on(|p| {
         p.limiter = false;
         p.band_gain_db[4] = 12.0;
     });
-    let curve = ffi::response(&params, RATE, &[500.0, 440.0, 660.0, 2000.0]);
+    let curve = ffi::response(&params.into(), RATE, &[500.0, 440.0, 660.0, 2000.0]);
     assert!((curve[0] - 12.0).abs() < 0.01);
     for (index, hertz) in [500.0, 440.0, 660.0, 2000.0].into_iter().enumerate() {
         let dsp = Dsp::new(RATE);
-        dsp.set_params(&params);
+        dsp.set_sound(&params.into());
         let input = sine(hertz, 0.05, 1.0);
         let (out, _) = process(&dsp, &input, &input);
         let lift = decibels(rms(&out[24_000..]) / rms(&input[24_000..]));
@@ -103,10 +235,10 @@ fn a_band_gives_what_the_response_curve_says() {
         assert!((lift - curve[index]).abs() < 0.05);
     }
     // The peak of the curve, without an engine, is the band's own +12 dB.
-    assert!((ffi::peak_response(&params, RATE) - 12.0).abs() < 0.05);
+    assert!((ffi::peak_response(&params.into(), RATE) - 12.0).abs() < 0.05);
     assert_eq!(ffi::band_frequencies(), [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0]);
     // Off: no curve at all.
-    assert!(ffi::response(&SoundParams::default(), RATE, &[500.0])[0] == 0.0);
+    assert!(ffi::response(&SoundParams::default().into(), RATE, &[500.0])[0] == 0.0);
 }
 
 // The whole chain, rendered offline
@@ -115,7 +247,7 @@ fn loaded(params: &SoundParams) -> OfflineOutput {
     let (buffer, _) = fixture_buffer("sine-opus.webm", true);
     let pipeline = Arc::new(PlaybackPipeline::new());
     let output = OfflineOutput::new(pipeline.clone());
-    output.dsp.set_params(params);
+    output.dsp.set_sound(&(*params).into());
     pipeline.load(PipelineItem { id: 1, buffer: Arc::new(buffer), gain: 1.0 }, 0.0, true);
     output
 }
@@ -175,7 +307,7 @@ fn a_band_lifts_the_tones_exactly_as_the_curve_says() {
     });
     let shaped = render(&loaded(&params), 2.0);
     // 440 Hz is on the left, 660 Hz on the right.
-    let curve = ffi::response(&params, RATE, &[440.0, 660.0]);
+    let curve = ffi::response(&params.into(), RATE, &[440.0, 660.0]);
     let left_lift = decibels(rms(&shaped.0[BODY]) / rms(&plain.0[BODY]));
     let right_lift = decibels(rms(&shaped.1[BODY]) / rms(&plain.1[BODY]));
     println!("whole chain: 440 Hz {left_lift:+.3} dB (curve {:+.3}), 660 Hz {right_lift:+.3} dB (curve {:+.3})", curve[0], curve[1]);
@@ -196,11 +328,17 @@ fn the_limiter_holds_the_tones_under_full_scale() {
     let peak = loud.0[BODY].iter().fold(0f32, |m, s| m.max(s.abs()));
     assert!(peak <= 0.96606);
     // The tone now sits at the ceiling: 17.8 dB above where it started, held 6.3 dB under what was asked.
-    let lift = decibels(rms(&loud.0[BODY]) / rms(&plain.0[BODY]));
+    // The other side follows it to within what each band is held on its own.
+    let lifts = [
+        decibels(rms(&loud.0[BODY]) / rms(&plain.0[BODY])),
+        decibels(rms(&loud.1[BODY]) / rms(&plain.1[BODY])),
+    ];
+    // The amplifier's deepest part and the limiter together, at their highest: in the tone's first moments.
     let reduction = output.dsp.take_levels().gain_reduction_db;
-    println!("limiter on the tones: peak {peak:.5}, lift {lift:.2} dB, reduction {reduction:.2} dB");
-    assert!((lift - 17.76).abs() < 0.3);
-    assert!(reduction > 5.5 && reduction < 7.5);
+    println!("limiter on the tones: peak {peak:.5}, lifts {lifts:.2?} dB, reduction {reduction:.2} dB");
+    assert!((lifts[0].max(lifts[1]) - 17.76).abs() < 0.3);
+    assert!(lifts[0].min(lifts[1]) > 16.0);
+    assert!(reduction > 5.5 && reduction < 13.0);
 }
 
 #[test]

@@ -6,7 +6,7 @@
 //! every other element once it has arrived whole.
 
 use super::cursor::ByteCursor;
-use super::{append_in_place, Codec, DemuxError, DemuxEventRef, PacketRef, TrackInfo};
+use super::{append_in_place, Codec, DemuxError, DemuxEventRef, PacketRef, TrackInfo, LATEST_MEDIA_TIME};
 
 mod id {
     pub const SEGMENT: u32 = 0x1853_8067;
@@ -139,7 +139,13 @@ impl WebmDemuxer {
                     self.track = Some(info);
                     sink(DemuxEventRef::Track(self.track.as_ref().unwrap()));
                 }
-                id::TIMESTAMP => self.cluster_time = Some(read_unsigned(&mut body)?.min(i64::MAX as u64) as i64),
+                id::TIMESTAMP => {
+                    let time = read_unsigned(&mut body)?;
+                    if time > LATEST_MEDIA_TIME as u64 {
+                        return Err(DemuxError::Corrupt(format!("a cluster at {time}")));
+                    }
+                    self.cluster_time = Some(time as i64);
+                }
                 id::SIMPLE_BLOCK => self.read_block(&mut body, &mut packets)?,
                 id::BLOCK_GROUP => {
                     for_each_element(&mut body, |child_id, child| {
@@ -238,6 +244,9 @@ impl WebmDemuxer {
             Ok(())
         })?;
         match found {
+            Some((info, _)) if !info.is_within_limits() => {
+                Err(DemuxError::Corrupt("a header with impossible numbers".into()))
+            }
             Some((info, number)) => {
                 self.track_number = Some(number);
                 Ok(info)
@@ -270,7 +279,11 @@ impl WebmDemuxer {
         // Ticks to 48 kHz samples. With the usual millisecond ticks this is exact to 48 samples only, so the time is
         // snapped to a whole number of packets: YouTube stamps packet k at about 20k + 1 ms.
         let nanos = ticks as f64 * self.timestamp_scale as f64;
-        let raw = (nanos * TIMESCALE as f64 / 1_000_000_000.0).round() as i64;
+        let samples_in = (nanos * TIMESCALE as f64 / 1_000_000_000.0).round();
+        if samples_in.abs() > LATEST_MEDIA_TIME as f64 {
+            return Err(DemuxError::Corrupt("a block at an impossible time".into()));
+        }
+        let raw = samples_in as i64;
         let length = samples as i64;
         let time = ((raw + length / 4) / length).max(0) * length;
         packets.push(PacketRef { decode_time: time, duration: samples, data: payload });

@@ -5,7 +5,7 @@
 
 /// The stage ahead of the limiter in the full processor (inside the module). It makes the sound denser: it splits it into five
 /// parts by frequency, rides the level of each so that together they fit under the ceiling (the largest make room, the voice
-/// stays where it is), and rounds off the short peaks that still stick out. What little is left, the limiter takes.
+/// stays where it is), and rounds the short peaks that still stick out, as far as the sound hides it. The rest is the limiter's.
 ///
 /// While it changes nothing, the samples pass bit for bit, `boom_amplifier_latency` frames later.
 typedef struct BoomAmplifier BoomAmplifier;

@@ -4,10 +4,12 @@
 use std::collections::HashMap;
 
 use super::cursor::{BitReader, ByteCursor};
-use super::{append_in_place, Codec, DemuxError, DemuxEventRef, PacketRef, TrackInfo};
+use super::{append_in_place, Codec, DemuxError, DemuxEventRef, PacketRef, TrackInfo, LATEST_MEDIA_TIME};
 
 /// No audio box comes near this; a larger size means the bytes are not what they claim.
 const LARGEST_BOX: usize = 256 << 20;
+/// Samples in one fragment. YouTube's hold a few hundred.
+const MOST_SAMPLES: usize = 1_000_000;
 
 #[derive(Debug)]
 struct Run {
@@ -195,13 +197,12 @@ impl FragmentedMp4Demuxer {
             return Err(DemuxError::Unsupported("no playable audio track in the header".into()));
         };
         let entry = audio.entry.expect("checked above");
-        self.track_id = Some(audio.id);
         let defaults = extends_defaults.get(&audio.id).copied();
-        self.default_duration = defaults.and_then(|(duration, _)| (duration > 0).then_some(duration));
-        self.default_size = defaults.and_then(|(_, size)| (size > 0).then_some(size));
+        let default_duration = defaults.and_then(|(duration, _)| (duration > 0).then_some(duration));
+        let default_size = defaults.and_then(|(_, size)| (size > 0).then_some(size));
         let duration = (movie_timescale > 0 && movie_duration > 0 && movie_duration != u32::MAX as u64)
             .then(|| movie_duration as f64 / movie_timescale as f64);
-        Ok(TrackInfo {
+        let info = TrackInfo {
             codec: entry.codec,
             timescale: audio.timescale,
             sample_rate: if entry.sample_rate > 0.0 { entry.sample_rate } else { audio.timescale as f64 },
@@ -209,9 +210,16 @@ impl FragmentedMp4Demuxer {
             magic_cookie: entry.magic_cookie,
             audio_specific_config: entry.audio_specific_config,
             lead_in: audio.lead_in,
-            default_packet_duration: self.default_duration,
+            default_packet_duration: default_duration,
             duration,
-        })
+        };
+        if !info.is_within_limits() {
+            return Err(DemuxError::Corrupt("a header with impossible numbers".into()));
+        }
+        self.track_id = Some(audio.id);
+        self.default_duration = default_duration;
+        self.default_size = default_size;
+        Ok(info)
     }
 
     // Fragments (moof + mdat)
@@ -219,6 +227,8 @@ impl FragmentedMp4Demuxer {
     fn parse_fragment(&self, moof: &mut ByteCursor<'_>, moof_start: i64) -> Result<Option<Fragment>, DemuxError> {
         let Some(track_id) = self.track_id else { return Err(DemuxError::MissingHeader) };
         let mut result: Option<Fragment> = None;
+        // Over all runs: a run whose samples all take the defaults costs the stream only a few bytes.
+        let mut sample_count: usize = 0;
         for_each_box(moof, &mut |kind, traf| {
             if &kind != b"traf" || result.is_some() {
                 return Ok(());
@@ -252,14 +262,18 @@ impl FragmentedMp4Demuxer {
                     b"tfdt" => {
                         let version = body.u8()?;
                         body.skip(3)?;
-                        base_decode_time =
-                            if version == 1 { body.u64()?.min(i64::MAX as u64) as i64 } else { body.u32()? as i64 };
+                        let time = if version == 1 { body.u64()? } else { body.u32()? as u64 };
+                        if time > LATEST_MEDIA_TIME as u64 {
+                            return Err(DemuxError::Corrupt(format!("a fragment at {time}")));
+                        }
+                        base_decode_time = time as i64;
                     }
                     b"trun" => {
                         let flags = body.u32()? & 0xFF_FFFF;
                         let count = body.u32()? as usize;
-                        if count > 1_000_000 {
-                            return Err(DemuxError::Corrupt(format!("a run of {count} samples")));
+                        sample_count = sample_count.saturating_add(count);
+                        if sample_count > MOST_SAMPLES {
+                            return Err(DemuxError::Corrupt(format!("a fragment of {sample_count} samples")));
                         }
                         let mut data_offset: Option<i64> = None;
                         if flags & 0x1 != 0 {
@@ -313,6 +327,7 @@ impl FragmentedMp4Demuxer {
         let fallback_duration = self.track.as_ref().and_then(|t| t.default_packet_duration).unwrap_or(1024);
         let mut time = fragment.base_decode_time;
         let mut position: usize = 0;
+        let mut taken: usize = 0;
         for run in &fragment.runs {
             if let Some(data_offset) = run.data_offset {
                 let start = fragment.moof_start + data_offset - payload_start;
@@ -327,6 +342,11 @@ impl FragmentedMp4Demuxer {
                 if position > payload.remaining() || sample_size > payload.remaining() - position {
                     return Err(DemuxError::Corrupt("a sample overruns its mdat".into()));
                 }
+                // Runs may start anywhere in the mdat, so the same bytes could be claimed again and again.
+                taken += sample_size;
+                if taken > payload.remaining() {
+                    return Err(DemuxError::Corrupt("samples claim more than their mdat".into()));
+                }
                 let duration = if sample_duration > 0 { sample_duration } else { fallback_duration };
                 if sample_size > 0 {
                     let mut cursor = payload;
@@ -335,6 +355,9 @@ impl FragmentedMp4Demuxer {
                 }
                 position += sample_size;
                 time += duration as i64;
+                if time > LATEST_MEDIA_TIME {
+                    return Err(DemuxError::Corrupt("a sample at an impossible time".into()));
+                }
             }
         }
         Ok(())
@@ -523,7 +546,10 @@ fn parse_audio_entry(kind: [u8; 4], body: &mut ByteCursor<'_>) -> Result<SampleE
                     audio_specific_config: Vec::new(),
                 });
             }
-            b"wave" => for_each_box(found, &mut |kind, inner| visit(kind, inner, entry, channels, sample_rate))?,
+            // One level only: a file could nest them until the stack runs out.
+            b"wave" => for_each_box(found, &mut |kind, inner| {
+                if &kind == b"wave" { Ok(()) } else { visit(kind, inner, entry, channels, sample_rate) }
+            })?,
             _ => {}
         }
         Ok(())

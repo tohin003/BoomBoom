@@ -100,6 +100,10 @@ impl PacketDecoder {
         if channels == 0 || channels > 2 || family > 1 {
             return Err(DecodeError::Unsupported(format!("Opus with {channels} channels, mapping family {family}")));
         }
+        let frames_per_packet = track.default_packet_duration.unwrap_or(960) as usize;
+        if !(1..=OPUS_MOST_FRAMES).contains(&frames_per_packet) {
+            return Err(DecodeError::Unsupported(format!("Opus packets of {frames_per_packet} samples")));
+        }
         let gain = i16::from_le_bytes([head[16], head[17]]);
         let mut error: i32 = 0;
         // Always two channels out: libopus spreads a mono stream over both.
@@ -111,7 +115,6 @@ impl PacketDecoder {
             // The header's output gain (Q7.8 dB), which players are to apply.
             unsafe { opus::opus_decoder_ctl(state, opus::OPUS_SET_GAIN_REQUEST, gain as i32) };
         }
-        let frames_per_packet = track.default_packet_duration.unwrap_or(960).max(1) as usize;
         Ok(PacketDecoder {
             inner: Inner::Opus { state, scratch: vec![0.0; OPUS_MOST_FRAMES * 2] },
             sample_rate: 48_000,
@@ -126,6 +129,10 @@ impl PacketDecoder {
         let Some((rate, _)) = mp4::parse_audio_specific_config(config) else {
             return Err(DecodeError::Unsupported("AAC without its setup record".into()));
         };
+        // The setup record may spell out any rate, and what is converted to 48 kHz grows as it falls.
+        if !(7_350.0..=96_000.0).contains(&rate) {
+            return Err(DecodeError::Unsupported(format!("AAC at {rate} Hz")));
+        }
         let mut params = AudioCodecParameters::new();
         params.for_codec(CODEC_ID_AAC).with_sample_rate(rate as u32).with_extra_data(config.clone().into_boxed_slice());
         let decoder = AacDecoder::try_new(&params, &AudioDecoderOptions::default())

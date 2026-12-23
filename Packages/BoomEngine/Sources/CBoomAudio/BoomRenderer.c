@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { markSlots = 1024 };
+enum { markSlots = 1024, dryFadeFrames = 256 };
 
 struct BoomRenderer {
     _Atomic(BoomRing *) ring;
@@ -12,8 +12,9 @@ struct BoomRenderer {
     _Atomic float gain;
     _Atomic uint64_t renders;
     _Atomic bool idle;
-    // Render thread only: the level reached at the end of the last render call.
+    // Render thread only: the level reached at the end of the last render call, and its last frame.
     float level;
+    float lastLeft, lastRight;
     // A queue of its own from the render thread to whoever takes the marks; the counts never wrap in practice.
     BoomMark marks[markSlots];
     _Atomic uint64_t marksWritten;
@@ -91,7 +92,7 @@ bool boom_renderer_render_at(BoomRenderer *renderer, float *left, float *right, 
     bool playing = atomic_load_explicit(&renderer->playing, memory_order_acquire);
     float target = playing ? atomic_load_explicit(&renderer->gain, memory_order_acquire) : 0;
     float level = renderer->level;
-    bool silent = true;
+    bool silent = true, fades = false;
     uint32_t got = 0;
 
     // Holding and already faded out: take nothing, so the place in the ring is kept.
@@ -119,10 +120,25 @@ bool boom_renderer_render_at(BoomRenderer *renderer, float *left, float *right, 
         }
         level = target;
         silent = target == 0 && renderer->level == 0;
+        renderer->lastLeft = left[got - 1];
+        renderer->lastRight = right[got - 1];
     }
     if (got < frames) {
         memset(left + got, 0, (frames - got) * sizeof(float));
         memset(right + got, 0, (frames - got) * sizeof(float));
+        // Ran dry in the middle of a song: a cut would tap, so what is left goes out. Where that is too short for a fade, the
+        // last frame is held for the rest of it. A song's own end is played as it is.
+        if (ring && playing && level > 0 && !boom_ring_is_finished(ring)) {
+            const uint32_t length = frames < dryFadeFrames ? frames : dryFadeFrames;
+            const uint32_t start = got > length ? got - length : 0;
+            for (uint32_t i = 0; i < length; i++) {
+                const uint32_t at = start + i;
+                const float share = 1 - (float)(i + 1) / (float)length;
+                left[at] = (at < got ? left[at] : renderer->lastLeft) * share;
+                right[at] = (at < got ? right[at] : renderer->lastRight) * share;
+            }
+            fades = true;
+        }
         // The audio ran out mid-call (or there was none): come back in with a fade, not a step.
         level = 0;
     }
@@ -131,5 +147,5 @@ bool boom_renderer_render_at(BoomRenderer *renderer, float *left, float *right, 
     if (!playing && level == 0) atomic_store_explicit(&renderer->idle, true, memory_order_release);
     atomic_fetch_add_explicit(&renderer->renders, 1, memory_order_release);
     (void)silent;
-    return got == 0;
+    return got == 0 && !fades;
 }

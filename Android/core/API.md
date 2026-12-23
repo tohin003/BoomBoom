@@ -50,11 +50,15 @@ specification; where this file says nothing, the engine behaves as that code doe
 - **Events** are queued in the engine and drained by Kotlin (`enginePollEvents`, which can wait for the first one).
   Chosen over calling into Kotlin from the decode thread because no native thread then ever attaches to the Java VM or
   holds a Java reference, a slow reader loses nothing (the queue keeps the last 512), and Kotlin reads them on a
-  thread of its own choosing (a coroutine on `Dispatchers.IO` that waits in `pollEvents(250)` is enough).
-- **The sound parameters** travel as a `FloatArray` of 23, in `BoomSoundParams` order: `enabled` (0/1), the ten band
+  thread of its own choosing (a daemon thread that waits in `pollEvents(Int.MAX_VALUE)` is enough, and never wakes
+  for nothing).
+- **The sound parameters** travel as a `FloatArray` of 25: `BoomSoundParams` in its order (`enabled` (0/1), the ten band
   gains in dB, `preamp_db`, `headroom_db`, `bass_db`, `treble_db`, `boost_db`, `limiter` (0/1), `balance`, `width`,
-  `deep_bass`, `air`, `crossfeed`, `spatial`. `SoundParams` in Kotlin mirrors the C struct field for field and makes
-  the array.
+  `deep_bass`, `air`, `crossfeed`, `spatial`), then `parametric` (0/1: the points in the place of the bands) and
+  `full` (0/1: Full Sound). The points travel beside it as a `LongArray`, six numbers for each (at most 16): id, kind
+  (0 bell, 1 low shelf, 2 high shelf, 3 low cut, 4 high cut, 5 notch), on (0/1), and the raw bits of the frequency
+  in Hz, the gain in dB and the Q as doubles. `SoundParams` in Kotlin mirrors the C `BoomSound` and makes both arrays;
+  `src/layout.c` and `src/ffi.rs` hold the C struct's layout to the Rust one when they are compiled, for every ABI.
 
 ## The functions (`BoomCore`, all `@JvmStatic external`)
 
@@ -112,12 +116,13 @@ none), magic cookie and AudioSpecificConfig (each `u32` length + bytes), packet 
 
 | Function | Does |
 |---|---|
-| `soundApply(params: FloatArray)` | The whole set at once (see the layout above); glides in over about 30 ms. |
+| `soundApply(params: FloatArray, points: LongArray)` | The whole set at once (see the layout above); glides in over about 30 ms. |
 | `soundSetHeadTurn(radians)` | For spatial sound with head tracking. |
-| `soundTakeLevels(): FloatArray` | `[peak left, peak right, rms left, rms right, gain reduction dB]` since the last call. |
+| `soundSetSeparation(amount, degrees)` | Speaker separation, 0 (off) ... 1, for the phone's own loudspeakers standing `degrees` (8 ... 30) to each side; glides. |
+| `soundTakeLevels(): FloatArray` | `[peak left, peak right, rms left, rms right, gain reduction dB, loudness before, loudness after]` since the last call; the loudness in LUFS, NaN until enough was heard. |
 | `soundSpectrum(bands, lowHz, highHz): FloatArray` | The output's spectrum over the last 85 ms, in dB (0 = a full-scale sine). |
-| `soundResponse(params, frequencies, sampleRate): DoubleArray`, `soundPeakResponse(params, sampleRate): Double` | The equaliser's curve and its peak, without an engine. |
-| `soundBandFrequencies(): DoubleArray`, `soundLatency(): Int` | The ten centres; the processor's constant delay (247 frames at 48 kHz). |
+| `soundResponse(params, points, frequencies, sampleRate): DoubleArray`, `soundPeakResponse(params, points, sampleRate): Double` | The equaliser's curve and its peak, without an engine. |
+| `soundBandFrequencies(): DoubleArray`, `soundLatency(): Int` | The ten centres; the processor's constant delay (1008 frames at 48 kHz). |
 
 ## Inside
 
@@ -133,7 +138,8 @@ none), magic cookie and AudioSpecificConfig (each `u32` length + bytes), packet 
   pipeline assumes for Opus (the two agree for YouTube's 20 ms packets; a 60 ms stream lands right here and would
   not there), with at least 80 ms of Opus run-up whatever the packet length.
 - **Threads.** The decode thread owns the decks; control calls are messages to it (as the Swift `DispatchQueue`), with
-  a 20 ms tick. `position` and the current item are read from a small locked timeline, as in Swift. Rings replaced by a
+  a 20 ms tick while anything can change. Paused or over, with all decoded that there is room or audio for, it sleeps
+  until a command wakes it (`PlaybackPipeline::is_asleep`). `position` and the current item are read from a small locked timeline, as in Swift. Rings replaced by a
   jump are freed a second later (the render thread may be inside the old one for one more call).
 - **Output.** AAudio, float, stereo, shared mode, power-saving performance mode (a deep buffer: music, not a game), usage
   media and content type music (looked up at run time: they are Android 9 APIs and the app runs from Android 8). The
@@ -150,8 +156,8 @@ none), magic cookie and AudioSpecificConfig (each `u32` length + bytes), packet 
   mid-cluster/mid-fragment, garbage, decoding to the tones, Opus packet lengths) plus the resampler.
 - `tests/pipeline.rs`: the Swift `PlaybackPipelineTests` and `TrackBufferTests`, pulled by hand at 16× real time, plus
   an Opus→AAC hand-over and a song that cannot be decoded.
-- `tests/sound.rs`: the C processor from Rust (flat is bit-exact and 247 frames late; the limiter's ceiling; a band
-  against `boom_dsp_response`) and the Swift `AudioOutputTests`' whole-chain checks, rendered offline.
+- `tests/sound.rs`: the C processor from Rust (off is bit-exact and 1008 frames late; nothing over full scale; the
+  bands and points against `boom_sound_response`; no jump at a change; the loudness) and the Swift `AudioOutputTests`' whole-chain checks, rendered offline.
 - `tests/real_captures.rs`: with `BOOM_CAPTURES` (a folder holding `real-opus.webm`, `real-opus.reference.f32`,
   `real-aac.mp4`; music, never in the repository), Opus against libopus's own float decoding and the whole AAC song
   at 48 kHz; with `BOOM_AAC_REFERENCE` (ffmpeg's decoding of `real-aac.mp4` as `f32le`), AAC against ffmpeg's decoder.

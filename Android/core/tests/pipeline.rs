@@ -384,3 +384,101 @@ fn the_track_buffer_survives_being_written_to_disk_and_read_back() {
     assert!(!partial.write_to(&path));
     assert!(!path.exists());
 }
+
+/// Paused or over, the decode thread sleeps, and whatever happens next wakes it. Two looks: at the first one a command
+/// just sent may not have reached the thread yet.
+fn sleeps(listener: &Listener) -> bool {
+    listener.wait(3.0, |l| {
+        l.pipeline.is_asleep() && {
+            std::thread::sleep(Duration::from_millis(100));
+            l.pipeline.is_asleep()
+        }
+    })
+}
+
+#[test]
+fn a_held_song_lets_the_thread_sleep_and_then_plays_whole() {
+    let _serial = serial();
+    let (buffer, _) = fixture_buffer("sine-opus.webm", true);
+    let listener = Listener::new();
+    listener.pipeline.load(item(1, buffer), 0.0, false);
+    assert!(sleeps(&listener));
+    assert_eq!(listener.heard_frames(), 0);
+    listener.pipeline.play();
+    assert!(listener.wait(5.0, |l| l.events().contains(&Ended(1))));
+    assert!(near(listener.heard_frames(), SONG_FRAMES, 1_500), "heard {}", listener.heard_frames());
+    assert!(sleeps(&listener), "a song that is over keeps the thread awake");
+}
+
+#[test]
+fn paused_it_sleeps_and_carries_on_where_it_was() {
+    let _serial = serial();
+    let (buffer, _) = fixture_buffer("sine-opus.webm", true);
+    let listener = Listener::new();
+    listener.pipeline.load(item(1, buffer), 0.0, true);
+    assert!(listener.wait(2.0, |l| l.heard_frames() > 48_000));
+    assert!(!listener.pipeline.is_asleep());
+    listener.pipeline.pause();
+    assert!(sleeps(&listener));
+    let held = listener.pipeline.position();
+    listener.pipeline.play();
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(listener.pipeline.position() >= held);
+    assert!(listener.wait(5.0, |l| l.events().contains(&Ended(1))));
+    // Nothing left out and nothing twice, and no step at the seam larger than the tone itself makes.
+    assert!(near(listener.heard_frames(), SONG_FRAMES, 2_000), "heard {}", listener.heard_frames());
+    let heard = listener.left();
+    let largest = |samples: &[f32]| samples.windows(2).fold(0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    assert!(largest(&heard[2_000..SONG_FRAMES as usize - 2_000]) < largest(&heard[9_600..38_400]) * 1.2);
+}
+
+#[test]
+fn a_jump_and_a_new_song_wake_it() {
+    let _serial = serial();
+    let listener = Listener::new();
+    listener.pipeline.load(item(1, fixture_buffer("sine-opus.webm", true).0), 0.0, false);
+    assert!(sleeps(&listener));
+    listener.pipeline.seek(11.0);
+    assert!(sleeps(&listener));
+    listener.pipeline.play();
+    assert!(listener.wait(5.0, |l| l.events().contains(&Ended(1))));
+    assert!(near(listener.heard_frames(), 48_000, 1_500), "heard {}", listener.heard_frames());
+    assert!(sleeps(&listener));
+    listener.pipeline.load(item(2, fixture_buffer("sine-aac.frag.mp4", true).0), 11.0, true);
+    assert!(listener.wait(5.0, |l| l.events().contains(&Ended(2))));
+}
+
+#[test]
+fn audio_that_arrived_while_it_slept_is_there_on_play() {
+    let _serial = serial();
+    let (buffer, packets) = fixture_buffer("sine-opus.webm", false);
+    let buffer = Arc::new(buffer);
+    let listener = Listener::new();
+    listener.pipeline.load(PipelineItem { id: 1, buffer: buffer.clone(), gain: 1.0 }, 0.0, false);
+    assert!(sleeps(&listener));
+    for part in packets.chunks(50) {
+        append(&buffer, part);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    buffer.seal();
+    assert!(sleeps(&listener));
+    listener.pipeline.play();
+    assert!(listener.wait(5.0, |l| l.events().contains(&Ended(1))));
+    // All of it was in hand, so there was nothing to wait for.
+    assert_eq!(listener.events(), vec![Playing(1), Ended(1)]);
+    assert!(near(listener.heard_frames(), SONG_FRAMES, 1_500), "heard {}", listener.heard_frames());
+}
+
+#[test]
+fn a_song_named_while_asleep_joins_on() {
+    let _serial = serial();
+    let listener = Listener::new();
+    listener.pipeline.load(item(1, fixture_buffer("sine-opus.webm", true).0), 11.0, false);
+    assert!(sleeps(&listener));
+    listener.pipeline.set_next(Some(item(2, fixture_buffer("sine-opus.webm", true).0)));
+    assert!(sleeps(&listener));
+    listener.pipeline.play();
+    assert!(listener.wait(5.0, |l| l.events().contains(&Ended(2))));
+    assert_eq!(listener.events(), vec![Playing(1), Advanced(2), Playing(2), Ended(2)]);
+    assert!(near(listener.heard_frames(), 48_000 + SONG_FRAMES, 2_400), "heard {}", listener.heard_frames());
+}

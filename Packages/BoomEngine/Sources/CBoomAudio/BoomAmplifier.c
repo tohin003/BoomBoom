@@ -17,32 +17,47 @@ static const double kLookAheadSeconds = 0.0047;
 static const double kPeakSeconds[PARTS] = {0.014, 0.017, 0.008, 0.0048, 0.005};
 /// What a part may keep of the room when they compete for it, in decibels, with a flat curve: the
 /// lowest bass and the words the most, so that neither gives way when a loud song is made louder still.
-static const double kFavourDb[PARTS] = {3.4, 0.9, 0.8, 2.5, -1.4};
+static const double kFavourDb[PARTS] = {3.7, 0.9, 1.7, 3.5, -1.4};
 /// How far those shares follow the listener's curve, where it differs from its own mean over the parts.
-static const double kCurveShare = 0.4;
+static const double kCurveShare = 0.9;
 /// Where the curve is read for each part, in hertz.
 #define PLACES 3
 static const double kPlaces[PARTS * PLACES] = {35, 60, 100, 150, 220, 330, 500, 750, 1100, 1600, 2300, 3400, 5000, 8000, 12500};
 /// The level of each part is ridden: what its peaks need on average is taken away for good, over this long. A peak that needs
 /// more is turned down for its own moment only. That keeps the sound dense and the voice in its place.
-static const double kRideDownSeconds = 0.15, kRideUpSeconds = 2.5, kRideShare = 1.05;
-/// Cymbals come back from a peak a little slower, or they would tremble.
-static const double kTopReleaseSeconds = 0.080;
-/// How much more than fits the parts may add up to, and how much more for every decibel of boost: the rounding takes it off
-/// again, peak by peak, and the sound gets denser. So a boost is heard over its whole range, however loud the song came.
-static const double kExtraDb = -0.55, kExtraPerBoostDb = 0.18, kExtraPerSquareDb = 0.0042;
+static const double kRideDownSeconds = 0.15, kRideUpSeconds = 1.2, kRideShare = 1.05;
+/// After a peak a part comes back with this time constant. Without one the gain follows the wave itself and the words come
+/// out rough.
+static const double kReleaseSeconds[PARTS] = {0.050, 0.050, 0.200, 0.200, 0.200};
+/// The bass goes further down for a single peak than it must, so that a kick makes its own room and does not take the voice's.
+static const double kMomentShare[PARTS] = {1.35, 1.35, 1, 1, 1};
+/// This much of a single peak the parts above leave to the rounding and the limiter; what they need on average is ridden in full.
+static const double kStandsDb[PARTS] = {0, 0, 4.5, 4.5, 4.5};
+/// How much more than fits the parts may add up to, and how much more for every decibel of boost: the rounding and the limiter
+/// take it off again, and the sound gets denser. A song that came loud has no room left near the top of the boost; there the
+/// sound stays as loud as it can be clean.
+static const double kExtraDb = 2.2, kExtraPerBoostDb = 0.23, kExtraPerSquareDb = 0;
 /// The same with the limiter switched off: the level is ridden later, so a drum's start gets through and is rounded instead.
-static const double kSoftExtraDb = -0.73, kSoftExtraPerBoostDb = 0.162, kSoftExtraPerSquareDb = 0.0046;
+static const double kSoftExtraDb = 3.2, kSoftExtraPerBoostDb = 0.23, kSoftExtraPerSquareDb = 0;
 static const double kSoftRide = 0.6;
-/// The rounding starts a decibel under this share of the ceiling and never passes it; its gain moves over this long.
-static const double kRoundTop = 0.98, kRoundKneeDb = 1, kRoundSeconds = 0.0002;
-/// Steady tones stand 3 dB over their own power, and rounding them would be heard. Between these two it sets in.
+/// The rounding cuts what stands over this share of the ceiling. What it changes is noise, so it is shaped by frequency until the
+/// sound itself hides it, and what does not fit is left to the limiter. A sound hides noise this far under it in the same band
+/// of the ear, a little less far down in the higher ones, and less by so much for every band above and below.
+static const double kRoundTop = 0.98, kHidesDb = 13.3, kHidesPerBandDb = 6.0 / 23, kAboveDb = 10, kBelowDb = 25;
+/// A piece is too short to see the gaps between steady tones, so a longer stretch of what went before is looked at too, and may
+/// allow this many times what it hides. Where the piece alone promises more than `kDoubtful` times as much, it is wrong: there
+/// the rounding holds back, by this power of the rest.
+static const float kPastAllows = 1.5f, kDoubtful = 6, kHoldsBack = 5;
+/// Cutting and shaping undo a little of each other, so they take turns; the last turns only shape. Each cut goes a bit too far.
+enum { kTurns = 6, kLastTurns = 2 };
+static const float kPush = 1.4f;
+/// Steady tones stand 3 dB over their own power and cannot be made denser without being heard. Between these two it sets in.
 static const double kTonalDb = 3.4, kDenseDb = 4.6;
 static const double kPowerSeconds = 0.050, kDenseSeconds = 0.100;
 /// The full sound: more level for everything, and the middle of the picture (where the voice is) lifted part by part: a little
 /// at the bottom of a voice, more in its body, most where the words are, and nothing above. No narrow hump, so no honk.
 /// With everything else off, `kAloneExtraDb` more may stick out, so that no part of a loud song ends up under the song itself.
-static const double kFullDb = 1.5, kFullExtraDb = 0.3, kAloneExtraDb = 0.7, kFullMiddleDb[PARTS] = {0.5, 1.5, 2.5, 3, 0};
+static const double kFullDb = 1.5, kFullExtraDb = 0.3, kAloneExtraDb = 1.7, kFullMiddleDb[PARTS] = {0.5, 1.5, 2.5, 3, 0};
 /// It fades out from here to here, in decibels of the loudest part's peak, so that it lifts no hiss.
 static const double kFullFromDb = -50, kFullWholeDb = -38;
 static const double kNoticeSeconds = 0.010, kForgetSeconds = 0.300;
@@ -69,30 +84,41 @@ typedef struct {
 typedef struct { uint32_t head, count; double *value; uint64_t *group; } Highest;
 
 typedef struct {
-    double momentDb, rideDb, release;  // turned down for a moment; for good; what is left of the first after a group
+    double momentDb, rideDb;           // turned down for a moment; for good
     Highest peak;
     uint32_t peakSpan;                 // in groups
     int64_t *change, *middle;          // the gain less one, and what the middle gets beyond it: averaged over the look-ahead
     int64_t changeSum, middleSum;
 } Part;
 
-#define ROUND 16                       // frames the rounding takes; at most twice its two averages
-#define ROUND_RING 64                  // a power of two
+#define ROUND 512                      // frames in one piece the rounding works on, which is also its delay; a power of two
+#define HALF_ROUND (ROUND / 2)         // the pieces overlap by half
+#define PAST 2048                      // frames of the longer look, which ends with the piece; a power of two
+#define PAST_FALLS 384                 // its weight falls over the last of them
+#define EARS 26                        // bands of the ear
 
-/// Takes off what sticks out, as a gain that moves smoothly (the lowest of a few frames, averaged twice), never as a corner.
+typedef float Piece[2][ROUND];         // the two sides; as a spectrum, that of left + i right: its real and imaginary parts
+
+/// Takes off what sticks out, shaped so that the sound itself hides what that changes.
 typedef struct {
-    uint32_t span, wait;               // frames in each average; frames the measuring waits, so that the delay is ROUND
-    double knee, room;
-    Half sound[ROUND_RING];
-    double needs[ROUND_RING];
-    int64_t first[ROUND], second[ROUND], firstSum, secondSum;
-    uint32_t at, firstAt, secondAt, quiet;
+    float top;
+    float weight[ROUND], cut[ROUND], ends[ROUND], pastWeight[PAST], cosine[PAST], sine[PAST];
+    uint16_t swapped[PAST];
+    uint32_t bands;                    // as many of the ear's as the spectrum tells apart
+    uint16_t from[EARS + 1], pastFrom[EARS + 1];
+    float hides[EARS][EARS];           // how much noise in one band the power in another hides
+    float in[2][ROUND], past[2][PAST]; // the piece: its older half, then the newer
+    float carried[2][HALF_ROUND], out[2][HALF_ROUND]; // what the last piece changes in this one's older half; what is finished
+    float real[PAST], imaginary[PAST]; // room to work in
+    uint32_t at;
+    bool isCarrying;
+    double took;                       // the share the last piece took off its highest peak
 } Rounding;
 
 struct BoomAmplifier {
     double fixed;                      // whole numbers per unit of sound
     double limit;                      // what the squares of the parts' peaks may add up to: the ceiling's square
-    double rideDown, rideUp, notice, forget, glide, powerShare, denseShare;
+    double release[PARTS], rideDown, rideUp, notice, forget, glide, powerShare, denseShare;
     LowPass low[CUTS];
     uint32_t splitDelay, delay;        // frames until the parts are known; until the rounding
     uint32_t mask, at;
@@ -110,6 +136,7 @@ struct BoomAmplifier {
     Rounding rounding;
     uint32_t quietGroups, idleAfter;   // groups in a row that asked for nothing
     bool isSplitting;                  // the low-passes are running
+    uint32_t filling;                  // frames until they know all they need of a sound that was already playing
     void *memory;
 };
 
@@ -129,10 +156,58 @@ static uint32_t power_of_two_from(uint32_t value) {
     return result;
 }
 
+static void prepare_rounding(Rounding *r, double top, double sampleRate) {
+    // Zwicker's bands, in hertz.
+    static const double kEdges[EARS] = {0, 100, 200, 300, 400, 510, 630, 770, 920, 1080, 1270, 1480, 1720, 2000, 2320, 2700, 3150,
+                                        3700, 4400, 5300, 6400, 7700, 9500, 12000, 15500, 20000};
+    r->top = (float)top;
+    for (uint32_t i = 0; i < ROUND; i++) {
+        const double toEnd = fmin(i + 0.5, ROUND - i - 0.5) / ROUND, rises = pow(sin(M_PI / 2 * fmin(1, 4 * toEnd)), 2);
+        r->weight[i] = (float)(0.5 - 0.5 * cos(2 * M_PI * i / ROUND));
+        // In the older half the last piece has done its share already.
+        r->cut[i] = i < HALF_ROUND ? (float)rises : r->weight[i];
+        r->ends[i] = (float)(rises / ROUND);
+    }
+    for (uint32_t i = 0; i < PAST; i++) {
+        const uint32_t rising = PAST - PAST_FALLS;
+        r->pastWeight[i] = (float)pow(i < rising ? sin(M_PI / 2 * i / rising) : cos(M_PI / 2 * (i - rising) / PAST_FALLS), 2);
+        uint32_t back = 0;
+        for (uint32_t bit = 1, high = PAST / 2; high > 0; bit <<= 1, high >>= 1) if (i & bit) back |= high;
+        r->swapped[i] = (uint16_t)back;
+    }
+    for (uint32_t half = 1; half < PAST; half <<= 1) {
+        for (uint32_t k = 0; k < half; k++) {
+            r->cosine[half + k] = (float)cos(M_PI * k / half);
+            r->sine[half + k] = (float)-sin(M_PI * k / half);
+        }
+    }
+    double place[EARS];
+    uint32_t last = 0;
+    for (int b = 0; b < EARS && last <= HALF_ROUND; b++) {
+        uint32_t next = HALF_ROUND + 1;
+        if (b + 1 < EARS) next = (uint32_t)fmin(fmax(lround(kEdges[b + 1] / sampleRate * ROUND), 1), next);
+        if (next <= last) continue;
+        r->from[r->bands] = (uint16_t)last;
+        r->pastFrom[r->bands] = (uint16_t)lround(kEdges[b] / sampleRate * PAST);
+        place[r->bands++] = b;
+        last = next;
+    }
+    r->from[r->bands] = HALF_ROUND + 1;
+    r->pastFrom[r->bands] = PAST / 2 + 1;
+    for (uint32_t b = 0; b < r->bands; b++) {
+        for (uint32_t by = 0; by < r->bands; by++) {
+            const double away = place[b] - place[by];
+            // Above 20 kHz nothing is changed: there the limiter could not see the peaks that makes.
+            r->hides[b][by] = place[b] == EARS - 1 ? 0 : (float)pow(10, -(kHidesDb + kHidesPerBandDb * place[b] + (away > 0 ? kAboveDb : -kBelowDb) * away) / 10);
+        }
+    }
+}
+
 BoomAmplifier *boom_amplifier_create(double sampleRate, double ceiling) {
     BoomAmplifier *a = calloc(1, sizeof(BoomAmplifier));
     if (!a) return NULL;
     a->limit = ceiling * ceiling;
+    for (int b = 0; b < PARTS; b++) a->release[b] = 1 - share(kReleaseSeconds[b], sampleRate);
     a->rideDown = share(kRideDownSeconds, sampleRate);
     a->rideUp = share(kRideUpSeconds, sampleRate);
     a->notice = share(kNoticeSeconds, sampleRate);
@@ -140,13 +215,7 @@ BoomAmplifier *boom_amplifier_create(double sampleRate, double ceiling) {
     a->glide = share(kGlideSeconds, sampleRate);
     a->powerShare = share(kPowerSeconds, sampleRate);
     a->denseShare = share(kDenseSeconds, sampleRate);
-    Rounding *r = &a->rounding;
-    long span = lround(kRoundSeconds * sampleRate / 2);
-    r->span = span < 1 ? 1 : (span > ROUND / 2 ? ROUND / 2 : (uint32_t)span);
-    r->wait = ROUND - 2 * (r->span - 1);
-    r->knee = ceiling * kRoundTop * factor(-kRoundKneeDb);
-    r->room = ceiling * kRoundTop - r->knee;
-    r->quiet = 2 * ROUND;
+    prepare_rounding(&a->rounding, ceiling * kRoundTop, sampleRate);
     size_t frames = 0;
     for (int k = 0; k < CUTS; k++) {
         // Three averages of this length are 3 dB down at the cut. An odd length delays by a whole number of frames.
@@ -184,7 +253,6 @@ BoomAmplifier *boom_amplifier_create(double sampleRate, double ceiling) {
     for (int k = 0; k < CUTS; k++) { a->lowPast[k] = (Half *)(void *)memory; memory += sizeof(Half) * size; }
     for (int b = 0; b < PARTS; b++) {
         Part *p = &a->parts[b];
-        p->release = b == PARTS - 1 ? 1 - share(kTopReleaseSeconds, sampleRate) : 0;
         p->peak.value = (double *)(void *)memory; memory += sizeof(double) * a->queueSize;
         p->peak.group = (uint64_t *)(void *)memory; memory += sizeof(uint64_t) * a->queueSize;
         p->change = (int64_t *)(void *)memory; memory += sizeof(int64_t) * a->averageSpan;
@@ -227,6 +295,11 @@ static void start_splitting(BoomAmplifier *a) {
         memset(a->lowPast[k], 0, sizeof(Half) * (a->mask + 1));
     }
     a->isSplitting = true;
+    // In the middle of a song they are wrong until they are full, and whatever they did before that would click.
+    a->filling = 0;
+    for (uint32_t i = 0; i <= a->mask && a->filling == 0; i++) {
+        if (a->dry[i][0] != 0 || a->dry[i][1] != 0) a->filling = 3 * a->low[0].length + a->delay - a->splitDelay;
+    }
 }
 
 /// Nothing is turned down or lifted and nothing is about to be.
@@ -249,12 +322,12 @@ void boom_amplifier_clear(BoomAmplifier *a) {
     a->isSplitting = false;
     come_to_rest(a);
     Rounding *r = &a->rounding;
-    memset(r->sound, 0, sizeof r->sound);
-    memset(r->needs, 0, sizeof r->needs);
-    memset(r->first, 0, sizeof r->first);
-    memset(r->second, 0, sizeof r->second);
-    r->firstSum = r->secondSum = 0;
-    r->quiet = 2 * ROUND;
+    memset(r->in, 0, sizeof r->in);
+    memset(r->past, 0, sizeof r->past);
+    memset(r->out, 0, sizeof r->out);
+    r->at = 0;
+    r->isCarrying = false;
+    r->took = 0;
 }
 
 static inline Pair low_pass(LowPass *f, Count x) {
@@ -308,7 +381,7 @@ static double toward(double value, double target, double share) {
     return fabs(value - target) < 1e-4 ? target : value;
 }
 
-/// How far the sound may be rounded: peaks that stand out may, steady tones may not.
+/// How much denser the sound may be made: where peaks stand out it may, steady tones may not.
 static double density(BoomAmplifier *a) {
     a->power += (a->energy / GROUP - a->power) * a->powerShare;
     a->crest = fmax(a->whole * a->whole, a->crest * (1 - a->powerShare));
@@ -361,13 +434,13 @@ static void work_out_levels(BoomAmplifier *a, BoomAmplifierMode mode, bool full,
     for (int b = 0; b < PARTS; b++) {
         Part *p = &a->parts[b];
         double needed = peaks[b] > level ? 20 * log10(peaks[b] / level) : 0;
-        double moment = p->momentDb * p->release;
+        double moment = p->momentDb * a->release[b];
         if (moment < 1e-3) moment = 0;
         if (needed > moment) moment = needed;
         p->momentDb = moment;
         p->rideDb += (moment - p->rideDb) * (moment > p->rideDb ? rideDown : rideUp);
         if (moment == 0 && p->rideDb < 1e-3) p->rideDb = 0;
-        double reduction = fmax(moment, kRideShare * p->rideDb);
+        double reduction = fmax(kMomentShare[b] * moment - kStandsDb[b], kRideShare * p->rideDb);
         double gain = reduction > 0 ? all * factor(-reduction) : all;
         double change = gain - 1, more = gain * (middle[b] - 1);
         if (change != 0 || more != 0) isQuiet = false;
@@ -387,39 +460,174 @@ static void work_out_levels(BoomAmplifier *a, BoomAmplifierMode mode, bool full,
     else if (a->quietGroups < a->idleAfter) a->quietGroups += 1;
 }
 
-/// The rounding, in place, ROUND frames later. Returns the most it takes off, as a share.
-static double round_peaks(Rounding *r, float *left, float *right, uint32_t frames, double dense) {
-    const uint32_t mask = ROUND_RING - 1, span = r->span, window = 2 * span - 1;
-    double most = 0;
-    for (uint32_t n = 0; n < frames; n++) {
-        const uint32_t at = r->at;
-        r->at = (at + 1) & mask;
-        r->sound[at] = (Half){left[n], right[n]};
-        const Half measured = r->sound[(at - r->wait) & mask];
-        const double peak = fmaxf(fabsf(measured[0]), fabsf(measured[1]));
-        double need = 0;
-        if (peak > r->knee && dense > 0) need = dense * (1 - (r->knee + r->room * tanh((peak - r->knee) / r->room)) / peak);
-        r->needs[at] = need;
-        r->quiet = need > 0 ? 0 : r->quiet + (r->quiet < 2 * ROUND);
-        Half out = r->sound[(at - ROUND) & mask];
-        if (r->quiet < 2 * ROUND) {
-            double held = 0;
-            for (uint32_t back = 0; back < window; back++) held = fmax(held, r->needs[(at - back) & mask]);
-            int64_t whole = (int64_t)(0x1p40 * held);
-            r->firstSum += whole - r->first[r->firstAt];
-            r->first[r->firstAt] = whole;
-            r->firstAt = r->firstAt + 1 == span ? 0 : r->firstAt + 1;
-            r->secondSum += r->firstSum - r->second[r->secondAt];
-            r->second[r->secondAt] = r->firstSum;
-            r->secondAt = r->secondAt + 1 == span ? 0 : r->secondAt + 1;
-            const double missing = (double)r->secondSum * 0x1p-40 / (span * span);
-            if (missing > most) most = missing;
-            out *= (float)(1 - missing);
-        }
-        left[n] = out[0];
-        right[n] = out[1];
+/// The spectrum, in place. With the two parts handed in swapped it goes back, `size` times too large.
+static void transform(const Rounding *r, float *restrict real, float *restrict imaginary, uint32_t size) {
+    for (uint32_t i = 0; i < size; i++) {
+        const uint32_t j = r->swapped[i] / (PAST / size);
+        if (i >= j) continue;
+        const float a = real[i], b = imaginary[i];
+        real[i] = real[j];
+        imaginary[i] = imaginary[j];
+        real[j] = a;
+        imaginary[j] = b;
     }
-    return most;
+    for (uint32_t half = 1; half < size; half <<= 1) {
+        const float *restrict c = r->cosine + half, *restrict s = r->sine + half;
+        for (uint32_t start = 0; start < size; start += 2 * half) {
+            float *restrict ar = real + start, *restrict ai = imaginary + start, *restrict br = ar + half, *restrict bi = ai + half;
+            for (uint32_t k = 0; k < half; k++) {
+                const float tr = br[k] * c[k] - bi[k] * s[k], ti = br[k] * s[k] + bi[k] * c[k];
+                br[k] = ar[k] - tr;
+                bi[k] = ai[k] - ti;
+                ar[k] += tr;
+                ai[k] += ti;
+            }
+        }
+    }
+}
+
+/// Each side's power in the ear's bands, from a spectrum of left + i right.
+static void powers(const Rounding *r, const float *real, const float *imaginary, uint32_t size, float power[2][EARS]) {
+    const uint16_t *from = size == PAST ? r->pastFrom : r->from;
+    for (uint32_t b = 0; b < r->bands; b++) {
+        float left = 0, right = 0;
+        for (uint32_t k = from[b]; k < from[b + 1]; k++) {
+            const uint32_t m = (size - k) & (size - 1);
+            const float lr = real[k] + real[m], li = imaginary[k] - imaginary[m];
+            const float rr = imaginary[k] + imaginary[m], ri = real[m] - real[k];
+            left += lr * lr + li * li;
+            right += rr * rr + ri * ri;
+        }
+        power[0][b] = left;
+        power[1][b] = right;
+    }
+}
+
+/// How much noise the piece hides in each band, on each side.
+static void hidden_noise(Rounding *r, float room[2][EARS]) {
+    float now[2][EARS], past[2][EARS];
+    for (uint32_t i = 0; i < ROUND; i++) {
+        r->real[i] = r->in[0][i] * r->weight[i];
+        r->imaginary[i] = r->in[1][i] * r->weight[i];
+    }
+    transform(r, r->real, r->imaginary, ROUND);
+    powers(r, r->real, r->imaginary, ROUND, now);
+    for (uint32_t i = 0; i < PAST; i++) {
+        r->real[i] = r->past[0][i] * r->pastWeight[i];
+        r->imaginary[i] = r->past[1][i] * r->pastWeight[i];
+    }
+    transform(r, r->real, r->imaginary, PAST);
+    powers(r, r->real, r->imaginary, PAST, past);
+    for (int c = 0; c < 2; c++) {
+        float allNow = 0, allPast = 1e-9f, doubt = 0;
+        for (uint32_t b = 0; b < r->bands; b++) {
+            allNow += now[c][b];
+            allPast += past[c][b];
+        }
+        for (uint32_t b = 0; b < r->bands; b++) {
+            float byNow = 0, byPast = 0;
+            for (uint32_t by = 0; by < r->bands; by++) {
+                byNow += r->hides[b][by] * now[c][by];
+                byPast += r->hides[b][by] * past[c][by];
+            }
+            // A drum that has just begun is as loud in the longer look as it is now.
+            byPast *= allNow / allPast;
+            if (byPast > 0) doubt = fmaxf(doubt, byNow / byPast);
+            room[c][b] = fminf(byNow, kPastAllows * byPast);
+        }
+        if (doubt <= kDoubtful) continue;
+        const float less = powf(doubt / kDoubtful, -kHoldsBack);
+        for (uint32_t b = 0; b < r->bands; b++) room[c][b] *= less;
+    }
+}
+
+/// Shapes a change so that it stays under `room` in every band.
+static void shape(const Rounding *r, Piece change, float room[2][EARS]) {
+    float power[2][EARS];
+    transform(r, change[0], change[1], ROUND);
+    powers(r, change[0], change[1], ROUND, power);
+    for (uint32_t b = 0; b < r->bands; b++) {
+        const float left = power[0][b] > room[0][b] ? sqrtf(room[0][b] / power[0][b]) : 1;
+        const float right = power[1][b] > room[1][b] ? sqrtf(room[1][b] / power[1][b]) : 1;
+        const float same = (left + right) / 2, other = (left - right) / 2;
+        for (uint32_t k = r->from[b]; k < r->from[b + 1]; k++) {
+            const uint32_t m = (ROUND - k) & (ROUND - 1);
+            const float kr = change[0][k], ki = change[1][k], mr = change[0][m], mi = change[1][m];
+            change[0][k] = same * kr + other * mr;
+            change[1][k] = same * ki - other * mi;
+            change[0][m] = same * mr + other * kr;
+            change[1][m] = same * mi - other * ki;
+        }
+    }
+    transform(r, change[1], change[0], ROUND);
+    for (int c = 0; c < 2; c++) for (uint32_t i = 0; i < ROUND; i++) change[c][i] *= r->ends[i];
+}
+
+/// What to add to the piece so that its peaks come down; less of it where the sound is not dense.
+static void work_out_change(Rounding *r, Piece change, float dense) {
+    float room[2][EARS], power[2][EARS], over = 0;
+    hidden_noise(r, room);
+    memset(change, 0, sizeof(Piece));
+    for (int turn = 0; turn < kTurns; turn++) {
+        for (int c = 0; c < 2 && turn < kTurns - kLastTurns; c++) {
+            for (uint32_t i = 0; i < ROUND; i++) {
+                const float is = r->in[c][i] + change[c][i];
+                change[c][i] += kPush * (fminf(fmaxf(is, -r->top), r->top) - is) * r->cut[i];
+            }
+        }
+        shape(r, change, room);
+    }
+    // Bringing its ends to nothing has spread the change a little again: where that is too much, all of it is turned down.
+    memcpy(r->real, change[0], sizeof change[0]);
+    memcpy(r->imaginary, change[1], sizeof change[1]);
+    transform(r, r->real, r->imaginary, ROUND);
+    powers(r, r->real, r->imaginary, ROUND, power);
+    for (int c = 0; c < 2; c++) for (uint32_t b = 0; b < r->bands; b++) {
+        if (room[c][b] > 0) over = fmaxf(over, power[c][b] / room[c][b]);
+    }
+    const float share = over > 1 ? dense / sqrtf(over) : dense;
+    for (int c = 0; c < 2 && share < 1; c++) for (uint32_t i = 0; i < ROUND; i++) change[c][i] *= share;
+}
+
+/// Half a piece has come in: finishes the older half.
+static void round_piece(Rounding *r, float dense) {
+    const size_t half = HALF_ROUND * sizeof(float);
+    float was = 0, peak = 0, is = 0;
+    for (int c = 0; c < 2; c++) {
+        memmove(r->past[c], r->past[c] + HALF_ROUND, sizeof r->past[c] - half);
+        memcpy(r->past[c] + PAST - HALF_ROUND, r->in[c] + HALF_ROUND, half);
+        for (uint32_t i = 0; i < HALF_ROUND; i++) was = fmaxf(was, fabsf(r->in[c][i]));
+        for (uint32_t i = 0; i < HALF_ROUND && r->isCarrying; i++) r->in[c][i] += r->carried[c][i];
+        for (uint32_t i = 0; i < ROUND; i++) peak = fmaxf(peak, fabsf(r->in[c][i]));
+    }
+    r->isCarrying = dense > 0 && peak > r->top;
+    Piece change;
+    if (r->isCarrying) work_out_change(r, change, dense);
+    for (int c = 0; c < 2; c++) {
+        memcpy(r->out[c], r->in[c], half);
+        if (r->isCarrying) {
+            for (uint32_t i = 0; i < HALF_ROUND; i++) r->out[c][i] += change[c][i];
+            memcpy(r->carried[c], change[c] + HALF_ROUND, half);
+        }
+        for (uint32_t i = 0; i < HALF_ROUND; i++) is = fmaxf(is, fabsf(r->out[c][i]));
+        memcpy(r->in[c], r->in[c] + HALF_ROUND, half);
+    }
+    r->took = is < was ? 1 - is / was : 0;
+}
+
+/// The rounding, in place, ROUND frames later. Returns the share it takes off the highest peak.
+static double round_peaks(Rounding *r, float *left, float *right, uint32_t frames, double dense) {
+    for (uint32_t n = 0; n < frames; n++) {
+        r->in[0][HALF_ROUND + r->at] = left[n];
+        r->in[1][HALF_ROUND + r->at] = right[n];
+        left[n] = r->out[0][r->at];
+        right[n] = r->out[1][r->at];
+        if (++r->at < HALF_ROUND) continue;
+        r->at = 0;
+        // Only held notes must not be rounded; everything between them and a full band may.
+        round_piece(r, (float)fmin(1, 3 * dense));
+    }
+    return r->took;
 }
 
 /// What a reduction to `1 - share` comes to in decibels.
@@ -442,6 +650,7 @@ double boom_amplifier_process(
     if (mode == BoomAmplifierOff && !full && a->full == 0 && a->quietGroups >= a->idleAfter) {
         // Only the delay.
         a->isSplitting = false;
+        a->group += 1;                 // something has been heard: from now on there is something to glide from
         for (uint32_t n = 0; n < frames; n++) {
             a->dry[a->at] = (Half){left[n], right[n]};
             Half out = a->dry[(a->at - a->delay) & mask];
@@ -521,7 +730,9 @@ double boom_amplifier_process(
         done += count;
         if (a->inGroup == GROUP) {
             a->inGroup = 0;
-            work_out_levels(a, mode, full, boostDb);
+            a->filling -= a->filling < GROUP ? a->filling : GROUP;
+            if (a->filling > 0) work_out_levels(a, BoomAmplifierOff, false, 0);
+            else work_out_levels(a, mode, full, boostDb);
         }
     }
     return decibels_off(most) + decibels_off(round_peaks(&a->rounding, left, right, frames, a->dense));
