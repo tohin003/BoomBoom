@@ -1,16 +1,18 @@
 using BoomBoom.Core;
 using BoomBoom.Engine;
 using BoomBoom.Logic;
+using BoomBoom.Logic.Pages;
 using BoomBoom.UI;
+using BoomBoom.UI.Design;
 using BoomBoom.Web;
 using Microsoft.UI.Xaml;
 
 namespace BoomBoom;
 
-public partial class App : Application
+public partial class App : Application, ISystemShell
 {
     /// What plays the music, from the first moment to the last: made and ended together.
-    private sealed record Machinery(FileKeyValueStore Storage, NetworkWatch Network, HiddenTab Tab, BoomRuntime Runtime, PlayTrace? PlayTrace);
+    private sealed record Machinery(IMusicApi Api, FileKeyValueStore Storage, NetworkWatch Network, HiddenTab Tab, BoomRuntime Runtime, PlayTrace? PlayTrace);
 
     private readonly AppOptions options;
     private ShellWindow? window;
@@ -33,7 +35,9 @@ public partial class App : Application
             return;
         }
         if (!options.IsPreview) machinery = StartMachinery();
-        window = new ShellWindow(options, PrototypePages.All);
+        window = new ShellWindow(options, options.IsPreview ? PreviewServices() : machinery is { } made ? ServicesOf(made) : null, this);
+        // Someone looks at BoomBoom again: other devices may have changed My Top 100 meanwhile.
+        if (window.IsSeen is { } isSeen) isSeen.Changed += seen => { if (seen) machinery?.Runtime.LookSoon(); };
         window.Closed += (_, _) => End();
         if (machinery is { } running)
         {
@@ -59,6 +63,49 @@ public partial class App : Application
         }
     }
 
+    public void OpenUrl(string address)
+    {
+        if (Uri.TryCreate(address, UriKind.Absolute, out var page) && page.Scheme is "https" or "http") Open(page.AbsoluteUri);
+    }
+
+    public void OpenDataFolder() => Open(options.DataFolder);
+
+    /// Closing the window only hides it while the icon by the clock is there.
+    public void Quit()
+    {
+        if (parts is null) window?.Close();
+        else parts.Quit();
+    }
+
+    private static void Open(string what)
+    {
+        try
+        {
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(what) { UseShellExecute = true });
+        }
+        catch (Exception error)
+        {
+            // No browser, or a folder that is not there yet.
+            Trace.Fault("opening a page or a folder", error);
+        }
+    }
+
+    private static AppServices ServicesOf(Machinery running)
+    {
+        var runtime = running.Runtime;
+        return new AppServices(running.Api, runtime.Player, runtime.Equalizer, runtime.Session, runtime.Cache, runtime.Downloads,
+            runtime.Listening, runtime.Playlists, runtime.Updates, runtime.TopSharing);
+    }
+
+    private AppServices PreviewServices()
+    {
+        var api = new PreviewMusicApi(failsBrowsing: options.Fails,
+            delayOverride: options.IsSlow ? (_, _) => TimeSpan.FromHours(1) : null);
+        var services = AppServices.Preview(api, PreviewMusicApi.Account);
+        PreviewListening.Seed(services, api.Catalog);
+        return services;
+    }
+
     private string BrowserFolder => Path.Combine(options.DataFolder, "Browser");
 
     private Machinery? StartMachinery()
@@ -78,7 +125,7 @@ public partial class App : Application
             _ = SetSpeakerAngleAsync(runtime);
             if (options.Play is { } song) runtime.Player.Play(new Song(song, song));
             else if (options.PlayFile is { } file) _ = FilePlayer.PlayAsync(runtime, native, options.DataFolder, file);
-            return new Machinery(storage, network, tab, runtime, options.TraceFile is null ? null : new PlayTrace(runtime, native, tab));
+            return new Machinery(api, storage, network, tab, runtime, options.TraceFile is null ? null : new PlayTrace(runtime, native, tab));
         }
         catch (Exception error)
         {

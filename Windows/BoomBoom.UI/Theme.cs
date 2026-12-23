@@ -37,11 +37,15 @@ public static class Theme
         return element;
     }
 
+    private static readonly Windows.UI.ViewManagement.AccessibilitySettings Accessibility = new();
+    /// Every row asks for the same few. Not in high contrast, where the listener can change the colours.
+    private static readonly Dictionary<(string Key, string Theme), Brush> Found = [];
+
     public static Brush Brush(string key, ElementTheme theme)
     {
-        var name = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast ? "HighContrast"
-            : theme == ElementTheme.Light ? "Light" : "Default";
-        return Find(Application.Current.Resources, key, name) ?? (Brush)Application.Current.Resources[key];
+        var name = Accessibility.HighContrast ? "HighContrast" : theme == ElementTheme.Light ? "Light" : "Default";
+        if (name != "HighContrast" && Found.TryGetValue((key, name), out var known)) return known;
+        return Found[(key, name)] = Find(Application.Current.Resources, key, name) ?? (Brush)Application.Current.Resources[key];
     }
 
     private static Brush? Find(ResourceDictionary dictionary, string key, string theme)

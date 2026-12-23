@@ -1,5 +1,7 @@
 [
-  { "name": "home", "page": "home", "ids": ["Shell.TitleBar", "Shell.Navigation", "Page.home", "home.Title", "home.Play", "home.List", "Row.1"] },
-  { "name": "search", "click": "Nav.search", "ids": ["Page.search", "search.List"] },
-  { "name": "library", "click": "Nav.library", "ids": ["Page.library", "library.List"] }
+  { "name": "home", "page": "home", "ids": ["Shell.TitleBar", "Shell.Navigation", "Shell.Search", "Nav.home", "Nav.top", "Nav.account", "Page.home", "home.Title", "home.List", "home.TopPicks", "card.song", "Shelf.quick"] },
+  { "name": "home-playing", "click": "card.song", "ids": ["Page.home", "player.playPause"] },
+  { "name": "home-small", "page": "home --size 900x600", "ids": ["Page.home", "home.Title", "Shelf.quick"] },
+  { "name": "home-failed", "page": "home --fail", "ids": ["Page.home", "home.Failed", "home.Retry"] },
+  { "name": "home-loading", "page": "home --slow", "ids": ["Page.home", "home.Title", "home.Loading"] }
 ]
