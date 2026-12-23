@@ -81,9 +81,9 @@ internal sealed class WebSessionProvider(HiddenTab tab) : IInnerTubeSessionProvi
         if (known.Page.ClientVersion is not { } version)
         {
             var start = await bootstrap.CurrentSessionAsync(cancel).ConfigureAwait(false);
-            return start with { Cookies = known.Cookies, UserAgent = known.UserAgent };
+            return start with { Cookies = known.Cookies, UserAgent = known.UserAgent, Profile = known.Profile };
         }
         return new InnerTubeSession(version, known.Page.VisitorData, known.Page.Language ?? "en", known.Page.Region ?? "US",
-            known.UserAgent, known.Cookies, known.Page.AuthUser ?? "0", known.Page.OnBehalfOfUser);
+            known.UserAgent, known.Cookies, known.Page.AuthUser ?? "0", known.Page.OnBehalfOfUser, known.Profile);
     }
 }

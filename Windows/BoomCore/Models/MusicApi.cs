@@ -9,6 +9,10 @@ namespace BoomBoom.Core;
 /// </summary>
 public interface IMusicApi
 {
+    /// <summary>The same service for requests that may go out as one browser profile's account only: while another profile is
+    /// active they are not sent, and throw <see cref="MusicApiException.SignedOut"/>.</summary>
+    IMusicApi ForProfile(string profile) => this;
+
     Task<IReadOnlyList<SearchSuggestion>> SearchSuggestionsAsync(string input, CancellationToken cancel = default);
     Task<SearchResults> SearchAsync(string query, SearchFilter? filter, CancellationToken cancel = default);
     Task<SongsOrItemsContinuation> SearchContinuationAsync(string token, CancellationToken cancel = default);

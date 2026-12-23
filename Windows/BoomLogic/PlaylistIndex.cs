@@ -147,9 +147,13 @@ internal static class OwnPlaylists
     /// The listener's own playlists (not "Liked music" and the like), each once. Throws unless every page of the list was
     /// read, so that nobody decides on a part of it.
     /// </summary>
-    public static async Task<IReadOnlyList<PlaylistItem>> OwnPlaylistsAsync(this IMusicApi api, CancellationToken cancel = default)
+    /// <param name="check">Called around every request; what it throws ends the reading.</param>
+    public static async Task<IReadOnlyList<PlaylistItem>> OwnPlaylistsAsync(this IMusicApi api,
+        CancellationToken cancel = default, Action? check = null)
     {
+        check?.Invoke();
         var page = await api.LibraryAsync(LibrarySection.Playlists, cancel);
+        check?.Invoke();
         List<MusicItem> items = [.. page.Shelves.SelectMany(it => it.Items)];
         var tokens = new HashSet<string>();
         while (page.Continuation is { } token)
@@ -157,22 +161,13 @@ internal static class OwnPlaylists
             if (!tokens.Add(token) || tokens.Count > MostLibraryPages)
                 throw new MusicApiException.Unreadable("library continuation does not end");
             page = await api.BrowseContinuationAsync(token, cancel);
+            check?.Invoke();
             items.AddRange(page.Shelves.SelectMany(it => it.Items));
         }
         return [.. items.OfType<MusicItem.OfPlaylist>().Select(it => it.Playlist)
             .Where(it => PlaylistIndex.Plain(it.Id).StartsWith("PL", StringComparison.Ordinal))
             .DistinctBy(it => PlaylistIndex.Plain(it.Id))];
     }
-}
-
-/// <summary>The text of the playlist the app keeps for My Top 100. Its writing and reading join here with the sharing.</summary>
-internal static partial class SharedTopText
-{
-    private const string Marker = "BoomBoomTop100";
-
-    /// <summary>Whether a playlist with this description is the one the app keeps.</summary>
-    public static bool IsOurs(string? description) =>
-        description?.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Contains(Marker) == true;
 }
 
 [JsonSerializable(typeof(Dictionary<string, HashSet<string>>))]

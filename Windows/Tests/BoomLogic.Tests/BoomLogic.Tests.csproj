@@ -12,4 +12,9 @@
     <ProjectReference Include="../../BoomCore/BoomCore.csproj" />
     <ProjectReference Include="../../BoomLogic/BoomLogic.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The same texts every platform reads and writes, linked in place. -->
+    <None Include="../../../Android/logic/src/test/resources/shared-top-records.json"
+          Link="Fixtures/shared-top-records.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

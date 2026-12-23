@@ -5,14 +5,15 @@ namespace BoomBoom.Logic;
 /// <param name="IsGone">The account signed out before its handle was known. No later one can be told to be the same.</param>
 internal sealed record ListeningOwner(string? Handle = null, string? Profile = null, bool IsGone = false);
 
-/// <summary>What was played with one of the listener's accounts: the counts and the songs kept out.</summary>
+/// <summary>What was played with one of the listener's accounts: the counts, the songs kept out, what is known of its list.</summary>
 /// <param name="Id">Also the id of the collection its songs are kept in on this computer.</param>
 /// <param name="Listens">Every song counted, most recently played first.</param>
-internal sealed record ListeningPart(string Id, ListeningOwner Owner, IReadOnlyList<Listen> Listens, IReadOnlySet<string> KeptOut)
+internal sealed record ListeningPart(
+    string Id, ListeningOwner Owner, IReadOnlyList<Listen> Listens, IReadOnlySet<string> KeptOut, SharedTop Shared)
 {
     public const int MostListens = 2000;
 
-    public static ListeningPart Empty(string id) => new(id, new ListeningOwner(), [], new HashSet<string>());
+    public static ListeningPart Empty(string id) => new(id, new ListeningOwner(), [], new HashSet<string>(), SharedTop.New());
 
     /// <summary>Past <see cref="MostListens"/> songs, the least played (oldest first) are forgotten.</summary>
     public ListeningPart Bounded()
@@ -37,6 +38,10 @@ internal sealed record ListeningPart(string Id, ListeningOwner Owner, IReadOnlyL
 internal sealed record ListeningBook(ListeningPart Part, IReadOnlyList<ListeningPart> Others)
 {
     public IEnumerable<ListeningPart> Parts => Others.Prepend(Part);
+
+    /// <summary>Changes the part with this id. One that is gone by now stays gone.</summary>
+    public ListeningBook Change(string id, Func<ListeningPart, ListeningPart> change) =>
+        new(Part.Id == id ? change(Part) : Part, [.. Others.Select(it => it.Id == id ? change(it) : it)]);
 
     public bool IsSameAs(ListeningBook other) => Part == other.Part && Others.SequenceEqual(other.Others);
 

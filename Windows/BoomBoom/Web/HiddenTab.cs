@@ -73,7 +73,8 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
     }
 
     /// <summary>What the data client needs to act as this tab.</summary>
-    internal readonly record struct Session(PageSession Page, IReadOnlyDictionary<string, string> Cookies, string UserAgent)
+    internal readonly record struct Session(PageSession Page, IReadOnlyDictionary<string, string> Cookies, string UserAgent,
+        string Profile)
     {
         public override string ToString() => Page.ToString();
     }
@@ -399,7 +400,7 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
                 return null;
             }
             NoteCookies(cookies);
-            return new Session(page, cookies, agent);
+            return new Session(page, cookies, agent, ActiveProfileId);
         }
         return null;
     }

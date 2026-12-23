@@ -57,7 +57,7 @@ public class AppServicesTests
         public void Reload() { }
     }
 
-    private sealed class AccountApi : StubApi
+    private class AccountApi : StubApi
     {
         public override Task<Account?> AccountAsync(CancellationToken cancel = default) =>
             Task.FromResult<Account?>(new Account("Me", "@me"));
@@ -101,6 +101,64 @@ public class AppServicesTests
         Assert.Equal(1, feed.Looks);
         Assert.True(File.Exists(Path.Combine(folder, "Listening.json")));
         Assert.True(File.Exists(Path.Combine(folder, "Playlists.json")));
+    });
+
+    /// <summary>The account already holds another device's list.</summary>
+    private sealed class SharedAccountApi : AccountApi
+    {
+        private string text = SharedTopText.Write([new TopRecord("theOther", 1_700_000_000, [new("aaaaaaaaaaa", 4)], [])]);
+
+        public int LibraryRequests { get; private set; }
+        public int HistoryRequests { get; private set; }
+
+        public override Task<BrowsePage> HistoryAsync(CancellationToken cancel = default)
+        {
+            HistoryRequests++;
+            return base.HistoryAsync(cancel);
+        }
+
+        public override Task<BrowsePage> LibraryAsync(LibrarySection section, CancellationToken cancel = default)
+        {
+            LibraryRequests++;
+            return Task.FromResult(new BrowsePage(Shelves: [new Shelf("p", "Playlists", ShelfLayout.List,
+                Items: [new MusicItem.OfPlaylist(new PlaylistItem("PL1", "My Top 100"))])]));
+        }
+
+        public override Task<PlaylistPage> PlaylistAsync(string id, CancellationToken cancel = default) => Task.FromResult(
+            new PlaylistPage(new PlaylistItem(id, "My Top 100"), text, Tracks: [new Song("aaaaaaaaaaa", "A", SetVideoId: "1")], IsEditable: true));
+
+        public override Task EditPlaylistAsync(string id, string? title, string? description, PlaylistPrivacy? privacy,
+            CancellationToken cancel = default)
+        {
+            text = description ?? text;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public void TheRunningAppShowsTheAccountsListAndLooksAgainWhenItsWindowIsShown() => CaptureRig.Run(async rig =>
+    {
+        var api = new SharedAccountApi();
+        using var runtime = new BoomRuntime(api, rig.Tab, new SignedIn(), rig.Native, rig.Network, rig.Storage,
+            Path.Combine(rig.Folder, "data"), time: rig.Clock);
+        runtime.Start();
+        rig.Pass(1);
+        // Nothing is made up from the history: it would count on the other devices too.
+        Assert.Equal(["aaaaaaaaaaa"], runtime.Listening.Top.Select(it => it.Id));
+        Assert.Empty(runtime.Listening.Listens);
+        Assert.Equal(0, api.HistoryRequests);
+        Assert.False(runtime.Playlists.IsSaved("aaaaaaaaaaa"));
+
+        runtime.Player.OnListen!(new Song("bbbbbbbbbbb", "B"));
+        var asked = api.LibraryRequests;
+        runtime.LookSoon();
+        rig.Pass(1);
+        Assert.Equal(asked, api.LibraryRequests);
+        rig.Pass(120);
+        runtime.LookSoon();
+        rig.Pass(1);
+        Assert.Equal(asked + 1, api.LibraryRequests);
+        Assert.Equal(2, SharedTopText.Read((await api.PlaylistAsync("PL1")).Description).Count);
     });
 
     private sealed class Events : IPlaybackEngineDelegate

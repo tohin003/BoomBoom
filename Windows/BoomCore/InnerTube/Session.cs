@@ -16,7 +16,9 @@ public sealed record InnerTubeSession(
     // X-Goog-AuthUser: which of the browser's Google accounts.
     string AuthUser = "0",
     // A brand account's id (DELEGATED_SESSION_ID), sent as context.user.onBehalfOfUser.
-    string? OnBehalfOfUser = null)
+    string? OnBehalfOfUser = null,
+    // The browser profile the cookies are from. Never sent.
+    string? Profile = null)
 {
     /// The hidden browser and the data client present themselves as desktop Safari, so both get the same web app.
     /// (The page script and the web app do not mind that the WebView is really Chromium.)

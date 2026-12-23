@@ -34,14 +34,35 @@ public sealed class InnerTubeClient : IMusicApi
     private readonly TimeProvider time;
 
     /// Artist pages subscribe through a channel id that can differ from the page's browse id.
-    private readonly ConcurrentDictionary<string, string> subscribeIds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> subscribeIds;
 
     public InnerTubeClient(IInnerTubeSessionProviding sessionProvider, HttpMessageHandler? handler = null, TimeProvider? time = null)
     {
         this.sessionProvider = sessionProvider;
+        subscribeIds = new(StringComparer.Ordinal);
         // The time limit is set per call, below.
         http = new HttpClient(handler ?? DefaultHandler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
         this.time = time ?? TimeProvider.System;
+    }
+
+    private InnerTubeClient(InnerTubeClient all, string profile)
+    {
+        sessionProvider = new OneProfile(all.sessionProvider, profile);
+        http = all.http;
+        time = all.time;
+        subscribeIds = all.subscribeIds;
+    }
+
+    public IMusicApi ForProfile(string profile) => new InnerTubeClient(this, profile);
+
+    /// Compares with the very cookies a request is sent with, so no switch of accounts can come between.
+    private sealed class OneProfile(IInnerTubeSessionProviding all, string profile) : IInnerTubeSessionProviding
+    {
+        public async Task<InnerTubeSession> CurrentSessionAsync(CancellationToken cancel = default)
+        {
+            var session = await all.CurrentSessionAsync(cancel).ConfigureAwait(false);
+            return session.Profile == profile ? session : throw new MusicApiException.SignedOut();
+        }
     }
 
     // Search

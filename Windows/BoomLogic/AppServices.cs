@@ -7,7 +7,8 @@ namespace BoomBoom.Logic;
 public sealed class AppServices
 {
     public AppServices(IMusicApi api, PlayerStore player, EqualizerStore equalizer, SessionStore session, CacheStore cache,
-        DownloadStore downloads, ListeningStore? listening = null, PlaylistIndex? playlists = null, UpdateStore? updates = null)
+        DownloadStore downloads, ListeningStore? listening = null, PlaylistIndex? playlists = null, UpdateStore? updates = null,
+        TopSharing? topSharing = null)
     {
         Api = api;
         Player = player;
@@ -18,6 +19,7 @@ public sealed class AppServices
         Listening = listening ?? new ListeningStore(downloads, new InMemoryKeyValueStore());
         Playlists = playlists ?? new PlaylistIndex(api);
         Updates = updates;
+        TopSharing = topSharing;
         player.OnListen = song => Listening.Record(song);
     }
 
@@ -34,6 +36,8 @@ public sealed class AppServices
     public PlaylistIndex Playlists { get; }
     /// <summary>Newer versions of the app.</summary>
     public UpdateStore? Updates { get; }
+    /// <summary>Keeps My Top 100 the same on the listener's devices. Null in previews.</summary>
+    public TopSharing? TopSharing { get; }
 
     /// <summary>
     /// A silent, self-contained set for previews and UI work: the given data source (canned data), a player that keeps
