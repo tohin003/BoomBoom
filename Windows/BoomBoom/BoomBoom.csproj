@@ -38,6 +38,8 @@
     <ProjectReference Include="../BoomCore/BoomCore.csproj" />
     <ProjectReference Include="../BoomLogic/BoomLogic.csproj" />
     <ProjectReference Include="../BoomBoom.UI/BoomBoom.UI.csproj" />
+    <!-- On Windows the packages list everything in Assets already; twice is an error there. -->
+    <Content Remove="Assets/BoomBoom.ico" />
     <Content Include="Assets/BoomBoom.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../native/boomcore.dll" Link="boomcore.dll" CopyToOutputDirectory="PreserveNewest"
              Condition="Exists('../native/boomcore.dll')" />

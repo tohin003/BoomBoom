@@ -5,12 +5,19 @@ use std::path::PathBuf;
 fn main() {
     let shared = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Packages/BoomEngine/Sources/CBoomAudio");
     let shared = shared.canonicalize().expect("the shared C folder (Packages/BoomEngine/Sources/CBoomAudio) is missing");
+    // cl and clang-cl cannot open the `\\?\` paths `canonicalize` gives on Windows.
+    #[cfg(windows)]
+    let shared = PathBuf::from(shared.to_string_lossy().trim_start_matches(r"\\?\"));
     let files = ["BoomRing.c", "BoomRenderer.c", "BoomDSP.c", "BoomHRIR.c", "BoomEqualizer.c", "BoomAmplifier.c", "BoomLoudness.c"];
 
     let mut build = cc::Build::new();
     build.include(shared.join("include")).include(&shared).std("c11").warnings(true);
     for file in files {
         build.file(shared.join(file));
+    }
+    // Microsoft's own compiler has neither C11 atomics nor the vector types these files use; clang-cl has both.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        build.compiler("clang-cl").define("_USE_MATH_DEFINES", None);
     }
     // The sound processor's arithmetic is the same on both platforms; release builds are optimised either way.
     build.opt_level(3);
@@ -20,7 +27,7 @@ fn main() {
     for file in files.iter().chain(["BoomHRIR.h", "BoomEqualizer.h", "BoomAmplifier.h", "BoomLoudness.h"].iter()) {
         println!("cargo:rerun-if-changed={}", shared.join(file).display());
     }
-    for header in ["BoomDSP.h", "BoomRenderer.h", "BoomRing.h"] {
+    for header in ["BoomDSP.h", "BoomRenderer.h", "BoomRing.h", "BoomSound.h"] {
         println!("cargo:rerun-if-changed={}", shared.join("include").join(header).display());
     }
 
