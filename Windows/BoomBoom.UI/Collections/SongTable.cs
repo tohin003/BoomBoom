@@ -104,9 +104,11 @@ public sealed partial class SongTable : Grid
         args.Handled = true;
         var container = args.ItemContainer;
         container.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        container.Padding = new Thickness(Theme.Margin - 8, 0, Theme.Margin - 8, 0);
+        container.Padding = new Thickness(Theme.Margin, 0, Theme.Margin - 8, 0);
         var isTitle = args.Item is string;
         container.IsHitTestVisible = container.IsTabStop = !isTitle;
+        // On the container: a plain panel is not in UI Automation's tree.
+        AutomationProperties.SetAutomationId(container, isTitle ? "" : "row.song");
         if (args.Item is string title)
         {
             slot.Content = Ui.Header(title);
@@ -177,6 +179,8 @@ public sealed partial class SongTable : Grid
         private readonly UiContext context;
         private readonly SongTableOptions options;
         private readonly TextBlock number = new() { Width = 32, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        private readonly Grid numbered = new() { VerticalAlignment = VerticalAlignment.Center };
+        private readonly Button playButton;
         private readonly Grid picture = new() { VerticalAlignment = VerticalAlignment.Center };
         private readonly Cover cover = new();
         private readonly CoverVeil veil;
@@ -192,7 +196,6 @@ public sealed partial class SongTable : Grid
         public TrackRow(UiContext context, SongTableOptions options, Action<Song> play, Action<TrackRow> menu)
         {
             (this.context, this.options) = (context, options);
-            this.Id("row.song");
             Height = Ui.RowHeight;
             ColumnSpacing = Theme.RowSpacing;
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -204,10 +207,16 @@ public sealed partial class SongTable : Grid
             var playButton = Ui.Icon(Glyphs.Play, "Play", () => { if (Song is { } song) play(song); });
             var more = Ui.Icon(Glyphs.More, "More", () => menu(this));
             playButton.IsTabStop = more.IsTabStop = false;
-            var widths = new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(3, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto };
+            // Play takes the place of the number, or stands on the cover, so that a row begins at the page's margin.
+            numbered.Children.Add(number);
+            (options.Numbered ? numbered : picture).Children.Add(playButton);
+            playButton.HorizontalAlignment = HorizontalAlignment.Center;
+            if (!options.Numbered) playButton.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+            var lead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Theme.RowSpacing, Children = { numbered, picture } };
+            var widths = new[] { GridLength.Auto, new GridLength(3, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto };
             foreach (var width in widths) ColumnDefinitions.Add(new ColumnDefinition { Width = width });
             var column = 0;
-            foreach (var view in new FrameworkElement[] { playButton, number, picture, texts, album, fact, length, more })
+            foreach (var view in new FrameworkElement[] { lead, texts, album, fact, length, more })
             {
                 view.VerticalAlignment = VerticalAlignment.Center;
                 SetColumn(view, column++);
@@ -222,9 +231,10 @@ public sealed partial class SongTable : Grid
                 play(song);
             };
             // The Play sign only under the pointer: the keyboard has Enter.
+            this.playButton = playButton;
             playButton.Opacity = 0;
-            PointerEntered += (_, _) => { isUnderPointer = true; playButton.Opacity = 1; TellPlaying(); };
-            PointerExited += (_, _) => { isUnderPointer = false; playButton.Opacity = 0; TellPlaying(); };
+            PointerEntered += (_, _) => { isUnderPointer = true; TellPlaying(); };
+            PointerExited += (_, _) => { isUnderPointer = false; TellPlaying(); };
             SizeChanged += (_, _) => Place();
             this.Follow(context.Services.Player.State, _ => TellPlaying());
         }
@@ -241,7 +251,7 @@ public sealed partial class SongTable : Grid
             fact.Text = options.Fact?.Invoke(song) ?? song.PlaysText ?? "";
             length.Text = song.Duration is { } seconds ? ItemTexts.Time(seconds) : "";
             number.Text = place.ToString();
-            number.Visibility = options.Numbered || options.Ranked ? Visibility.Visible : Visibility.Collapsed;
+            numbered.Visibility = options.Numbered || options.Ranked ? Visibility.Visible : Visibility.Collapsed;
             picture.Visibility = options.Numbered ? Visibility.Collapsed : Visibility.Visible;
             if (!options.Numbered)
             {
@@ -256,7 +266,7 @@ public sealed partial class SongTable : Grid
         private void Place()
         {
             album.Visibility = !options.Numbered && ActualWidth >= AlbumFrom ? Visibility.Visible : Visibility.Collapsed;
-            ColumnDefinitions[4].Width = album.Visibility == Visibility.Visible ? new GridLength(2, GridUnitType.Star) : GridLength.Auto;
+            ColumnDefinitions[2].Width = album.Visibility == Visibility.Visible ? new GridLength(2, GridUnitType.Star) : GridLength.Auto;
             fact.Visibility = fact.Text.Length > 0 && ActualWidth >= (options.Fact is null ? FactFrom : 0) ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -266,6 +276,9 @@ public sealed partial class SongTable : Grid
             var isCurrent = context.Services.Player.State.Value.Current?.VideoId == song.VideoId;
             title.Style = Theme.Style(isCurrent ? "BoomRowTitlePlaying" : "BoomRowTitle");
             number.Style = Theme.Style(isCurrent ? "BodyStrongTextBlockStyle" : "BoomSecondary");
+            var offersPlay = isUnderPointer && song.IsAvailable && (options.Numbered || !isCurrent);
+            playButton.Opacity = offersPlay ? 1 : 0;
+            number.Opacity = offersPlay && options.Numbered ? 0 : 1;
             veil.Show(isCurrent ? CoverVeil.Sign.Bars : isUnderPointer && song.IsAvailable ? CoverVeil.Sign.Shade : CoverVeil.Sign.None);
         }
     }
