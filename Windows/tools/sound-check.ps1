@@ -147,7 +147,8 @@ function Quit-App($app) {
 function Hear([string] $name, [int] $seconds) {
     try { $samples = [Ear]::Listen($seconds, "$Out\$name.wav") } catch { Check "${name}: recorded ($($_.Exception.Message))" $false; return }
     if ($samples.Length -lt $seconds * 90000) { Check "${name}: recorded ($($samples.Length) samples only)" $false; return }
-    $levels = [Ear]::Levels($samples)
+    # The recorder itself takes up to 30 ms to begin.
+    $levels = @([Ear]::Levels($samples) | Select-Object -Skip 5)
     $quiet = @($levels | Where-Object { $_ -lt -60 }).Count
     $sorted = @($levels | Sort-Object)
     $median = [math]::Round($sorted[[int]($sorted.Count / 2)], 1)
@@ -211,10 +212,9 @@ $sounded = [math]::Round(($b.sounding - $a.sounding) / 48000, 1)
 Check "everything on: $seconds s, $sounded s of music given to the device, underruns $($b.underruns), $($b.output)" ($b.phase -eq 'Playing' -and $b.underruns -eq 0 -and $sounded -ge 115 -and $b.output -like 'device *')
 Quit-App $app
 
-# 3. The card is taken away while it plays, and comes back: first the card itself, then Windows' sound service.
-# Disable-PnpDevice answers "Generic failure" for a card in use; pnputil can insist.
+# 3. The card is taken away while it plays, and comes back, by way of Windows' sound service.
+# The card alone cannot be taken from a playing app here: Windows wants a restart first (Disable-PnpDevice and pnputil).
 $ways = [ordered]@{
-    'card' = @({ pnputil /disable-device $card.InstanceId /force }, { pnputil /enable-device $card.InstanceId })
     'sound service' = @({ Stop-Service Audiosrv -Force }, { Start-Service Audiosrv })
 }
 $app = Start-App 'card-goes'

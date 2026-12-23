@@ -45,8 +45,9 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
     /// <summary>How long a search or a page waits for the browser before it goes without the sign-in.</summary>
     private static readonly TimeSpan LongestStart = TimeSpan.FromSeconds(15);
 
-    /// <summary>How long a page waits for the look at the consent cookie before it loads without it.</summary>
-    private static readonly TimeSpan LongestConsent = TimeSpan.FromSeconds(3);
+    /// <summary>How long a page waits for the look at the consent cookie before it loads without it. A browser that is still
+    /// starting takes seconds to answer, and would load no page sooner either.</summary>
+    private static readonly TimeSpan LongestConsent = TimeSpan.FromSeconds(12);
 
     /// <summary>A tab whose process dies twice within this time is made again only after a pause.</summary>
     private const long SoonMilliseconds = 30_000;
