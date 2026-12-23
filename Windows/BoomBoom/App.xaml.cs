@@ -99,10 +99,10 @@ public partial class App : Application, ISystemShell
 
     private AppServices PreviewServices()
     {
-        var api = new PreviewMusicApi(failsBrowsing: options.Fails,
+        var api = new PreviewMusicApi(failsBrowsing: options.Fails, signedIn: !options.IsSignedOut, isEmpty: options.IsEmpty,
             delayOverride: options.IsSlow ? (_, _) => TimeSpan.FromHours(1) : null);
-        var services = AppServices.Preview(api, PreviewMusicApi.Account);
-        PreviewListening.Seed(services, api.Catalog);
+        var services = AppServices.Preview(api, options.IsSignedOut ? null : PreviewMusicApi.Account);
+        if (!options.IsEmpty) PreviewListening.Seed(services, api.Catalog);
         return services;
     }
 

@@ -151,6 +151,10 @@ jobs:
   walk:
     needs: app
     if: ${{ !cancelled() && needs.app.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [dark, light]
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -162,11 +166,11 @@ jobs:
       - name: Install, walk, uninstall
         # Windows PowerShell, not pwsh: UI Automation is part of the .NET it runs on.
         shell: powershell
-        run: ./Windows/tools/walk.ps1 -Setup setup/BoomBoom-Setup.exe -Pages Windows/tools/pages.json -Out walk
+        run: ./Windows/tools/walk.ps1 -Setup setup/BoomBoom-Setup.exe -Pages Windows/tools/pages.json -Out walk -Themes ${{ matrix.theme }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: walk
+          name: walk-${{ matrix.theme }}
           path: walk
 
   system:

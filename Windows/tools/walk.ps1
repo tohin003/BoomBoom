@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory)] [string] $Setup,
     [Parameter(Mandatory)] [string] $Pages,
     [Parameter(Mandatory)] [string] $Out,
+    [string[]] $Themes = @('dark', 'light'),
     [int] $Width = 1280,
     [int] $Height = 800
 )
@@ -156,7 +157,7 @@ Step 'install' {
 }
 
 if (Test-Path $exe) {
-    foreach ($theme in 'dark', 'light') {
+    foreach ($theme in $Themes) {
         foreach ($page in $list) {
             Step "$($page.name), $theme" {
                 if ($page.page -or -not $script:app -or $script:app.HasExited) { Start-App $theme $page }

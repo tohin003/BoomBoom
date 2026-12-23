@@ -78,7 +78,13 @@ public sealed partial class ItemCard : Button
             Children = { picture, new StackPanel { Margin = new Thickness(0, 8, 0, 0), Spacing = 2, Children = { titleLine, secondLine } } },
         };
         Click += (_, _) => { if (item is not null) context.Actions.Tap(item, plays); };
-        this.OpensMenu(() => item is null ? null : ItemMenus.For(item, context));
+        this.OpensMenu(() =>
+        {
+            if (item is null) return null;
+            var menu = ItemMenus.For(item, context);
+            (Tag as Action<MenuFlyout>)?.Invoke(menu);
+            return menu;
+        });
         this.Follow(context.Services.Player.State, _ => TellPlaying());
     }
 

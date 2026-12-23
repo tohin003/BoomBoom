@@ -132,7 +132,14 @@ public sealed partial class ItemRow : Button
         TellPlaying();
     }
 
-    private MenuFlyout? Menu() => item is null ? null : ItemMenus.For(item, context);
+    /// A list with more to offer for its own items sets that on the row's Tag.
+    private MenuFlyout? Menu()
+    {
+        if (item is null) return null;
+        var menu = ItemMenus.For(item, context);
+        (Tag as Action<MenuFlyout>)?.Invoke(menu);
+        return menu;
+    }
 
     private void TellPlaying()
     {
@@ -143,6 +150,8 @@ public sealed partial class ItemRow : Button
         if (isCurrent && isNumbered && numberBars is null) Put(numberBars = new PlayingBars(context), 0);
         numberBars?.Show(isCurrent && isNumbered);
         number.Visibility = options.Leading == RowLeading.Cover ? Visibility.Collapsed : Visibility.Visible;
+        // Without a number its column is empty, and the space after it is still there.
+        columns.Margin = new Thickness(number.Visibility == Visibility.Visible ? 0 : -Theme.RowSpacing, 0, 0, 0);
         // Kept in its place, so that nothing moves when the bars take over.
         number.Opacity = isCurrent && isNumbered ? 0 : 1;
         veil.Show(isCurrent ? CoverVeil.Sign.Bars

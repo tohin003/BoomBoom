@@ -12,8 +12,9 @@ namespace BoomBoom.Logic.Pages;
 /// <param name="failsBrowsing">Every page request throws a network error, to see error states.</param>
 /// <param name="delayOverride">Fixed waits for tests: (call, input) → wait, null for the normal one.</param>
 /// <param name="failOverride">Calls that fail for tests: (call, input) → fails, decided when the call answers.</param>
+/// <param name="isEmpty">The library and the history hold nothing.</param>
 public sealed class PreviewMusicApi(TimeProvider? time = null, bool delays = true, bool signedIn = true, bool failsBrowsing = false,
-    Func<string, string, TimeSpan?>? delayOverride = null, Func<string, string, bool>? failOverride = null) : IMusicApi
+    Func<string, string, TimeSpan?>? delayOverride = null, Func<string, string, bool>? failOverride = null, bool isEmpty = false) : IMusicApi
 {
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
@@ -508,7 +509,7 @@ public sealed class PreviewMusicApi(TimeProvider? time = null, bool delays = tru
     public async Task<BrowsePage> LibraryAsync(LibrarySection section, CancellationToken cancel = default)
     {
         await WaitSignedInAsync("library", section.RawValue(), cancel, page: true);
-        var items = section switch
+        var items = isEmpty ? [] : section switch
         {
             LibrarySection.Playlists => Of([PlaylistItemOf("LM"), PlaylistItemOf(PreviewCatalog.LongPlaylistId), .. Catalog.Playlists(2, 8)]),
             LibrarySection.Songs => Of(Catalog.Songs(77, 30)),
@@ -525,6 +526,7 @@ public sealed class PreviewMusicApi(TimeProvider? time = null, bool delays = tru
     public async Task<BrowsePage> HistoryAsync(CancellationToken cancel = default)
     {
         await WaitSignedInAsync("history", "", cancel, page: true);
+        if (isEmpty) return new BrowsePage("History");
         return new BrowsePage("History", Shelves:
         [
             new Shelf("today", "Today", ShelfLayout.List, Items: Of(Catalog.Songs(91, 6))),

@@ -22,13 +22,15 @@ public sealed class Sidebar
     private Route current = new Route.Home();
     private Route? section;
     private IReadOnlyList<PlaylistItem> shown = [];
-    private (bool, int, BackendState)? asked;
+    private (bool, int, BackendState, int)? asked;
+    private readonly PlaylistEditing editing;
 
     public Sidebar(UiContext context, Action<Route> open)
     {
         this.context = context;
         this.open = open;
         playlists = new SidebarPlaylists(context.Services.Api);
+        editing = PlaylistEditing.Of(context.Services);
 
         search = new AutoSuggestBox { PlaceholderText = "Search", QueryIcon = Ui.Glyph(Glyphs.Search, 14) }.Id("Shell.Search");
         AutomationProperties.SetName(search, "Search");
@@ -96,21 +98,19 @@ public sealed class Sidebar
             open(route);
         };
         // The row that is selected already leads back to its own page from the ones opened over it.
-        View.ItemInvoked += (_, chosen) =>
+        View.ItemInvoked += (sender, chosen) =>
         {
-            if (ReferenceEquals(chosen.InvokedItemContainer, account)) AskAccount();
+            if (chosen.InvokedItemContainer is { Tag: "new" }) _ = PlaylistDialogs.NewAsync(context, View, []);
+            else if (ReferenceEquals(chosen.InvokedItemContainer, account)) AskAccount();
             else if (chosen.InvokedItemContainer is { Tag: Route route } item && ReferenceEquals(item, synced)) open(route);
         };
 
         View.Follow(context.Services.Session.State, state =>
         {
             Tell(state);
-            // Also when the service can be reached again; not for each change of a name.
-            var wanted = (state.IsSignedIn, state.Revision, state.BackendState);
-            if (wanted != asked) _ = playlists.LoadAsync(state.IsSignedIn, state.Revision);
-            asked = wanted;
-            ShowPlaylists();
+            Ask();
         });
+        View.Follow(editing.State, _ => Ask());
         View.Follow(playlists.State, _ => ShowPlaylists());
         View.Follow(context.Services.Listening.State, _ => ShowPlaylists());
     }
@@ -144,6 +144,17 @@ public sealed class Sidebar
         if (search.Text.Length == 0) open(new Route.Search());
     }
 
+    /// Reads the playlists again after a change of the account, of the service, or of what one of them holds.
+    private void Ask()
+    {
+        var state = context.Services.Session.State.Value;
+        // Also when the service can be reached again; not for each change of a name.
+        var wanted = (state.IsSignedIn, state.Revision, state.BackendState, editing.State.Value.Saved);
+        if (wanted != asked) _ = playlists.LoadAsync(state.IsSignedIn, state.Revision);
+        asked = wanted;
+        ShowPlaylists();
+    }
+
     private void ShowSuggestions(SuggestionState state)
     {
         offered = suggestions.Visible(search.Text);
@@ -170,11 +181,18 @@ public sealed class Sidebar
         // My Top 100 lies in the listener's library as a playlist too; it has its own row.
         var hidden = context.Services.Listening.State.Value.SharedPlaylists;
         IReadOnlyList<PlaylistItem> now = context.Services.Session.IsSignedIn
-            ? [LikedMusic, .. playlists.State.Value.Where(it => !hidden.Contains(it.Id))] : [];
+            ? [LikedMusic, .. playlists.State.Value.Where(it => !hidden.Contains(it.Id) && !editing.IsDeleted(it.Id))
+                .Select(it => it with { Title = editing.Title(it) })] : [];
         if (now.SequenceEqual(shown)) return;
         shown = now;
         while (View.MenuItems.Count > playlistsFrom) View.MenuItems.RemoveAt(View.MenuItems.Count - 1);
-        if (now.Count > 0) View.MenuItems.Add(new NavigationViewItemHeader { Content = "Playlists" });
+        if (now.Count > 0)
+        {
+            View.MenuItems.Add(new NavigationViewItemHeader { Content = "Playlists" });
+            var make = new NavigationViewItem { Content = "New playlist", Icon = Ui.Glyph(Glyphs.Add), Tag = "new", SelectsOnInvoked = false }.Id("Nav.newPlaylist");
+            ToolTipService.SetToolTip(make, "New playlist");
+            View.MenuItems.Add(make);
+        }
         foreach (var playlist in now)
         {
             var item = new NavigationViewItem
@@ -183,7 +201,15 @@ public sealed class Sidebar
                 Icon = Ui.Glyph(playlist.Id == LikedMusic.Id ? Glyphs.Like : Glyphs.Playlist),
             }.Id($"Nav.playlist:{playlist.Id}");
             ToolTipService.SetToolTip(item, playlist.Title);
-            item.OpensMenu(() => ItemMenus.For(new MusicItem.OfPlaylist(playlist), context));
+            item.OpensMenu(() =>
+            {
+                var menu = ItemMenus.For(new MusicItem.OfPlaylist(playlist), context);
+                if (playlist.Id == LikedMusic.Id) return menu;
+                menu.Items.Add(new MenuFlyoutSeparator());
+                menu.Add("Edit playlist", "\uE70F", () => _ = PlaylistDialogs.EditAsync(context, View, playlist, null), "menu.edit");
+                menu.Add("Delete playlist", Glyphs.Delete, () => _ = PlaylistDialogs.DeleteAsync(context, View, playlist), "menu.delete");
+                return menu;
+            });
             View.MenuItems.Add(item);
         }
         Select(current, section);

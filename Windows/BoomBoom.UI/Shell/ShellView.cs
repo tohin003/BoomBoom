@@ -126,8 +126,7 @@ public sealed partial class ShellView : Grid, INavigator
     public void Search() => sidebar.Search();
     public void TogglePane() => sidebar.View.IsPaneOpen = !sidebar.View.IsPaneOpen;
 
-    // The dialog comes with the library's pages.
-    public void SaveToPlaylist(IReadOnlyList<Song> songs) => Notify("Saving to a playlist is being made");
+    public void SaveToPlaylist(IReadOnlyList<Song> songs) => _ = PlaylistDialogs.SaveAsync(context, this, songs);
 
     /// A section keeps its page for as long as the window lives; another page is made anew each time it is opened, and
     /// kept only for the way back to it.
