@@ -54,7 +54,7 @@ public interface ISoundProcessing {
 }
 public interface ISoundMath { double[] Response(SoundProfile profile, double[] frequencies); double PeakResponse(SoundProfile profile); }
 
-// The native engine (boomcore.dll), as LiveEngine and the broker see it. Any thread.
+// The native engine (boomengine.dll), as LiveEngine and the broker see it. Any thread.
 public enum AudioCodec { Aac = 0, Opus = 1 }
 public sealed record TrackInfo(AudioCodec Codec, int Timescale, double SampleRate, int Channels, long LeadIn,
     int? StatedPacketDuration, double? Duration, int PacketDuration, int? ExpectedPacketCount);
@@ -104,7 +104,7 @@ public interface ISessionBackend {
 public interface INetworkWatch { bool IsOnline { get; }  bool IsMetered { get; }  event Action? Changed; }
 ```
 
-## The C interface of `boomcore.dll` (`Android/core/src/c_api.rs`; C# face `BoomBoom/Engine/NativeEngine.cs`)
+## The C interface of `boomengine.dll` (`Android/core/src/c_api.rs`; C# face `BoomBoom/Engine/NativeEngine.cs`)
 
 `extern "C"`, names `boom_*`, one function for each member of `INativeEngine`, `ITrack` and `IDemuxer` above. Handles
 are opaque pointers, 0 for none. Structs are `#[repr(C)]`, answers go into memory the caller gives; strings are UTF-8

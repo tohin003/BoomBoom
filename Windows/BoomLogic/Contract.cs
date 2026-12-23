@@ -231,7 +231,7 @@ public interface ISoundMath
     double PeakResponse(SoundProfile profile);
 }
 
-// The native engine (boomcore.dll), as LiveEngine and the broker see it. Any thread.
+// The native engine (boomengine.dll), as LiveEngine and the broker see it. Any thread.
 
 /// <summary>The two codecs the page's player hands over.</summary>
 public enum AudioCodec { Aac = 0, Opus = 1 }

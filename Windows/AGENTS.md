@@ -13,7 +13,7 @@ follow the Mac app (`Packages/BoomFeatures`), drawn with Windows' own controls.
 | `BoomBoom.UI/` | The screens, in C# without markup. Namespace `BoomBoom.UI` | `net10.0-windows10.0.19041.0` |
 | `BoomBoom/` | The exe: `App.xaml`, start-up, the hidden tab (WebView2), the native engine's face, tray, media keys, taskbar | same |
 | `Tests/BoomCore.Tests`, `Tests/BoomLogic.Tests` | xunit, run on the Mac too | `net10.0` |
-| `../Android/core/src/wasapi.rs`, `c_api.rs` | The engine's Windows output and its C interface: `boomcore.dll` | Rust |
+| `../Android/core/src/wasapi.rs`, `c_api.rs` | The engine's Windows output and its C interface: `boomengine.dll` | Rust |
 | `installer/` | Inno Setup | |
 
 `BoomCore` and `BoomLogic` know nothing of Windows: no `Microsoft.UI`, no P/Invoke.

@@ -3,10 +3,10 @@ using BoomBoom.Logic;
 
 namespace BoomBoom.Engine;
 
-/// <summary>The engine in boomcore.dll. There is one in the process, whichever object asks; any thread may.</summary>
+/// <summary>The engine in boomengine.dll. There is one in the process, whichever object asks; any thread may.</summary>
 public sealed unsafe class NativeEngine : INativeEngine
 {
-    /// <summary>Throws when boomcore.dll is missing or was built for another version of the app.</summary>
+    /// <summary>Throws when boomengine.dll is missing or was built for another version of the app.</summary>
     public NativeEngine() => NativeMethods.Check();
 
     public ITrack CreateTrack()

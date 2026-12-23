@@ -41,8 +41,8 @@
     <!-- On Windows the packages list everything in Assets already; twice is an error there. -->
     <Content Remove="Assets/BoomBoom.ico" />
     <Content Include="Assets/BoomBoom.ico" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../native/boomcore.dll" Link="boomcore.dll" CopyToOutputDirectory="PreserveNewest"
-             Condition="Exists('../native/boomcore.dll')" />
+    <Content Include="../native/boomengine.dll" Link="boomengine.dll" CopyToOutputDirectory="PreserveNewest"
+             Condition="Exists('../native/boomengine.dll')" />
     <!-- The hidden tab's script and rules: the same files as in the iPhone, Mac and Android apps. -->
     <EmbeddedResource Include="../../Packages/BoomEngine/Sources/BoomPlayer/Resources/*.js;../../Packages/BoomEngine/Sources/BoomPlayer/Resources/*.json"
                       LogicalName="%(Filename)%(Extension)" />

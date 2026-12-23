@@ -34,8 +34,8 @@ jobs:
         id: dll
         uses: actions/cache@v6
         with:
-          path: Windows/native/boomcore.dll
-          key: boomcore-dll-1-${{ hashFiles('Android/core/**', 'Packages/BoomEngine/Sources/CBoomAudio/**') }}
+          path: Windows/native/boomengine.dll
+          key: boomcore-dll-2-${{ hashFiles('Android/core/**', 'Packages/BoomEngine/Sources/CBoomAudio/**') }}
       - name: Cargo's downloads and half-finished work
         if: steps.dll.outputs.cache-hit != 'true'
         uses: actions/cache@v6
@@ -52,11 +52,11 @@ jobs:
           cargo build --release --locked --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force ../../Windows/native | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/boomcore.dll ../../Windows/native/
+          Copy-Item target/x86_64-pc-windows-msvc/release/boomcore.dll ../../Windows/native/boomengine.dll
       - uses: actions/upload-artifact@v7
         with:
           name: boomcore
-          path: Windows/native/boomcore.dll
+          path: Windows/native/boomengine.dll
           if-no-files-found: error
       - name: Test
         if: steps.dll.outputs.cache-hit != 'true'

@@ -28,7 +28,8 @@ internal sealed class DemuxerHandle() : SafeHandleZeroOrMinusOneIsInvalid(ownsHa
 /// there; <see cref="Check"/> compares the sizes when the engine is made.</summary>
 internal static unsafe partial class NativeMethods
 {
-    private const string Library = "boomcore";
+    // Not "boomcore": Windows would take it for BoomCore.dll, the app's own library beside it.
+    private const string Library = "boomengine";
     private const uint Version = 1;
     internal const int MostEvents = 512;
 
@@ -132,7 +133,7 @@ internal static unsafe partial class NativeMethods
         ];
         var fits = AbiVersion() == Version;
         for (var kind = 0; fits && kind < sizes.Length; kind++) fits = SizeOf(kind) == sizes[kind];
-        if (!fits) throw new InvalidOperationException("boomcore.dll belongs to another version of the app.");
+        if (!fits) throw new InvalidOperationException("boomengine.dll belongs to another version of the app.");
     }
 
     [LibraryImport(Library, EntryPoint = "boom_abi_version")]

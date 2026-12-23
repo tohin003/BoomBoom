@@ -18,7 +18,7 @@ try {
     Pop-Location
 }
 New-Item -ItemType Directory -Force $native | Out-Null
-$dll = Join-Path $native 'boomcore.dll'
+$dll = Join-Path $native 'boomengine.dll'
 Copy-Item (Join-Path $core "target/$target/release/boomcore.dll") $dll -Force
 
 # Every function the app asks for has to be in the library.
