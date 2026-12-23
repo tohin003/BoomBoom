@@ -1,11 +1,19 @@
 # BoomBoom
 
-A native iPhone music player for personal use: a YouTube Music-style app with its own name, a yellow theme, an
-equaliser (ten bands or parametric) and an amplifier. It plays ad-free, in the background, with Lock Screen and
-Dynamic Island controls. It is installed from Xcode with a free Apple ID (never from the App Store) and re-signed
-every 7 days by a small Mac menu-bar item.
+**The best sound your device can make, as loud as you want it, without loss or distortion, and without ads.**
 
-**To install it on your own iPhone, follow [INSTALL.md](INSTALL.md):** five small steps, no programming.
+A native music player for Mac, iPhone and Android with a sound engine of its own: an equaliser (ten bands or parametric),
+an amplifier, and stages made for headphones and for the device's own speakers. It plays YouTube Music, in the background
+too. On the iPhone it is installed from Xcode with a free Apple ID (never from the App Store) and re-signed every 7 days by
+a small Mac menu-bar item.
+
+**To install it on your own iPhone, follow [INSTALL.md](INSTALL.md):** five small steps, no programming. The line it
+gives you fetches the newest release: `bash -c "$(curl -fsSL https://getboomboom.vercel.app/iphone.sh)"`
+
+**For a Mac** with Apple silicon and macOS 26 or newer, download `BoomBoom.dmg` from
+[getboomboom.vercel.app](https://getboomboom.vercel.app/#mac), open it and drag BoomBoom onto Applications. BoomBoom has no
+paid Apple developer account, so macOS refuses the first start: choose **Done**, then **System Settings › Privacy &
+Security › Open Anyway**. That is needed once for each download.
 
 BoomBoom is a personal project and is not affiliated with YouTube or Google. It plays YouTube Music without ads and
 in the background, which YouTube's terms do not allow; use it for your own listening and at your own risk.
@@ -19,7 +27,7 @@ if they choose to sign in.
 |---|---|
 | **Hidden tab** (`BoomPlayer/Web`) | One `WKWebView`. A script injected at document start (`Resources/boom-tap.js`) removes the ad instructions from the player's answers, keeps the page silent, narrows the formats to the best audio on offer, and copies the audio the page's own player appends to the browser's media pipeline over to the app. |
 | **Capture broker** (`BoomPlayer/Capture/StreamBroker.swift`) | Tells the page's player which song to load, demuxes what arrives, and keeps moving the paused player's playhead so a whole song arrives in seconds. Fetches the playing song first, then the next, then a few more. Finished songs are kept on disk. |
-| **Audio engine** (`BoomAudio`, `CBoomAudio`) | WebM/Opus and fragmented-MP4/AAC demuxers, Apple's decoders, and the real-time side in portable C: a lock-free ring buffer, the render routine, and the sound processor (`BoomDSP`): level → ten bands or up to sixteen points, bass, treble → deep bass, air → width, balance, crossfeed → an amplifier that rides five parts of the spectrum → a look-ahead true-peak limiter, with meters and a spectrum for the screen. Everything runs at 48 kHz in 64-bit arithmetic with no resampling, inside the render callback. Nothing goes past full scale, with the limiter's switch on or off; with the equaliser and Full Sound off, the samples pass through bit for bit, 13.5 ms later. Android runs the same C without the points, the amplifier and Full Sound (5 ms). |
+| **Audio engine** (`BoomAudio`, `CBoomAudio`) | WebM/Opus and fragmented-MP4/AAC demuxers, Apple's decoders, and the real-time side in portable C: a lock-free ring buffer, the render routine, and the sound processor (`BoomDSP`): level → ten bands or up to sixteen points, bass, treble → deep bass, air → width, crossfeed, spatial → speaker separation → balance, level → an amplifier that rides five parts of the spectrum → a look-ahead true-peak limiter, with meters and a spectrum for the screen. Everything runs at 48 kHz in 64-bit arithmetic with no resampling, inside the render callback. Nothing goes past full scale, with the limiter's switch on or off; with the equaliser and Full Sound off, the samples pass through bit for bit, 21 ms later. **Speaker separation** works only on the loudspeakers built into the device, which stand so close together that each ear hears both: it takes the far one's part away at each ear (a filter for the device's angle, on the difference of the sides only, made by `Tools/HRIR/make_separation.py` from head recordings), so what both sides share is not touched. In a loud song it gives way for moments rather than make the song quieter. Android runs the same C without the points, the amplifier and Full Sound (5 ms). |
 | **Data client** (`BoomCore/InnerTube`) | Search, suggestions, Home, Explore, albums, artists, playlists, the library and likes, from YouTube Music's own web API, using the hidden tab's cookies. |
 | **Screens** (`BoomFeatures`) | SwiftUI: the frame and browsing screens (`FeatureBrowse`), the player, queue, lyrics and equaliser (`FeaturePlayer`), shared pieces (`BoomDesign`). |
 | **App** (`App/`) | Wires the packages together. |
@@ -41,6 +49,11 @@ The hidden tab is an Android WebView. It is shared as an APK file: **download `B
 Needs Xcode 27. XcodeGen (`/opt/homebrew/bin/xcodegen`) is needed only when `project.yml` changes (the generated
 `BoomBoom.xcodeproj` is kept in the repository), and ffmpeg only for regenerating the test tones. Signing values
 (your team and an app identifier of your own) go in `Config/Local.xcconfig`, which `install.sh` writes.
+`BOOM_OWNER_DEFAULTS = YES` there gives a new install the defaults the app's owner chose for themselves: My Top 100 kept
+on the device from the start, on the iPhone over mobile data too, and without songs that look Bengali. Without it nothing
+downloads by itself, and every song counts. An install from before version 1.1 keeps what it has. My Top 100 belongs to the
+Google account: for everybody it is the same list on up to six devices, through a private playlist the app makes in that
+account, until "Same list on all my devices" is turned off.
 
 ```sh
 # The engine: demuxers, decoding, pipeline, equaliser, player logic (on the Mac, no simulator)
@@ -108,13 +121,18 @@ the screen, from corner to corner, follows the song's beats, voice and loudness 
 without a notch. On a MacBook with one, a click on the notch drops a small player out of it (`Packages/BoomMac`,
 settings under Notch in Settings). A player sits in the menu bar too.
 
-It is signed ad hoc for the Mac it is built on, so it never expires and needs no Apple ID, and it is not sandboxed.
-It keeps its data in `~/Library/Application Support/BoomBoom/` and its settings under the app identifier from
-`Config/Local.xcconfig` with `.mac` added.
+It is signed ad hoc, so it never expires and needs no Apple ID, and it is not sandboxed.
+It keeps its data in `~/Library/Application Support/BoomBoom/` and `BoomDownloads/` there, its song cache in
+`~/Library/Caches/BoomTracks/` (the app from `Mac/package.sh`: the same names with " App" added), and its settings under the app
+identifier from `Config/Local.xcconfig` with `.mac` added.
 
 ```sh
 # Build and install into /Applications (a copy running from there is asked to quit first)
 Mac/install.sh
+
+# The app for other people: build/release/BoomBoom.dmg, with the identifier io.github.boomboom.app.mac whatever
+# Config/Local.xcconfig says, and without the iPhone renewal. Prints version, build, size and SHA-256
+Mac/package.sh
 
 # Build only, to try something
 xcodebuild -project BoomBoom.xcodeproj -scheme BoomBoomMac -destination 'platform=macOS' build
