@@ -204,6 +204,9 @@ function Measure-Tree($app, [int] $seconds = 10) {
             cpuPercent = [math]::Round($spent / $passed * 100, 2)
         }
     }
+    $kinds = @{}
+    foreach ($one in Get-CimInstance Win32_Process -Property ProcessId, CommandLine) { $kinds[[int]$one.ProcessId] = $(if ($one.CommandLine -match '--(?:utility-sub-)?type=(\S+)(?:.*--utility-sub-type=(\S+))?') { "$($Matches[1]) $($Matches[2])".Trim() } else { 'main' }) }
+    $result.who = (@($after.Keys | Where-Object { $after[$_] -gt [double]$before[$_] } | ForEach-Object { "$(if ($_ -eq $root) { 'app' } else { "browser $($kinds[$_])" }) $([math]::Round(($after[$_] - [double]$before[$_]) / $passed * 100, 2)) %" }) -join ', ')
     $result.cpuPercent = [math]::Round($result.app.cpuPercent + $result.browser.cpuPercent, 2)
     $result.privateMB = [math]::Round($result.app.privateMB + $result.browser.privateMB, 1)
     return $result
@@ -264,9 +267,12 @@ Step 'C at rest' {
             if (-not (Until { -not [Desk]::IsWindowVisible($app.Window) })) { throw 'closing did not hide the window' }
         }
         Start-Sleep -Seconds 2
-        $m = Measure-Tree $app
-        $report.rest[$state] = $m
-        Say ($m.cpuPercent -le 1 -and $m.privateMB -le 400) "C at rest, window ${state}: $($m.cpuPercent) % of a core and $($m.privateMB) MB private together; $(Told-Tree $m)"
+        # Three times ten seconds, judged together: one sample is a few ticks of a clock on a machine shared with others.
+        $samples = @(1..3 | ForEach-Object { Measure-Tree $app })
+        $m = $samples[-1]
+        $report.rest[$state] = $samples
+        $mean = [math]::Round(($samples | ForEach-Object { $_.cpuPercent } | Measure-Object -Average).Average, 2)
+        Say ($mean -le 1 -and $m.privateMB -le 400) "C at rest, window ${state}: $mean % of a core over 30 s and $($m.privateMB) MB private together; by tens: $(($samples | ForEach-Object { "$($_.cpuPercent) % ($($_.who))" }) -join '; '); at the end $(Told-Tree $m)"
     }
     Stop-App $app -byCommand
 }
