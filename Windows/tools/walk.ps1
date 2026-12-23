@@ -5,6 +5,7 @@
 #   page   starts the app anew with --page <page>
 #   click  presses the element with this AutomationId in the app that is already open
 #   ids    the AutomationIds which must then be on the page
+#   measure  true: its processor time and memory go into the report
 param(
     [Parameter(Mandatory)] [string] $Setup,
     [Parameter(Mandatory)] [string] $Pages,
@@ -32,7 +33,7 @@ $list = Get-Content $Pages -Raw | ConvertFrom-Json
 $data = Join-Path $env:TEMP 'boomboom-walk'
 $exe = Join-Path $env:LOCALAPPDATA 'Programs\BoomBoom\BoomBoom.exe'
 $failures = New-Object System.Collections.Generic.List[string]
-$report = [ordered]@{ starts = @(); pages = @(); load = $null; failures = $failures }
+$report = [ordered]@{ starts = @(); pages = @(); load = $null; playing = [ordered]@{}; failures = $failures }
 $script:app = $null
 
 function Fail([string] $text) {
@@ -168,6 +169,7 @@ if (Test-Path $exe) {
                 if ($colours -lt 12) { Fail "$($page.name), ${theme}: the window is blank ($colours colours)" }
             }
             if ($theme -eq 'dark' -and $page -eq $list[0] -and $script:app) { Step 'load' { $report.load = Measure-App } }
+            if ($theme -eq 'dark' -and $page.measure) { Step "load, $($page.name)" { $report.playing[$page.name] = Measure-App } }
         }
         if ($theme -eq 'light') {
             Step 'a second start' {

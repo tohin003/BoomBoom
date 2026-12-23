@@ -1,26 +1,22 @@
 namespace BoomBoom.UI;
 
-/// The place of Up next, the lyrics and related music.
+/// Up next, the lyrics and related music, beside the pages.
 public sealed partial class SidePanelView : UserControl
 {
-    private readonly TextBlock title = Ui.Header("");
+    private readonly PlayerSides sides;
 
     public SidePanelView(UiContext context)
     {
-        var close = Ui.Icon(Glyphs.Close, "Close", () => context.Navigator.ShowPanel(null)).Id("panel.Close");
+        sides = new PlayerSides(context, "panel", isLarge: false, which => context.Navigator.ShowPanel(which));
+        var close = Ui.Icon(Glyphs.Close, "Close", () => context.Navigator.ShowPanel(null), 28).Id("panel.Close");
         close.HorizontalAlignment = HorizontalAlignment.Right;
         close.VerticalAlignment = VerticalAlignment.Top;
-        Content = new Grid
-        {
-            Padding = new Thickness(16),
-            Children = { new StackPanel { Spacing = 8, Children = { title, Ui.Secondary("This panel is being made") } }, close },
-        };
+        close.Margin = new Thickness(0, 8, 8, 0);
+        Content = new Grid { Padding = new Thickness(0, 8, 0, 0), Children = { sides, close } };
+        IsTabStop = false;
+        AutomationProperties.SetName(this, "Side panel");
     }
 
-    public void Show(SidePanel panel) => title.Text = panel switch
-    {
-        SidePanel.UpNext => "Up next",
-        SidePanel.Lyrics => "Lyrics",
-        _ => "Related",
-    };
+    /// Null when the panel is closed or covered: what it showed is let go, and nothing in it ticks.
+    public void Show(SidePanel? panel) => sides.Show(panel);
 }

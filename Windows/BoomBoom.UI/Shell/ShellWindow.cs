@@ -1,8 +1,10 @@
 using Microsoft.UI.Composition.SystemBackdrops;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml.Input;
 using Windows.Graphics;
 using Windows.System;
+using Windows.UI.Core;
 
 namespace BoomBoom.UI;
 
@@ -51,7 +53,7 @@ public sealed partial class ShellWindow : Window
         Content = root;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(titleBar);
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         void PaintCaptionButtons() => AppWindow.TitleBar.PreferredTheme =
             root.ActualTheme == ElementTheme.Light ? TitleBarTheme.Light : TitleBarTheme.Dark;
         root.ActualThemeChanged += (_, _) => PaintCaptionButtons();
@@ -132,6 +134,7 @@ public sealed partial class ShellWindow : Window
         Key(VirtualKey.R, VirtualKeyModifiers.Control, shown.Reload);
         Key(VirtualKey.F5, VirtualKeyModifiers.None, shown.Reload);
         Key(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullScreen);
+        AddPlayerKeys(shown);
         for (var i = 0; i < Route.Numbered.Count; i++)
         {
             var route = Route.Numbered[i];
@@ -151,6 +154,39 @@ public sealed partial class ShellWindow : Window
         {
             if (press.GetCurrentPoint(root).Properties.IsXButton1Pressed) shown.Back();
         }), handledEventsToo: true);
+    }
+
+    /// The player's keys, never while a text is being typed. Space comes only when nothing else wanted it (a focused
+    /// button or row does); the others are taken before the lists, which would move their focus with them.
+    private void AddPlayerKeys(ShellView shown)
+    {
+        static bool Held(VirtualKey key) =>
+            InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+        bool IsTyping() => FocusManager.GetFocusedElement(root.XamlRoot) is TextBox or PasswordBox or RichEditBox;
+        var context = shown.Context;
+        var player = context.Services.Player;
+        root.KeyDown += (_, key) =>
+        {
+            if (key.Key != VirtualKey.Space || IsTyping() || Held(VirtualKey.Control) || Held(VirtualKey.Menu)) return;
+            player.TogglePlayPause();
+            key.Handled = true;
+        };
+        root.PreviewKeyDown += (_, key) =>
+        {
+            if (!Held(VirtualKey.Control) || Held(VirtualKey.Menu) || IsTyping()) return;
+            if (Held(VirtualKey.Shift))
+            {
+                if (key.Key != VirtualKey.S) return;
+                player.ToggleShuffle();
+            }
+            else if (key.Key == VirtualKey.Right) player.Next();
+            else if (key.Key == VirtualKey.Left) player.Previous();
+            else if (key.Key == VirtualKey.Up) player.Volume = PlayerWords.Stepped(player.Volume, 1);
+            else if (key.Key == VirtualKey.Down) player.Volume = PlayerWords.Stepped(player.Volume, -1);
+            else if (key.Key == VirtualKey.L) PlayerMenus.Rate(context, LikeStatus.Like);
+            else return;
+            key.Handled = true;
+        };
     }
 
     private void Key(VirtualKey key, VirtualKeyModifiers with, Action action)

@@ -22,6 +22,9 @@ public sealed partial class ShellView : Grid, INavigator
     private readonly Grid body = new();
     private readonly SidePanelView panel;
     private readonly Border panelPlace;
+    private readonly PlayerBar bar;
+    /// The tab the side panel is open on, or null while it is closed: the bar's buttons show it.
+    private readonly Observable<SidePanel?> panelShown = new(null);
     private readonly InfoBar trouble = new InfoBar { IsClosable = false, Severity = InfoBarSeverity.Warning }.Id("Shell.Trouble");
     private readonly InfoBar note = new InfoBar { Severity = InfoBarSeverity.Informational }.Id("Shell.Note");
     private readonly Border notePlace;
@@ -50,7 +53,7 @@ public sealed partial class ShellView : Grid, INavigator
         };
         panelPlace.Themed(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
         panelPlace.Themed(Border.BackgroundProperty, "AcrylicInAppFillColorDefaultBrush");
-        var bar = new PlayerBar(context)
+        bar = new PlayerBar(context, panelShown)
         {
             VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(Theme.Margin, 0, Theme.Margin, 16),
         };
@@ -160,8 +163,18 @@ public sealed partial class ShellView : Grid, INavigator
 
     public void ShowPanel(SidePanel? shown)
     {
-        if (shown is { } which) panel.Show(which);
+        panelShown.Value = shown;
+        PutPanel();
+    }
+
+    /// Under Now Playing the panel and the bar rest: nothing in them ticks or is fetched.
+    private void PutPanel()
+    {
+        var covered = nowPlaying is not null;
+        var shown = covered ? null : panelShown.Value;
+        panel.Show(shown);
         panelPlace.Visibility = shown is null ? Visibility.Collapsed : Visibility.Visible;
+        bar.IsCovered = covered;
     }
 
     private void PlacePanel() => SetColumn(panelPlace, ActualWidth >= RoomForPanel ? 1 : 0);
@@ -173,6 +186,7 @@ public sealed partial class ShellView : Grid, INavigator
         // The pages stay as they are behind it, out of reach of the keyboard.
         sidebar.View.IsEnabled = false;
         Children.Add(nowPlaying);
+        PutPanel();
         Moved?.Invoke();
     }
 
@@ -182,6 +196,7 @@ public sealed partial class ShellView : Grid, INavigator
         Children.Remove(nowPlaying);
         nowPlaying = null;
         sidebar.View.IsEnabled = true;
+        PutPanel();
         Moved?.Invoke();
     }
 
