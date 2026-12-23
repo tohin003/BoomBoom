@@ -209,6 +209,8 @@ jobs:
           Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
           $exe = "$env:LOCALAPPDATA\Programs\BoomBoom\BoomBoom.exe"
           $trace = "$PWD\song\trace.txt"
+          # A collection every 256 KB instead of every few MB: an object that the app forgot to hold on to is missed at once.
+          $env:DOTNET_GCgen0size = '0x40000'
           $app = Start-Process $exe -PassThru -ArgumentList "--play $env:SONG --silent --data `"$env:RUNNER_TEMP\play`" --trace `"$trace`""
           [void]$app.Handle
           $until = (Get-Date).AddSeconds(100)
@@ -250,7 +252,7 @@ jobs:
           $dump = Get-ChildItem "$env:RUNNER_TEMP\dumps\*.dmp" -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($dump -and (Test-Path $cdb)) {
             $symbols = "srv*$env:RUNNER_TEMP\symbols*https://msdl.microsoft.com/download/symbols"
-            & $cdb -z $dump.FullName -y $symbols -c '.ecxr;kc 60;.lastevent;~*kc 12;q' | Add-Content song/crash.txt
+            & $cdb -z $dump.FullName -y $symbols -c '!analyze -v;~*kc 12;q' | Add-Content song/crash.txt
           } else { Add-Content song/crash.txt "dump: $([bool]$dump), debugger: $(Test-Path $cdb)" }
       - name: Nothing private in the trace
         if: ${{ !cancelled() }}

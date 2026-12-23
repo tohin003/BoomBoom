@@ -66,7 +66,9 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
     {
         /// <param name="Address">What it loads as soon as it is there.</param>
         public sealed record Making(string? Address) : Stage;
-        public sealed record Open(HostWindow Window, CoreWebView2Controller Controller) : Stage;
+        /// <param name="Web">Held here for as long as the tab lives: the browser's events go through this very object, and
+        /// one that nobody holds is collected and then called.</param>
+        public sealed record Open(HostWindow Window, CoreWebView2Controller Controller, CoreWebView2 Web) : Stage;
         public sealed record Gone : Stage;
     }
 
@@ -177,7 +179,7 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
         get
         {
             string? source = null;
-            if (life?.Stage is Stage.Open open) Try(() => source = open.Controller.CoreWebView2.Source);
+            if (life?.Stage is Stage.Open open) Try(() => source = open.Web.Source);
             return Uri.TryCreate(source, UriKind.Absolute, out var address) ? address : null;
         }
     }
@@ -229,7 +231,7 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
         if (life.Stage is Stage.Open open)
         {
             life.Navigation = null;
-            Try(() => open.Controller.CoreWebView2.Navigate(url));
+            Try(() => open.Web.Navigate(url));
         }
         else
         {
@@ -319,7 +321,7 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
         if (life?.Stage is not Stage.Open open) return null;
         try
         {
-            var answer = await open.Controller.CoreWebView2.ExecuteScriptAsync(
+            var answer = await open.Web.ExecuteScriptAsync(
                 $"(function(){{ try {{ return {expression}; }} catch (e) {{ return null; }} }})()");
             return answer is null or "" or "null" ? null : answer;
         }
@@ -437,7 +439,7 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
     private async Task LookAtCookiesAsync(TimeSpan delay)
     {
         await Task.Delay(delay);
-        if (life is { Stage: Stage.Open open } asked && await CookiesAsync(open.Controller.CoreWebView2) is { } cookies && asked == life)
+        if (life is { Stage: Stage.Open open } asked && await CookiesAsync(open.Web) is { } cookies && asked == life)
             NoteCookies(cookies);
     }
 
@@ -656,13 +658,14 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
         {
             window = new HostWindow(HostWindow.ForTab);
             controller = await Browser.OpenAsync(window, BrowserNameOf(made.Profile));
-            await PrepareAsync(made, controller);
+            var web = controller.CoreWebView2;
+            await PrepareAsync(made, web);
             if (made == life && made.Stage is Stage.Making { Address: var address })
             {
-                made.Stage = new Stage.Open(window, controller);
+                made.Stage = new Stage.Open(window, controller, web);
                 controller.IsVisible = frames.IsOpen;
-                if (address is not null) controller.CoreWebView2.Navigate(address);
-                made.Ready.TrySetResult(controller.CoreWebView2);
+                if (address is not null) web.Navigate(address);
+                made.Ready.TrySetResult(web);
                 return;
             }
         }
@@ -685,9 +688,8 @@ internal sealed partial class HiddenTab : ICaptureTab, ISessionBackend, IDisposa
         window?.Dispose();
     }
 
-    private async Task PrepareAsync(Life made, CoreWebView2Controller controller)
+    private async Task PrepareAsync(Life made, CoreWebView2 web)
     {
-        var web = controller.CoreWebView2;
         var environment = await Browser.EnvironmentAsync();
         web.IsMuted = true;
         web.Settings.AreDefaultContextMenusEnabled = false;
