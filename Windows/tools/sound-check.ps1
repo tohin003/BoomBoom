@@ -133,7 +133,7 @@ function Wait-For($work, [Type] $type) {
 }
 function Start-App([string] $name) {
     $script:trace = "$Out\$name.txt"
-    $app = Start-Process $Exe "--play-file `"$Tone`" --page downloads --silent --data `"$env:TEMP\boomboom-$name`" --trace `"$($script:trace)`"" -PassThru
+    $app = Start-Process $Exe "--play-file `"$Tone`" --page downloads --data `"$env:TEMP\boomboom-$name`" --trace `"$($script:trace)`"" -PassThru
     [void]$app.Handle
     if (-not (Until { $app.Refresh(); $app.MainWindowHandle -ne [IntPtr]::Zero } 30)) { throw 'No window after 30 seconds' }
     return $app
@@ -211,26 +211,31 @@ $sounded = [math]::Round(($b.sounding - $a.sounding) / 48000, 1)
 Check "everything on: $seconds s, $sounded s of music given to the device, underruns $($b.underruns), $($b.output)" ($b.phase -eq 'Playing' -and $b.underruns -eq 0 -and $sounded -ge 115 -and $b.output -like 'device *')
 Quit-App $app
 
-# 3. The card is taken away while it plays, and comes back.
+# 3. The card is taken away while it plays, and comes back: first the card itself, then Windows' sound service.
+# Disable-PnpDevice answers "Generic failure" for a card in use; pnputil can insist.
+$ways = [ordered]@{
+    'card' = @({ pnputil /disable-device $card.InstanceId /force }, { pnputil /enable-device $card.InstanceId })
+    'sound service' = @({ Stop-Service Audiosrv -Force }, { Start-Service Audiosrv })
+}
 $app = Start-App 'card-goes'
 Check 'before: plays through a device' (Until { $n = Now; $n.phase -eq 'Playing' -and $n.position -ge 2 -and $n.output -like 'device *' } 30)
-foreach ($round in 1, 2) {
+foreach ($round in $ways.Keys) {
     try {
-        Disable-PnpDevice -InstanceId $card.InstanceId -Confirm:$false
-        Check "round ${round}: the app sees that the card is gone" (Until { (Now).output -notlike 'device *' } 15)
+        Say "${round} off: $((& $ways[$round][0] | Out-String).Trim() -replace '\s+', ' ')"
+        Check "${round}: the app sees that the device is gone" (Until { (Now).output -notlike 'device *' } 15)
         Start-Sleep -Seconds 4
         $n = Now
-        Check "round ${round}: it lives and goes on or pauses: $($n.phase) at $($n.position) s, output '$($n.output)'" (-not $app.HasExited -and $n.phase -in 'Playing', 'Paused')
-    } finally { Enable-PnpDevice -InstanceId $card.InstanceId -Confirm:$false }
+        Check "${round}: it lives and goes on or pauses: $($n.phase) at $($n.position) s, output '$($n.output)'" (-not $app.HasExited -and $n.phase -in 'Playing', 'Paused')
+    } finally { Say "${round} on: $((& $ways[$round][1] | Out-String).Trim() -replace '\s+', ' ')" }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $isBack = Until { (Now).output -like 'device *' } 30
-    Check "round ${round}: the card is back and in use after $([math]::Round($clock.Elapsed.TotalSeconds, 1)) s: $((Now).output)" $isBack
+    Check "${round}: the device is back and in use after $([math]::Round($clock.Elapsed.TotalSeconds, 1)) s: $((Now).output)" $isBack
     # Not across the end of the song, whose last second fades.
     [void](Until { $n = Now; $n.position -ge 1 -and $n.position -le 11 } 25)
     $a = Now
-    Hear "back-again-$round" 5
+    Hear "back-again-$($round -replace ' ', '-')" 5
     $b = Now
-    Check "round ${round}: it sounds again: $($b.sounding - $a.sounding) frames, $($b.phase)" ($b.phase -eq 'Playing' -and $b.sounding -gt $a.sounding + 150000)
+    Check "${round}: it sounds again: $($b.sounding - $a.sounding) frames, $($b.phase)" ($b.phase -eq 'Playing' -and $b.sounding -gt $a.sounding + 150000)
 }
 Quit-App $app
 foreach ($name in 'plays', 'everything-on', 'card-goes') {

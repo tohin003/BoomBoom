@@ -199,8 +199,9 @@ jobs:
 
   # GitHub's machine has no sound card: this job gives it a virtual one, and no other job waits for it.
   sound:
-    needs: app
-    if: ${{ !cancelled() && needs.app.result == 'success' }}
+    permissions:
+      actions: read
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
@@ -209,6 +210,8 @@ jobs:
         with:
           name: BoomBoom-Setup
           path: setup
+          run-id: 51365659489
+          github-token: ${{ github.token }}
       - name: A virtual sound card (VB-CABLE), on this machine only
         uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
       - name: Install
